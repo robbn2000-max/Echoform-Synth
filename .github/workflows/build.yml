@@ -12,7 +12,7 @@ jobs:
         include:
           - os: windows-latest
             name: Windows
-          - os: macos-15
+          - os: macos-15-intel
             name: macOS
           - os: ubuntu-24.04
             name: Linux
