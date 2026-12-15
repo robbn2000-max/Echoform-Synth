@@ -574,6 +574,13 @@ void EchoformProcessor::applyMatchResult (int index)
     auto res = matcher.results();
     if (! juce::isPositiveAndBelow (index, (int) res.size())) return;
     pushUndoSnapshot();
+    if (auto t = res[(size_t) index].table)
+    {
+        // resynthesis result: the cycles cut from the reference become the custom wavetable
+        t->name = T ("Resynthese: ") + refName;
+        { const juce::SpinLock::ScopedLockType l (sampleLock); pendingTable = t; tablePending = true; }
+        customTable = t; tableKeepAlive.add (t);
+    }
     for (auto& [id, v] : res[(size_t) index].values)
     {
         auto* d = findDef (id);
@@ -583,6 +590,19 @@ void EchoformProcessor::applyMatchResult (int index)
     setParamValue ("drift", 0.05f);
     setParamValue ("lfoSync", 0.0f);
     setParamValue ("lfoDelay", 0.0f);
+    // Tuning: the match was searched at the reference's exact pitch (incl. its cent offset).
+    // On the keyboard the patch must play in tune, so remove that offset from both oscillators:
+    // the key that shows the detected note then sounds exactly that note.
+    if (refAnalysis.pitched)
+    {
+        const float c = refAnalysis.cents;
+        setParamValue ("oscAFine", juce::jlimit (-100.0f, 100.0f, getParamValue ("oscAFine") - c));
+        setParamValue ("oscBFine", juce::jlimit (-100.0f, 100.0f, getParamValue ("oscBFine") - c));
+    }
+    // the reference already contains its own room/effects: recreate it dry
+    setParamValue ("reverbMix", 0.0f);
+    setParamValue ("delayMix", 0.0f);
+    setParamValue ("chorusMix", 0.0f);
 }
 
 // =================================================================== state (Cubase project / .vstpreset)

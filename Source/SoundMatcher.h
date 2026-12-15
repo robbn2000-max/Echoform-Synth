@@ -2,6 +2,7 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_dsp/juce_dsp.h>
 #include "Params.h"
+#include "Wavetable.h"
 #include <map>
 #include <mutex>
 #include <atomic>
@@ -32,6 +33,7 @@ struct MatchCandidate
     std::map<juce::String, float> values;   // real (denormalised) parameter values
     float loss = 1e9f;
     int score = 0;                          // 0..100 similarity
+    Wavetable::Ptr table;                   // set for resynthesis results: becomes the custom wavetable
 };
 
 class SoundMatcher : private juce::Thread
@@ -66,4 +68,7 @@ private:
     mutable std::mutex resultLock;
     std::vector<MatchCandidate> resultList;
 };
+
+// Similarity 0..100 of two sounds at full bandwidth (independent of the matcher's settings)
+int compareSounds (const std::vector<float>& ref, double refSr, const std::vector<float>& test, double testSr);
 } // namespace ef

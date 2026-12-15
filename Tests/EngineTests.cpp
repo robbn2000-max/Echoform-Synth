@@ -429,8 +429,59 @@ static void snapshots (const juce::File& dir)
     std::cout << "snapshots written to " << dir.getFullPathName() << "\n";
 }
 
+#include "PackTest.inc"
+
+static void testKeyMapping()
+{
+    std::cout << "[Mapping] deep 808 with glide: detection, recreation and sampler play in tune\n";
+    juce::ScopedJuceInitialiser_GUI init;
+    const double sr = 44100.0;
+    const float f0 = 36.71f;                                  // D1 (Cubase: D0), MIDI 26
+    std::vector<float> x ((size_t) (sr * 1.5));
+    double ph = 0;
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        const double t = i / sr;
+        const double f = f0 * std::pow (2.0, (12.0 * std::exp (-t / 0.02)) / 12.0);   // drop from +1 octave
+        ph += f / sr;
+        const float env = (float) std::min (1.0, t / 0.002) * (float) std::exp (-t / 0.9);
+        x[i] = 0.8f * std::tanh (1.5f * (float) std::sin (kTwoPi * ph)) * env;
+    }
+    auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("echoform_test_808.wav");
+    writeWav (file, x, sr);
+
+    EchoformProcessor p;
+    p.setPlayConfigDetails (0, 2, sr, 512);
+    p.prepareToPlay (sr, 512);
+    p.setParamValue ("reverbMix", 0); p.setParamValue ("smpOn", 0);
+    juce::String err;
+    CHECK (p.importReference (file, err), "import reference");
+    const auto& a = p.getReferenceAnalysis();
+    CHECK (a.pitched && a.midiNote == 26 && std::abs (a.cents) < 5, "detected " + juce::MidiMessage::getMidiNoteName (a.midiNote, true, true, 3) + " " + juce::String (a.cents, 1) + " ct (expected D0)");
+    p.startMatching (0);
+    while (p.getMatcher().running()) juce::Thread::sleep (20);
+    p.applyMatchResult (0);
+    for (int note : { 26, 33, 38 })
+    {
+        const float f = playAndMeasure (p, note, sr);
+        CHECK (f > 0 && std::abs (centsBetween (f, noteHz (note))) < 6, "synth key " + juce::String (note) + " -> " + juce::String (f, 2) + " Hz (" + juce::String (centsBetween (f, noteHz (note)), 1) + " ct)");
+    }
+    p.setParamValue ("synthOn", 0);
+    CHECK (p.loadSamplerFile (file, err), "load into sampler");
+    p.setParamValue ("smpOn", 1);
+    CHECK ((int) p.getParamValue ("smpRoot") == 26, "sampler root note D0");
+    for (int note : { 26, 31, 38 })
+    {
+        const float f = playAndMeasure (p, note, sr);
+        CHECK (f > 0 && std::abs (centsBetween (f, noteHz (note))) < 6, "sampler key " + juce::String (note) + " -> " + juce::String (f, 2) + " Hz (" + juce::String (centsBetween (f, noteHz (note)), 1) + " ct)");
+    }
+    file.deleteFile();
+}
+
 int main()
 {
+    if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_COMPARE", {}); d.isNotEmpty()) { comparePairs (juce::File (d)); return 0; }
+    if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_PACKTEST", {}); d.isNotEmpty()) { packTest (juce::File (d)); return 0; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_SNAPSHOTS", {}); d.isNotEmpty()) { snapshots (juce::File (d)); return 0; }
     testSynthPresets();
     testSynthModes();
@@ -446,6 +497,7 @@ int main()
     testLibrary();
     testWavetables();
     testBassGlide();
+    testKeyMapping();
     std::cout << (failures == 0 ? "\nALL TESTS PASSED\n" : "\nFAILURES: " + std::to_string (failures) + "\n");
     return failures == 0 ? 0 : 1;
 }

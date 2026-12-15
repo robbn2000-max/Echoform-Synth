@@ -337,7 +337,8 @@ public:
             if (i < (int) res.size())
             {
                 b->setEnabled (true);
-                b->setButtonText (T ("Variante ") + juce::String (i + 1) + "  ·  " + juce::String (res[(size_t) i].score) + T (" % ähnlich"));
+                b->setButtonText (T ("Variante ") + juce::String (i + 1) + (res[(size_t) i].table != nullptr ? T (" (Resynthese)") : juce::String())
+                                  + "  ·  " + juce::String (res[(size_t) i].score) + T (" % ähnlich"));
             }
             else { b->setEnabled (false); b->setButtonText (T ("Variante ") + juce::String (i + 1)); }
             b->setToggleState (i == selected, juce::dontSendNotification);
@@ -381,7 +382,7 @@ public:
     double progress = 0;
     juce::ProgressBar progressBar;
     juce::OwnedArray<juce::TextButton> results;
-    InfoPanel help { T ("Klang-Import"), T ("1. Klang importieren – die Analyse startet automatisch.\n2. Echoform rendert tausende Kandidaten-Patches und vergleicht sie spektral mit dem Original (evolutionäre Suche).\n3. Die besten, möglichst unterschiedlichen Ergebnisse erscheinen rechts als Varianten. Klick lädt die Variante in den Synth und spielt sie an.\n4. Danach frei weiterformen, mutieren oder als Preset speichern. 'Zurück' im Kopfbereich macht das Laden rückgängig."), Colours::import };
+    InfoPanel help { T ("Klang-Import"), T ("1. Klang importieren – die Analyse startet automatisch.\n2. Echoform rendert tausende Kandidaten-Patches und vergleicht sie spektral mit dem Original (evolutionäre Suche). Bei tonalen Klängen baut es zusätzlich eine Resynthese-Wavetable aus dem Original selbst – sie trifft Synths, Bässe und 808s am genauesten.\n3. Die besten, möglichst unterschiedlichen Ergebnisse erscheinen rechts als Varianten. Klick lädt die Variante in den Synth und spielt sie an. Die Taste mit dem erkannten Ton spielt genau diesen Ton.\n4. Danach frei weiterformen, mutieren oder als Preset speichern. 'Zurück' im Kopfbereich macht das Laden rückgängig."), Colours::import };
     std::unique_ptr<juce::FileChooser> chooser;
     int lastVersion = -1, selected = -1, auditionNote = -1;
     bool autoApply = true, wasRunning = false;
