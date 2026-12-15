@@ -27,6 +27,20 @@ float detectPitch (const float* x, int n, double sr, float& confidence);
 std::vector<float> prepareMono (const juce::AudioBuffer<float>& in, double sr, double maxSeconds);
 SoundAnalysis analyseSound (const std::vector<float>& mono, double sr);
 
+// ------------------------------------------------------------ melodies / loops
+struct NoteEvent { double start = 0, end = 0; int midi = 60; float velocity = 1; };
+
+// Monophonic transcription (onsets + pitch track). Notes without a clear pitch get midi = -1.
+std::vector<NoteEvent> transcribeNotes (const std::vector<float>& mono, double sr);
+
+// If the audio is a loop/melody (several notes), cut out the best single note (with its tail)
+// so the matcher recreates one note of the instrument. Returns true if something was cut;
+// 'notes' receives the transcription (for the MIDI export), 'chosen' the index of the cut note.
+bool extractNoteFromLoop (std::vector<float>& mono, double sr, std::vector<NoteEvent>& notes, int& chosen);
+
+// tempo hint from a file name ("..._140_...", "108bpm"); 0 if none
+double tempoFromName (const juce::String& name);
+
 // ------------------------------------------------------------ evolutionary patch matcher
 struct MatchCandidate
 {
@@ -70,5 +84,5 @@ private:
 };
 
 // Similarity 0..100 of two sounds at full bandwidth (independent of the matcher's settings)
-int compareSounds (const std::vector<float>& ref, double refSr, const std::vector<float>& test, double testSr);
+int compareSounds (const std::vector<float>& ref, double refSr, const std::vector<float>& test, double testSr, double maxSecs = 2.0);
 } // namespace ef

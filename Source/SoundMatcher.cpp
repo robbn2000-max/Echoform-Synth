@@ -1,6 +1,7 @@
 #include "SoundMatcher.h"
 #include "SynthEngine.h"
 #include <thread>
+#include <algorithm>
 #include <iostream>
 #include <random>
 #include <unordered_map>
@@ -78,6 +79,39 @@ std::vector<float> prepareMono (const juce::AudioBuffer<float>& in, double sr, d
     return out;
 }
 
+// YIN locks onto the common period of chords / overlapping notes (e.g. G3 + D4 -> G1). If the
+// detected fundamental and its octave carry almost no energy, move up to the lowest strong partial.
+static float correctSubharmonic (const float* x, int n, double sr, float f0)
+{
+    if (f0 <= 0 || n < 1024) return f0;
+    const int order = n >= 16384 ? 14 : (n >= 8192 ? 13 : (n >= 4096 ? 12 : (n >= 2048 ? 11 : 10)));
+    const int N = 1 << order;
+    juce::dsp::FFT fft (order);
+    std::vector<float> spec ((size_t) N / 2, 0.0f), buf ((size_t) N * 2);
+    // average up to 6 windows spread over the sound
+    const int count = juce::jlimit (1, 6, n / N);
+    for (int c = 0; c < count; ++c)
+    {
+        const int st = count > 1 ? (int) ((int64_t) (n - N) * c / (count - 1)) : 0;
+        std::fill (buf.begin(), buf.end(), 0.0f);
+        for (int i = 0; i < N && st + i < n; ++i) buf[(size_t) i] = x[st + i] * (0.5f - 0.5f * std::cos (kTwoPi * i / (N - 1)));
+        fft.performFrequencyOnlyForwardTransform (buf.data());
+        for (int k = 0; k < N / 2; ++k) spec[(size_t) k] += buf[(size_t) k];
+    }
+    auto amp = [&] (float f)
+    {
+        const int a = std::max (1, (int) std::floor (f * 0.97f * N / sr)), b = std::min (N / 2 - 1, (int) std::ceil (f * 1.03f * N / sr));
+        float m = 0; for (int k = a; k <= b; ++k) m = std::max (m, spec[(size_t) k]);
+        return m;
+    };
+    float M = 0;
+    for (int k = std::max (1, (int) (20.0 * N / sr)); k < std::min (N / 2, (int) (5000.0 * N / sr)); ++k) M = std::max (M, spec[(size_t) k]);
+    if (M <= 0 || std::max (amp (f0), amp (2 * f0)) >= M * 0.06f) return f0;
+    for (int k = 2; k <= 16; ++k)
+        if (k * f0 < 4000.0f && amp (k * f0) >= M * 0.25f) return f0 * (float) k;
+    return f0;
+}
+
 SoundAnalysis analyseSound (const std::vector<float>& x, double sr)
 {
     SoundAnalysis a;
@@ -120,8 +154,13 @@ SoundAnalysis analyseSound (const std::vector<float>& x, double sr)
     //      fading tails are handled; the result is the note the sound "sits" on.
     {
         const int frameLen = (int) (0.075 * sr);                 // 30 ms window + 40 ms lag (25 Hz)
-        const int firstStart = std::min (n - 1, (int) ((peakI * ft + 0.012f) * sr));
-        const int lastStart = std::min (n - frameLen, (int) (std::min (a.holdTime + 0.3f, 4.0f) * sr));
+        // from where the sound first gets loud (swelling pads/reeses peak late) to where it fades
+        size_t loudFrom = 0; while (loudFrom < env.size() && env[loudFrom] < peak * 0.3f) ++loudFrom;
+        size_t loudTo = env.size() - 1; while (loudTo > loudFrom && env[loudTo] < peak * 0.3f) --loudTo;
+        const float tFrom = std::min ((float) loudFrom * ft + 0.02f, (float) peakI * ft + 0.012f);
+        const float tTo = std::min (std::max ((float) loudTo * ft, a.holdTime + 0.3f), tFrom + 4.0f);
+        const int firstStart = std::min (n - 1, (int) (tFrom * sr));
+        const int lastStart = std::min (n - frameLen, (int) (tTo * sr));
         struct Fr { float f, conf, w; };
         std::vector<Fr> frames;
         if (lastStart >= firstStart)
@@ -143,20 +182,32 @@ SoundAnalysis analyseSound (const std::vector<float>& x, double sr)
             if (f > 24 && conf > 0.75f) frames.push_back ({ f, conf, conf });
         }
         float totalW = 0; for (auto& fr : frames) totalW += fr.w;
-        // vote in quarter-tone bins, a frame also supports its neighbours
+        // vote per pitch class (octave errors of detuned/reese sounds split the votes otherwise),
+        // then take the octave that carries most weight within the winning class
+        auto midiOf = [] (float f) { return 69.0f + 12.0f * std::log2 (f / 440.0f); };
+        auto classDist = [] (float m1, float m2) { float d = std::fmod (std::abs (m1 - m2), 12.0f); return std::min (d, 12.0f - d); };
         float bestVote = 0; float bestMidi = 0;
         for (auto& cand : frames)
         {
-            const float mc = 69.0f + 12.0f * std::log2 (cand.f / 440.0f);
+            const float mc = midiOf (cand.f);
             float vote = 0;
-            for (auto& o : frames)
-                if (std::abs (69.0f + 12.0f * std::log2 (o.f / 440.0f) - mc) < 0.35f) vote += o.w;
+            for (auto& o : frames) if (classDist (midiOf (o.f), mc) < 0.35f) vote += o.w;
             if (vote > bestVote) { bestVote = vote; bestMidi = mc; }
+        }
+        {
+            float bestOct = 0;
+            for (auto& cand : frames)
+            {
+                const float mc = midiOf (cand.f);
+                if (classDist (mc, bestMidi) >= 0.35f) continue;
+                float w = 0; for (auto& o : frames) if (std::abs (midiOf (o.f) - mc) < 0.35f) w += o.w;
+                if (w > bestOct) { bestOct = w; bestMidi = mc; }
+            }
         }
         float bestConf = 0; double sumW = 0, sumM = 0;
         for (auto& o : frames)
         {
-            const float mo = 69.0f + 12.0f * std::log2 (o.f / 440.0f);
+            const float mo = midiOf (o.f);
             if (std::abs (mo - bestMidi) < 0.35f) { sumW += o.w; sumM += o.w * mo; bestConf = std::max (bestConf, o.conf); }
         }
         a.pitchConfidence = bestConf;
@@ -164,7 +215,10 @@ SoundAnalysis analyseSound (const std::vector<float>& x, double sr)
         a.pitched = ! frames.empty() && dominant && bestConf > 0.8f && sumW > 0;
         if (a.pitched)
         {
-            const float midi = (float) (sumM / sumW);
+            float midi = (float) (sumM / sumW);
+            const float hz = 440.0f * std::pow (2.0f, (midi - 69.0f) / 12.0f);
+            const float fixedHz = correctSubharmonic (x.data(), n, sr, hz);
+            if (fixedHz != hz) midi = 69.0f + 12.0f * std::log2 (fixedHz / 440.0f);
             a.f0 = 440.0f * std::pow (2.0f, (midi - 69.0f) / 12.0f);
             a.midiNote = juce::jlimit (12, 120, (int) std::round (midi));
             a.cents = (midi - (float) a.midiNote) * 100.0f;
@@ -210,6 +264,173 @@ SoundAnalysis analyseSound (const std::vector<float>& x, double sr)
         a.oddEvenRatio = even > 0 ? odd / even : 10.0f;
     }
     return a;
+}
+
+// =================================================================== melodies / loops
+std::vector<NoteEvent> transcribeNotes (const std::vector<float>& x, double sr)
+{
+    std::vector<NoteEvent> notes;
+    if (x.size() < (size_t) (0.1 * sr)) return notes;
+    // decimate to ~11 kHz for the pitch track (box filter is enough for f0 < 2 kHz)
+    const int dec = std::max (1, (int) std::round (sr / 11025.0));
+    const double dsr = sr / dec;
+    std::vector<float> d (x.size() / (size_t) dec);
+    for (size_t i = 0; i < d.size(); ++i) { float s = 0; for (int j = 0; j < dec; ++j) s += x[i * (size_t) dec + (size_t) j]; d[i] = s / (float) dec; }
+    const int hop = std::max (1, (int) (0.01 * dsr)), frameLen = (int) (0.075 * dsr);
+    const int nF = (int) d.size() / hop;
+    std::vector<float> lvl ((size_t) nF, 0.0f), pm ((size_t) nF, -1.0f);
+    float peak = 1e-9f;
+    for (int f = 0; f < nF; ++f)
+    {
+        // level from the full-rate signal (20 ms window)
+        const size_t a = (size_t) f * (size_t) hop * (size_t) dec, b = std::min (x.size(), a + (size_t) (0.02 * sr));
+        double e = 0; for (size_t i = a; i < b; ++i) e += x[i] * x[i];
+        lvl[(size_t) f] = (float) std::sqrt (e / std::max<size_t> (1, b - a));
+        peak = std::max (peak, lvl[(size_t) f]);
+    }
+    for (int f = 0; f < nF; ++f)
+    {
+        if (lvl[(size_t) f] < peak * 0.04f) continue;
+        const int st = f * hop;
+        const int len = std::min ((int) d.size() - st, frameLen);
+        if (len < frameLen / 2) continue;
+        float conf = 0; const float hz = detectPitch (d.data() + st, len, dsr, conf);
+        if (hz > 24 && conf > 0.7f) pm[(size_t) f] = 69.0f + 12.0f * std::log2 (hz / 440.0f);
+    }
+    // smooth: median of 5 (ignoring unpitched frames), fixes single-frame octave slips
+    std::vector<float> ps (pm);
+    for (int f = 0; f < nF; ++f)
+    {
+        float v[5]; int c = 0;
+        for (int k = -2; k <= 2; ++k) { const int g = f + k; if (g >= 0 && g < nF && pm[(size_t) g] > 0) v[c++] = pm[(size_t) g]; }
+        if (pm[(size_t) f] > 0 && c >= 3) { std::sort (v, v + c); ps[(size_t) f] = v[c / 2]; }
+    }
+    // onsets: level jumps (>= +5 dB within 30 ms) above -26 dB
+    std::vector<bool> onset ((size_t) nF, false);
+    int last = -100;
+    for (int f = 3; f < nF; ++f)
+    {
+        const float before = std::min ({ lvl[(size_t) f - 3], lvl[(size_t) f - 2], lvl[(size_t) f - 1] });
+        if (lvl[(size_t) f] > peak * 0.05f && lvl[(size_t) f] > before * 1.8f && f - last > 6) { onset[(size_t) f] = true; last = f; }
+    }
+    // segmentation
+    auto close = [&] (int a, int b)
+    {
+        if (b - a < 6) return;                                   // < 60 ms
+        std::vector<float> v; float vmax = 0;
+        for (int f = a; f < b; ++f) { if (ps[(size_t) f] > 0) v.push_back (ps[(size_t) f]); vmax = std::max (vmax, lvl[(size_t) f]); }
+        NoteEvent n; n.start = (double) a * hop / dsr; n.end = (double) b * hop / dsr;
+        n.velocity = juce::jlimit (0.05f, 1.0f, std::sqrt (vmax / peak));
+        if (v.size() >= (size_t) std::max (3, (b - a) / 3))
+        {
+            std::sort (v.begin(), v.end());
+            float m = v[v.size() / 2];
+            const size_t sa = (size_t) a * (size_t) hop * (size_t) dec, sb = std::min (x.size(), (size_t) b * (size_t) hop * (size_t) dec);
+            const float hz = 440.0f * std::pow (2.0f, (m - 69.0f) / 12.0f);
+            const float fixedHz = correctSubharmonic (x.data() + sa, (int) (sb - sa), sr, hz);
+            if (fixedHz != hz) m = 69.0f + 12.0f * std::log2 (fixedHz / 440.0f);
+            n.midi = juce::jlimit (0, 127, (int) std::round (m));
+        }
+        else n.midi = -1;
+        notes.push_back (n);
+    };
+    int start = -1, quiet = 0, changeRun = 0; float cur = -1;
+    for (int f = 0; f < nF; ++f)
+    {
+        const bool loud = lvl[(size_t) f] > peak * 0.03f;
+        if (start < 0)
+        {
+            if (loud) { start = f; cur = ps[(size_t) f]; quiet = 0; changeRun = 0; }
+            continue;
+        }
+        if (! loud) { if (++quiet >= 4) { close (start, f - quiet + 1); start = -1; } continue; }
+        quiet = 0;
+        if (onset[(size_t) f] && f - start >= 6) { close (start, f); start = f; cur = ps[(size_t) f]; changeRun = 0; continue; }
+        const float p = ps[(size_t) f];
+        if (p > 0 && cur <= 0) cur = p;
+        if (p > 0 && cur > 0 && std::abs (p - cur) > 0.6f && std::abs (std::abs (p - cur) - 12.0f) > 0.6f)
+        {
+            if (++changeRun >= 4) { const int ns = f - changeRun + 1; close (start, ns); start = ns; cur = p; changeRun = 0; }
+        }
+        else changeRun = 0;
+    }
+    if (start >= 0) close (start, nF);
+    return notes;
+}
+
+bool extractNoteFromLoop (std::vector<float>& mono, double sr, std::vector<NoteEvent>& notes, int& chosen)
+{
+    chosen = -1;
+    notes = transcribeNotes (mono, sr);
+    const double total = (double) mono.size() / sr;
+    if (total < 1.2 || notes.size() < 2) return false;
+    // is this a melody/loop? several attacks, or clearly different pitches
+    int attacks = 0, pitchedNotes = 0; std::vector<int> pitches;
+    double pitchedTime = 0;
+    for (size_t i = 0; i < notes.size(); ++i)
+    {
+        if (i > 0 && notes[i].start - notes[i - 1].end < 0.03 && notes[i].midi == notes[i - 1].midi && notes[i].midi >= 0) continue;
+        ++attacks;
+        if (notes[i].midi >= 0 && notes[i].end - notes[i].start > 0.1) { ++pitchedNotes; pitchedTime += notes[i].end - notes[i].start; if (std::find (pitches.begin(), pitches.end(), notes[i].midi) == pitches.end()) pitches.push_back (notes[i].midi); }
+    }
+    const bool loop = attacks >= 3 || (pitches.size() >= 2 && pitchedTime > 0.4 * total);
+    if (! loop) return false;
+    // most frequent pitch (by time) = the "home" note (the first note of a loop counts a bit more:
+    // loops usually start on their root); prefer a long, loud, clean note on it
+    std::map<int, double> timeOn;
+    for (size_t i = 0; i < notes.size(); ++i) if (notes[i].midi >= 0) timeOn[notes[i].midi] += (notes[i].end - notes[i].start) * (i == 0 ? 1.25 : 1.0);
+    int home = -1; double ht = 0; for (auto& [m, t] : timeOn) if (t > ht) { ht = t; home = m; }
+    struct Cand { int i; double sc; };
+    std::vector<Cand> cands;
+    for (size_t i = 0; i < notes.size(); ++i)
+    {
+        const auto& n = notes[i];
+        if (n.midi < 0) continue;
+        const double nextStart = i + 1 < notes.size() ? notes[i + 1].start : total;
+        const double len = std::min (2.5, nextStart - n.start);
+        cands.push_back ({ (int) i, std::min (len, 1.5) * std::sqrt ((double) n.velocity) * (n.midi == home ? 1.6 : 1.0) });
+    }
+    std::sort (cands.begin(), cands.end(), [] (const Cand& a, const Cand& b) { return a.sc > b.sc; });
+    // verify the best few with the full analysis: the cut must clearly sit on the transcribed note
+    double bestScore = -1;
+    for (size_t k = 0; k < std::min<size_t> (8, cands.size()); ++k)
+    {
+        const auto& n = notes[(size_t) cands[k].i];
+        const double nextStart = (size_t) cands[k].i + 1 < notes.size() ? notes[(size_t) cands[k].i + 1].start : total;
+        const size_t a = (size_t) std::max (0.0, n.start * sr), b = std::min (mono.size(), (size_t) (std::min (nextStart, n.start + 3.0) * sr));
+        if (b <= a + (size_t) (0.05 * sr)) continue;
+        const auto an = analyseSound (std::vector<float> (mono.begin() + (long) a, mono.begin() + (long) b), sr);
+        double sc = cands[k].sc;
+        if (! an.pitched) sc *= 0.3;
+        else if (an.midiNote != n.midi) sc *= (an.midiNote % 12 == n.midi % 12 ? 0.6 : 0.3);
+        sc *= 0.5 + 0.5 * an.pitchConfidence;
+        if (sc > bestScore) { bestScore = sc; chosen = cands[k].i; }
+    }
+    if (chosen < 0) return false;
+    const auto& n = notes[(size_t) chosen];
+    const double nextStart = (size_t) chosen + 1 < notes.size() ? notes[(size_t) chosen + 1].start : total;
+    const size_t a = (size_t) std::max (0.0, (n.start - 0.005) * sr);
+    const size_t b = std::min (mono.size(), (size_t) (std::min (nextStart, n.start + 3.0) * sr));
+    if (b <= a + (size_t) (0.05 * sr)) return false;
+    std::vector<float> cut (mono.begin() + (long) a, mono.begin() + (long) b);
+    const int fade = std::min ((int) cut.size() / 4, (int) (0.008 * sr));
+    for (int i = 0; i < fade; ++i) cut[cut.size() - 1 - (size_t) i] *= (float) i / (float) fade;
+    float pk = 0; for (auto v : cut) pk = std::max (pk, std::abs (v));
+    if (pk > 0) for (auto& v : cut) v /= pk;
+    mono = std::move (cut);
+    return true;
+}
+
+double tempoFromName (const juce::String& name)
+{
+    auto toks = juce::StringArray::fromTokens (name.toLowerCase().replaceCharacters ("- .()", "_____"), "_", "");
+    for (auto& t : toks)
+        if (t.endsWith ("bpm")) { const double v = t.dropLastCharacters (3).getDoubleValue(); if (v >= 50 && v <= 220) return v; }
+    for (int i = 0; i < toks.size(); ++i)
+        if (toks[i] == "bpm" && i > 0) { const double v = toks[i - 1].getDoubleValue(); if (v >= 50 && v <= 220) return v; }
+    for (auto& t : toks)
+        if (t.containsOnly ("0123456789") && t.length() >= 2 && t.length() <= 3) { const double v = t.getDoubleValue(); if (v >= 60 && v <= 200) return v; }
+    return 0;
 }
 
 juce::String SoundAnalysis::describe() const
@@ -651,7 +872,7 @@ void SoundMatcher::run()
     {
         if (! A.pitched) return;
         // measured pitch offset (cents) of a candidate played at key 'note' relative to 'refF'
-        auto measure = [&] (const MatchCandidate& c, int note, float refF, bool& ok)
+        auto measureOne = [&] (const MatchCandidate& c, int note, float refF, bool& ok, bool shortNote)
         {
             ok = false;
             const ValueGetter get = [&c] (const char* id) { auto it = c.values.find (id); if (it != c.values.end()) return it->second; auto* d = findDef (id); return d ? d->def : 0.0f; };
@@ -660,8 +881,11 @@ void SoundMatcher::run()
             p.drift = 0.05f; p.glide = 0; p.lfoSync = false; p.voiceMode = 0; p.lfoDelay = 0; p.level = 0;
             if (c.table != nullptr && p.oscAType == 1 && p.oscATable == customWavetableIndex()) p.tableA = c.table.get();
             const double rsr = 44100.0;
-            std::vector<float> r ((size_t) ((double) I.target.size() / I.sr * rsr));
-            SynthEngine::renderNote (p, note, 0.9f, (int) (I.hold / I.sr * rsr), (int) r.size(), rsr, r.data());
+            // full length of the reference, or a typical short key press (1 s)
+            const double len = shortNote ? std::min (1.4, (double) I.target.size() / I.sr) : (double) I.target.size() / I.sr;
+            const double hold = shortNote ? std::min (1.0, I.hold / I.sr) : I.hold / I.sr;
+            std::vector<float> r ((size_t) (len * rsr));
+            SynthEngine::renderNote (p, note, 0.9f, (int) (hold * rsr), (int) r.size(), rsr, r.data());
             float pk = 0; for (auto v : r) pk = std::max (pk, std::abs (v));
             if (pk < 1e-6f) return 0.0f;
             for (auto& v : r) v /= pk;
@@ -669,6 +893,16 @@ void SoundMatcher::run()
             if (! ra.pitched) return 0.0f;
             ok = true;
             return 1200.0f * std::log2 (ra.f0 / refF);
+        };
+        // detuned layers (reese) can read differently on short and long notes: tune to the middle
+        // and drop patches whose pitch depends too much on the note length
+        auto measure = [&] (const MatchCandidate& c, int note, float refF, bool& ok)
+        {
+            bool okL = false, okS = false;
+            const float offL = measureOne (c, note, refF, okL, false);
+            const float offS = (double) I.target.size() / I.sr > 1.6 ? measureOne (c, note, refF, okS, true) : (okS = okL, offL);
+            ok = okL && okS && std::abs (offL - offS) < 12.0f;
+            return 0.5f * (offL + offS);
         };
         // walk through the archive from the best result down: each candidate is tuned to the key;
         // candidates whose pitch is off by more than a semitone (octave jumps from sub oscillator,
@@ -887,11 +1121,11 @@ namespace ef
 {
 // Independent yardstick (used by tests/benchmarks): full-band comparison at 44.1 kHz,
 // both sounds level-matched, first 2 s. Same distance as the matcher, so 100 = identical.
-int compareSounds (const std::vector<float>& ref, double refSr, const std::vector<float>& test, double testSr)
+int compareSounds (const std::vector<float>& ref, double refSr, const std::vector<float>& test, double testSr, double maxSecs)
 {
     const double sr = 44100.0;
     auto a = resampleTo (ref, refSr, sr), b = resampleTo (test, testSr, sr);
-    const size_t n = std::min (a.size(), (size_t) (sr * 2.0));
+    const size_t n = std::min (a.size(), (size_t) (sr * maxSecs));
     if (n < 512) return 0;
     a.resize (n); b.resize (n, 0.0f);
     auto rms = [] (const std::vector<float>& v) { double e = 0; for (auto x : v) e += (double) x * x; return (float) std::sqrt (e / std::max<size_t> (1, v.size())); };

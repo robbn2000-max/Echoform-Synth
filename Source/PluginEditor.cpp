@@ -247,6 +247,7 @@ public:
         chooseButton.onClick = [this] { choose(); };
         listenButton.onClick = [this] { proc.previewReference(); };
         toSampler.onClick = [this] { proc.referenceToSampler(); if (onSentToSampler) onSentToSampler(); };
+        exportMidi.onClick = [this] { saveMidi(); };
         quality.addItemList ({ T ("Schnell (~5 s)"), T ("Normal (~15 s)"), T ("Gründlich (~40 s)") }, 1);
         quality.setSelectedId (2, juce::dontSendNotification);
         matchButton.setColour (juce::TextButton::buttonColourId, Colours::import.darker (0.3f));
@@ -271,6 +272,7 @@ public:
         }
         for (auto* c : std::initializer_list<juce::Component*> { &wave, &chooseButton, &listenButton, &toSampler, &analysis, &quality, &matchButton, &progressBar, &playMatch, &help })
             addAndMakeVisible (c);
+        addChildComponent (exportMidi);
         refresh();
         updateResults (true);
     }
@@ -297,7 +299,25 @@ public:
         const auto& m = proc.getReferenceMono();
         if (m.empty()) { analysis.setText (T ("Noch kein Klang importiert."), juce::dontSendNotification); return; }
         wave.setAudioMono (m, proc.getReferenceName());
-        analysis.setText (proc.getReferenceAnalysis().describe(), juce::dontSendNotification);
+        auto txt = proc.getReferenceAnalysis().describe();
+        if (proc.referenceIsLoop())
+        {
+            int n = 0; for (auto& e : proc.getReferenceNotes()) if (e.midi >= 0) ++n;
+            txt = T ("Loop/Melodie erkannt: ") + juce::String (n) + T (" Noten. Nachgebaut wird eine Note daraus, die Melodie gibt es als MIDI.\n") + txt;
+        }
+        analysis.setText (txt, juce::dontSendNotification);
+        exportMidi.setVisible (proc.referenceIsLoop());
+    }
+    void saveMidi()
+    {
+        chooser = std::make_unique<juce::FileChooser> (T ("Melodie als MIDI speichern"),
+            juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile (proc.getReferenceName() + ".mid"), "*.mid");
+        chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting, [this] (const juce::FileChooser& fc)
+        {
+            auto f = fc.getResult();
+            if (f != juce::File() && ! proc.exportReferenceMidi (f.withFileExtension ("mid")))
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Echoform", T ("MIDI-Datei konnte nicht gespeichert werden."));
+        });
     }
     void auditionSynth()
     {
@@ -357,7 +377,8 @@ public:
         listenButton.setBounds (row.removeFromLeft (170)); row.removeFromLeft (8);
         toSampler.setBounds (row.removeFromLeft (200));
         left.removeFromTop (12);
-        analysis.setBounds (left.removeFromTop (110));
+        analysis.setBounds (left.removeFromTop (128));
+        exportMidi.setBounds (left.removeFromTop (30).removeFromLeft (260));
         help.setBounds (left.withTrimmedTop (8));
 
         auto top = r.removeFromTop (36);
@@ -376,13 +397,14 @@ public:
     EchoformProcessor& proc;
     WaveformView wave;
     juce::TextButton chooseButton { T ("Datei wählen …") }, listenButton { T ("Original anhören") }, toSampler { T ("In den Sampler übernehmen") };
+    juce::TextButton exportMidi { T ("Melodie als MIDI speichern …") };
     juce::TextButton matchButton { T ("Nachbauen") }, playMatch { T ("Nachbau anhören") };
     juce::ComboBox quality;
     juce::Label analysis;
     double progress = 0;
     juce::ProgressBar progressBar;
     juce::OwnedArray<juce::TextButton> results;
-    InfoPanel help { T ("Klang-Import"), T ("1. Klang importieren – die Analyse startet automatisch.\n2. Echoform rendert tausende Kandidaten-Patches und vergleicht sie spektral mit dem Original (evolutionäre Suche). Bei tonalen Klängen baut es zusätzlich eine Resynthese-Wavetable aus dem Original selbst – sie trifft Synths, Bässe und 808s am genauesten.\n3. Die besten, möglichst unterschiedlichen Ergebnisse erscheinen rechts als Varianten. Klick lädt die Variante in den Synth und spielt sie an. Die Taste mit dem erkannten Ton spielt genau diesen Ton.\n4. Danach frei weiterformen, mutieren oder als Preset speichern. 'Zurück' im Kopfbereich macht das Laden rückgängig."), Colours::import };
+    InfoPanel help { T ("Klang-Import"), T ("1. Klang importieren – die Analyse startet automatisch.\n2. Echoform rendert tausende Kandidaten-Patches und vergleicht sie spektral mit dem Original (evolutionäre Suche). Bei tonalen Klängen baut es zusätzlich eine Resynthese-Wavetable aus dem Original selbst – sie trifft Synths, Bässe und 808s am genauesten.\n3. Die besten, möglichst unterschiedlichen Ergebnisse erscheinen rechts als Varianten. Klick lädt die Variante in den Synth und spielt sie an. Die Taste mit dem erkannten Ton spielt genau diesen Ton.\nLoops und Melodien: Echoform schneidet eine saubere Note heraus und baut das Instrument nach; die erkannten Noten lassen sich als MIDI-Datei speichern.\n4. Danach frei weiterformen, mutieren oder als Preset speichern (die Resynthese-Wavetable wird im Preset mitgespeichert). 'Zurück' im Kopfbereich macht das Laden rückgängig."), Colours::import };
     std::unique_ptr<juce::FileChooser> chooser;
     int lastVersion = -1, selected = -1, auditionNote = -1;
     bool autoApply = true, wasRunning = false;

@@ -52,6 +52,31 @@ static float playAndMeasure (EchoformProcessor& p, int note, double sr, std::vec
     return a.pitched ? a.f0 : 0.0f;
 }
 
+// play a transcribed melody through the processor
+static std::vector<float> renderNotes (EchoformProcessor& p, const std::vector<ef::NoteEvent>& notes, double sr, double totalSecs)
+{
+    const int block = 256, total = (int) (sr * totalSecs);
+    juce::AudioBuffer<float> b (2, block);
+    juce::MidiBuffer midi;
+    for (int i = 0; i < 40; ++i) { midi.clear(); if (i == 0) midi.addEvent (juce::MidiMessage::allNotesOff (1), 0); b.clear(); p.processBlock (b, midi); }
+    std::vector<float> mono; mono.reserve ((size_t) total);
+    for (int pos = 0; pos < total; pos += block)
+    {
+        midi.clear(); b.clear();
+        for (auto& n : notes)
+        {
+            if (n.midi < 0) continue;
+            const int on = (int) (n.start * sr), off = (int) (n.end * sr);
+            if (off >= pos && off < pos + block) midi.addEvent (juce::MidiMessage::noteOff (1, n.midi), off - pos);
+            if (on >= pos && on < pos + block) midi.addEvent (juce::MidiMessage::noteOn (1, n.midi, n.velocity), on - pos);
+        }
+        p.processBlock (b, midi);
+        for (int i = 0; i < block; ++i) mono.push_back (0.5f * (b.getSample (0, i) + b.getSample (1, i)));
+    }
+    mono.resize ((size_t) total);
+    return mono;
+}
+
 static void writeWav (const juce::File& f, const std::vector<float>& x, double sr)
 {
     f.deleteFile();
@@ -74,6 +99,8 @@ static void packTest (const juce::File& dir)
     const bool doMatch = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_PACKMATCH", "1") != "0";
     const juce::File outDir (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_PACKOUT", {}));
     if (outDir != juce::File()) outDir.createDirectory();
+    const juce::File presetDir (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_PRESETOUT", {}));
+    if (presetDir != juce::File()) presetDir.createDirectory();
     juce::Array<juce::File> files;
     for (auto& e : juce::RangedDirectoryIterator (dir, true, "*", juce::File::findFiles))
     {
@@ -85,7 +112,7 @@ static void packTest (const juce::File& dir)
     struct Cmp { int compareElements (const juce::File& a, const juce::File& b) const { return a.getFullPathName().compareNatural (b.getFullPathName()); } } cmp;
     files.sort (cmp);
     const double sr = 44100.0;
-    std::cout << "file\tdur\tpitched\tconf\tf0\tnote\tcents\tlabel\tlabelOK\tscore\tsynthRoot_ct\tsynth+7_ct\tsynth-12_ct\tsynth+12_ct\tsmpRoot_ct\tsmp+5_ct\tsmp-12_ct\tsecs\n";
+    std::cout << "file\tdur\tpitched\tconf\tf0\tnote\tcents\tlabel\tlabelOK\tscore\tsynthRoot_ct\tsynth+7_ct\tsynth-12_ct\tsynth+12_ct\tsmpRoot_ct\tsmp+5_ct\tsmp-12_ct\tsecs\tfullScore\tloopNotes\tloopScore\n";
     for (auto& f : files)
     {
         EchoformProcessor p;
@@ -97,7 +124,13 @@ static void packTest (const juce::File& dir)
         auto rel = f.getRelativePathFrom (dir);
         const auto& a = p.getReferenceAnalysis();
         const int label = labelPitchClass (f.getFileNameWithoutExtension());
-        const bool isLoop = rel.containsIgnoreCase ("loop");
+        const bool isLoop = p.referenceIsLoop();
+        int loopScore = -1;
+        if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_NOTES", {}).isNotEmpty())
+        {
+            std::cerr << "== " << rel << (isLoop ? "  LOOP" : "") << "\n";
+            for (auto& n : p.getReferenceNotes()) std::cerr << "  " << juce::String (n.start, 2) << "-" << juce::String (n.end, 2) << " " << (n.midi >= 0 ? juce::MidiMessage::getMidiNoteName (n.midi, true, true, 3) : juce::String ("?")) << " v" << juce::String (n.velocity, 2) << "\n";
+        }
         juce::String labelOk = label < 0 || isLoop ? "-" : (a.pitched && a.midiNote % 12 == label ? "OK" : "WRONG");
         const auto t0 = juce::Time::getMillisecondCounterHiRes();
         int score = -1, fullScore = -1;
@@ -105,7 +138,7 @@ static void packTest (const juce::File& dir)
         // all engines off except the one under test; no FX tails
         p.setParamValue ("smpOn", 0); p.setParamValue ("bassOn", 0);
         p.setParamValue ("reverbMix", 0); p.setParamValue ("delayMix", 0); p.setParamValue ("chorusMix", 0);
-        if (doMatch && ! isLoop)
+        if (doMatch)
         {
             p.startMatching (quality);
             while (p.getMatcher().running()) juce::Thread::sleep (20);
@@ -123,17 +156,33 @@ static void packTest (const juce::File& dir)
                     writeWav (outDir.getChildFile (stem + "_1_original.wav"), p.getReferenceMono(), p.getReferenceRate());
                     writeWav (outDir.getChildFile (stem + "_2_echoform.wav"), rendered, sr);
                     fullScore = compareSounds (p.getReferenceMono(), p.getReferenceRate(), rendered, sr);
+                    if (isLoop)
+                    {
+                        // the whole loop: transcribed notes played with the recreated patch
+                        const double secs = std::min (12.0, p.getReferenceLoop().size() / p.getReferenceRate());
+                        auto loopOut = renderNotes (p, p.getReferenceNotes(), sr, secs);
+                        std::vector<float> orig (p.getReferenceLoop().begin(), p.getReferenceLoop().begin() + (long) (secs * p.getReferenceRate()));
+                        writeWav (outDir.getChildFile (stem + "_3_loop_original.wav"), orig, p.getReferenceRate());
+                        writeWav (outDir.getChildFile (stem + "_4_loop_echoform.wav"), loopOut, sr);
+                        loopScore = compareSounds (orig, p.getReferenceRate(), loopOut, sr, secs);
+                    }
+                }
+                if (presetDir != juce::File())
+                {
+                    auto name = f.getFileNameWithoutExtension();
+                    p.saveUserPreset (presetDir.getChildFile (juce::File::createLegalFileName (name) + ".efpreset"));
+                    if (isLoop) p.exportReferenceMidi (presetDir.getChildFile (juce::File::createLegalFileName (name) + ".mid"));
                 }
             }
         }
-        if (a.pitched && ! isLoop)
+        if (a.pitched)
         {
             const int r = a.midiNote;
             auto meas = [&] (int note) { const float f0 = playAndMeasure (p, note, sr); return f0 > 0 ? juce::String (centsBetween (f0, noteHz (note)), 0) : juce::String ("unpitched"); };
             if (doMatch && score >= 0) { sRoot = meas (r); s7 = meas (r + 7); if (r - 12 >= 24) sm12 = meas (r - 12); s12 = meas (r + 12); }
             // sampler mapping
             p.setParamValue ("synthOn", 0);
-            if (p.loadSamplerFile (f, err))
+            if (isLoop ? (p.referenceToSampler(), true) : p.loadSamplerFile (f, err))
             {
                 p.setParamValue ("smpOn", 1);
                 for (int i = 0; i < 4; ++i) { juce::AudioBuffer<float> b (2, 512); juce::MidiBuffer m; p.processBlock (b, m); } // swap in sample
@@ -146,7 +195,7 @@ static void packTest (const juce::File& dir)
                   << "\t" << juce::String (a.f0, 1) << "\t" << (a.pitched ? juce::MidiMessage::getMidiNoteName (a.midiNote, true, true, 3) : juce::String ("-"))
                   << "\t" << juce::String (a.cents, 0) << "\t" << (label >= 0 ? juce::MidiMessage::getMidiNoteName (label, true, false, 3) : juce::String ("-"))
                   << "\t" << labelOk << "\t" << score << "\t" << sRoot << "\t" << s7 << "\t" << sm12 << "\t" << s12
-                  << "\t" << smRoot << "\t" << sm5 << "\t" << smm12 << "\t" << juce::String (secs, 1) << "\t" << fullScore << std::endl;
+                  << "\t" << smRoot << "\t" << sm5 << "\t" << smm12 << "\t" << juce::String (secs, 1) << "\t" << fullScore << "\t" << (isLoop ? juce::String ((int) p.getReferenceNotes().size()) : juce::String ("-")) << "\t" << loopScore << std::endl;
     }
 }
 

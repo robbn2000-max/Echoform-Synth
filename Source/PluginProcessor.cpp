@@ -380,6 +380,16 @@ bool EchoformProcessor::saveUserPreset (const juce::File& f)
             juce::ValueTree p ("P"); p.setProperty ("id", d.id, nullptr); p.setProperty ("v", getParamValue (d.id), nullptr);
             t.appendChild (p, nullptr);
         }
+    // a patch that plays the custom wavetable (e.g. a resynthesis from the sound import) carries it along
+    const int ci = customWavetableIndex();
+    if (customTable != nullptr && ((int) getParamValue ("oscATable") == ci || (int) getParamValue ("oscBTable") == ci))
+    {
+        auto frames = customTable->rawFrames();
+        juce::AudioBuffer<float> b (1, (int) frames.size() * Wavetable::size);
+        for (size_t fr = 0; fr < frames.size(); ++fr) b.copyFrom (0, (int) fr * Wavetable::size, frames[fr].data(), Wavetable::size);
+        SampleData::Ptr sd = makeSample (b, 44100.0, customTable->name, {});
+        writeSampleTree (t, "WAVETABLE", sd.get());
+    }
     if (auto xml = t.createXml()) return xml->writeTo (f);
     return false;
 }
@@ -390,7 +400,13 @@ bool EchoformProcessor::loadUserPreset (const juce::File& f)
     if (xml == nullptr || ! xml->hasTagName ("ECHOFORM_PRESET")) return false;
     pushUndoSnapshot();
     auto t = juce::ValueTree::fromXml (*xml);
-    for (auto c : t) setParamValue (c["id"].toString(), (float) c["v"]);
+    for (auto c : t) if (c.hasType ("P")) setParamValue (c["id"].toString(), (float) c["v"]);
+    if (auto w = readSampleTree (t.getChildWithName ("WAVETABLE")))
+    {
+        auto tb = Wavetable::fromAudio (w->audio.getReadPointer (0), w->audio.getNumSamples(), 44100.0, w->name);
+        { const juce::SpinLock::ScopedLockType l (sampleLock); pendingTable = tb; tablePending = true; }
+        customTable = tb; tableKeepAlive.add (tb);
+    }
     return true;
 }
 
@@ -457,11 +473,16 @@ bool EchoformProcessor::importReference (const juce::File& f, juce::String& erro
 {
     std::unique_ptr<juce::AudioFormatReader> r (formatManager.createReaderFor (f));
     if (r == nullptr) { error = T ("Dateiformat wird nicht unterstützt: ") + f.getFileName(); return false; }
-    const int len = (int) std::min (r->lengthInSamples, (juce::int64) (r->sampleRate * 20.0));
+    const int len = (int) std::min (r->lengthInSamples, (juce::int64) (r->sampleRate * 60.0));
     juce::AudioBuffer<float> buf ((int) juce::jlimit (1u, 2u, r->numChannels), len);
     r->read (&buf, 0, len, 0, true, buf.getNumChannels() > 1);
-    auto mono = prepareMono (buf, r->sampleRate, 6.0);
-    if (mono.size() < 1024) { error = T ("Die Datei ist zu kurz oder still."); return false; }
+    auto full = prepareMono (buf, r->sampleRate, 60.0);
+    if (full.size() < 1024) { error = T ("Die Datei ist zu kurz oder still."); return false; }
+    // loops and melodies: recreate one clean note of the instrument, keep the notes for MIDI
+    std::vector<NoteEvent> notes; int chosen = -1;
+    auto mono = full;
+    const bool loop = extractNoteFromLoop (mono, r->sampleRate, notes, chosen);
+    if (! loop && mono.size() > (size_t) (r->sampleRate * 6.0)) mono.resize ((size_t) (r->sampleRate * 6.0));
     stopPreview();
     matcher.cancel();
     {
@@ -470,14 +491,41 @@ bool EchoformProcessor::importReference (const juce::File& f, juce::String& erro
         previewBuf = refMono;
         previewPos.store (-1);
     }
+    refIsLoop = loop;
+    refLoop = loop ? std::move (full) : std::vector<float>();
+    refNotes = loop ? std::move (notes) : std::vector<NoteEvent>();
+    refTempo = tempoFromName (f.getFileNameWithoutExtension());
     refRate = r->sampleRate; previewRate = r->sampleRate; refName = f.getFileNameWithoutExtension(); refPath = f.getFullPathName();
     refAnalysis = analyseSound (refMono, refRate);
     return true;
 }
 
+bool EchoformProcessor::exportReferenceMidi (const juce::File& f) const
+{
+    if (refNotes.empty()) return false;
+    const double bpm = refTempo > 0 ? refTempo : 120.0;
+    const int ppq = 480;
+    juce::MidiMessageSequence seq;
+    seq.addEvent (juce::MidiMessage::tempoMetaEvent ((int) std::round (60000000.0 / bpm)), 0);
+    seq.addEvent (juce::MidiMessage::textMetaEvent (3, refName), 0);
+    auto tick = [&] (double secs) { return std::round (secs * bpm / 60.0 * ppq); };
+    for (auto& n : refNotes)
+    {
+        if (n.midi < 0) continue;
+        const auto vel = (juce::uint8) juce::jlimit (1, 127, (int) std::round (n.velocity * 127.0f));
+        seq.addEvent (juce::MidiMessage::noteOn (1, n.midi, vel), tick (n.start));
+        seq.addEvent (juce::MidiMessage::noteOff (1, n.midi), std::max (tick (n.start) + 1, tick (n.end) - 1));
+    }
+    seq.updateMatchedPairs();
+    juce::MidiFile mf; mf.setTicksPerQuarterNote (ppq); mf.addTrack (seq);
+    f.deleteFile();
+    juce::FileOutputStream os (f);
+    return os.openedOk() && mf.writeTo (os);
+}
+
 void EchoformProcessor::referenceToSampler()
 {
-    if (refPath.isNotEmpty())
+    if (refPath.isNotEmpty() && ! refIsLoop)
     {
         juce::String err;
         if (loadSamplerFile (juce::File (refPath), err)) return;

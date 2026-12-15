@@ -478,6 +478,68 @@ static void testKeyMapping()
     file.deleteFile();
 }
 
+static void testLoopAndPreset()
+{
+    std::cout << "[Loop] melody loop: note transcription, one-note cut, MIDI export, preset keeps the resynthesis table\n";
+    juce::ScopedJuceInitialiser_GUI init;
+    const double sr = 44100.0;
+    const int seq[] = { 38, 38, 41, 45, 43, 38, 36, 38 };          // D1 D1 F1 A1 G1 D1 C1 D1, 0.3 s each
+    std::vector<float> x ((size_t) (sr * 0.3 * 8));
+    double ph = 0;
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        const int k = (int) (i / (sr * 0.3));
+        const double t = std::fmod (i / sr, 0.3);
+        ph += noteHz (seq[k]) / sr;
+        const float env = (float) std::min (1.0, t / 0.004) * (float) std::exp (-t / 0.25) * (t > 0.28 ? 0.0f : 1.0f);
+        x[i] = 0.7f * (float) (2.0 * (ph - std::floor (ph)) - 1.0) * env;
+    }
+    auto notes = transcribeNotes (x, sr);
+    int good = 0;
+    for (size_t i = 0; i < notes.size() && i < 8; ++i) if (notes[i].midi == seq[i] && std::abs (notes[i].start - 0.3 * (double) i) < 0.03) ++good;
+    CHECK (notes.size() == 8 && good == 8, "transcribed " + juce::String ((int) notes.size()) + " notes, " + juce::String (good) + " correct (expected 8)");
+
+    auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("echoform_test_loop_120bpm.wav");
+    writeWav (file, x, sr);
+    EchoformProcessor p;
+    p.setPlayConfigDetails (0, 2, sr, 512);
+    p.prepareToPlay (sr, 512);
+    juce::String err;
+    CHECK (p.importReference (file, err) && p.referenceIsLoop(), "import detects a loop");
+    const auto& a = p.getReferenceAnalysis();
+    CHECK (a.pitched && a.midiNote == 38 && p.getReferenceMono().size() < (size_t) (sr * 0.5), "cut note is D1 (home note), " + juce::String (p.getReferenceMono().size() / sr, 2) + " s");
+    CHECK (std::abs (p.getReferenceTempo() - 120.0) < 0.01, "tempo from the file name");
+    auto mid = file.withFileExtension ("mid");
+    CHECK (p.exportReferenceMidi (mid), "MIDI export");
+    {
+        juce::MidiFile mf; juce::FileInputStream in (mid);
+        int ons = 0;
+        if (in.openedOk() && mf.readFrom (in)) for (int t = 0; t < mf.getNumTracks(); ++t) for (auto* e : *mf.getTrack (t)) if (e->message.isNoteOn()) ++ons;
+        CHECK (ons == 8, "MIDI has " + juce::String (ons) + " notes");
+    }
+    p.startMatching (0);
+    while (p.getMatcher().running()) juce::Thread::sleep (20);
+    auto res = p.getMatcher().results();
+    int resIdx = -1; for (size_t i = 0; i < res.size(); ++i) if (res[i].table != nullptr) { resIdx = (int) i; break; }
+    CHECK (resIdx >= 0, "resynthesis variant available");
+    if (resIdx >= 0)
+    {
+        p.applyMatchResult (resIdx);
+        auto pf = file.withFileExtension ("efpreset");
+        CHECK (p.saveUserPreset (pf), "save preset");
+        EchoformProcessor q;
+        q.setPlayConfigDetails (0, 2, sr, 512);
+        q.prepareToPlay (sr, 512);
+        CHECK (q.loadUserPreset (pf) && q.customWavetableName().startsWith ("Resynthese"), "preset restores the resynthesis wavetable: " + q.customWavetableName());
+        q.setParamValue ("reverbMix", 0); q.setParamValue ("delayMix", 0); q.setParamValue ("chorusMix", 0);
+        for (int i = 0; i < 4; ++i) { juce::AudioBuffer<float> b (2, 512); juce::MidiBuffer m; q.processBlock (b, m); }
+        const float f = playAndMeasure (q, 45, sr);
+        CHECK (f > 0 && std::abs (centsBetween (f, noteHz (45))) < 6, "loaded preset plays A1 in tune (" + juce::String (centsBetween (f, noteHz (45)), 1) + " ct)");
+        pf.deleteFile();
+    }
+    mid.deleteFile(); file.deleteFile();
+}
+
 int main()
 {
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_COMPARE", {}); d.isNotEmpty()) { comparePairs (juce::File (d)); return 0; }
@@ -498,6 +560,7 @@ int main()
     testWavetables();
     testBassGlide();
     testKeyMapping();
+    testLoopAndPreset();
     std::cout << (failures == 0 ? "\nALL TESTS PASSED\n" : "\nFAILURES: " + std::to_string (failures) + "\n");
     return failures == 0 ? 0 : 1;
 }

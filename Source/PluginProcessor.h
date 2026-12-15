@@ -58,6 +58,12 @@ public:
     const std::vector<float>& getReferenceMono() const { return refMono; }
     double getReferenceRate() const { return refRate; }
     juce::String getReferenceName() const { return refName; }
+    // loops/melodies: the importer cuts one note out; the full loop and its notes stay available
+    bool referenceIsLoop() const { return refIsLoop; }
+    const std::vector<float>& getReferenceLoop() const { return refLoop; }
+    const std::vector<ef::NoteEvent>& getReferenceNotes() const { return refNotes; }
+    double getReferenceTempo() const { return refTempo; }
+    bool exportReferenceMidi (const juce::File& f) const;
     void referenceToSampler();
     void startMatching (int quality);
     ef::SoundMatcher& getMatcher() { return matcher; }
@@ -127,6 +133,10 @@ private:
     double refRate = 44100.0;
     juce::String refName, refPath;
     ef::SoundAnalysis refAnalysis;
+    bool refIsLoop = false;
+    std::vector<float> refLoop;
+    std::vector<ef::NoteEvent> refNotes;
+    double refTempo = 0;
     ef::SoundMatcher matcher;
     std::atomic<int> previewPos { -1 };
     juce::SpinLock previewLock;
