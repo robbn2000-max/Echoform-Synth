@@ -47,6 +47,7 @@ private:
     Svf f1, f2;
     FastRandom rng;
     float lastB = 0;
+    int levelA = 0, levelB = 0;
 };
 
 class SynthEngine

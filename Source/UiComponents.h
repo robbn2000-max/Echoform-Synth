@@ -7,6 +7,7 @@
 
 namespace ef
 {
+class Wavetable;
 namespace Colours
 {
     const juce::Colour bg      { 0xff121419 };
@@ -71,17 +72,22 @@ private:
     juce::String title; juce::Colour accent;
     juce::OwnedArray<ParamControl> controls;
     juce::Component* header; int headerHeight;
+    juce::Array<int> breaks;
 };
 
 // Shows the oscillator morph shape
 class WavePreview : public juce::Component, private juce::Timer
 {
 public:
-    WavePreview (juce::AudioProcessorValueTreeState& s, const char* waveId, const char* noiseId, juce::Colour c);
+    WavePreview (juce::AudioProcessorValueTreeState& s, const char* waveId, const char* noiseId, juce::Colour c,
+                 const char* paramPrefix = nullptr, std::function<const Wavetable* (int)> resolver = {});
     void paint (juce::Graphics&) override;
 private:
     void timerCallback() override;
-    std::atomic<float>* wave; std::atomic<float>* noise; float last = -1, lastN = -1; juce::Colour colour;
+    std::atomic<float>* wave; std::atomic<float>* noise;
+    std::atomic<float>* type = nullptr; std::atomic<float>* table = nullptr; std::atomic<float>* warpMode = nullptr; std::atomic<float>* warp = nullptr;
+    float lastSig = -1; juce::Colour colour;
+    std::function<const Wavetable* (int)> getTable;
 };
 
 // Draws an ADSR curve

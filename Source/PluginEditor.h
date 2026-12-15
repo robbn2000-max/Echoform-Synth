@@ -15,7 +15,7 @@ public:
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void filesDropped (const juce::StringArray& files, int x, int y) override;
 
-    static constexpr int baseW = 1200, baseH = 860;
+    static constexpr int baseW = 1200, baseH = 900;
 
     class Content;
 private:

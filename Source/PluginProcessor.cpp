@@ -12,6 +12,7 @@ EchoformProcessor::EchoformProcessor()
     for (auto& d : paramDefs())
         raw[d.id] = apvts.getRawParameterValue (d.id);
     formatManager.registerBasicFormats();
+    initBuiltinWavetables();
     startTimerHz (4);
 }
 
@@ -98,6 +99,7 @@ void EchoformProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         {
             if (samplePending) { sampler.setSample (pendingSample); samplePending = false; }
             if (kickPending)   { bass.setKickSample (pendingKick); kickPending = false; }
+            if (tablePending)  { audioTable = pendingTable; tablePending = false; }
         }
     }
 
@@ -109,7 +111,12 @@ void EchoformProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
             if (auto b = pos->getBpm()) bpm = *b;
     synth.mod.bpm = bpm;
 
-    synth.setParams (makeSynthParams (g));
+    {
+        auto sp = makeSynthParams (g);
+        if (sp.oscATable == customWavetableIndex()) sp.tableA = audioTable.get();
+        if (sp.oscBTable == customWavetableIndex()) sp.tableB = audioTable.get();
+        synth.setParams (sp);
+    }
     sampler.setParams (makeSamplerParams (g));
     bass.setParams (makeBassParams (g));
     const bool scaleOn = g ("scaleOn") > 0.5f;
@@ -426,6 +433,12 @@ void EchoformProcessor::getSamplerPlayPositions (juce::Array<float>& out) const 
 
 void EchoformProcessor::timerCallback()
 {
+    for (int i = tableKeepAlive.size(); --i >= 0;)
+    {
+        auto* o = tableKeepAlive.getObjectPointerUnchecked (i);
+        const juce::SpinLock::ScopedLockType l (sampleLock);
+        if (o != customTable.get() && o->getReferenceCount() == 1 && (! tablePending || pendingTable.get() != o)) tableKeepAlive.remove (i);
+    }
     // release samples that are no longer used by the audio thread
     for (int i = keepAlive.size(); --i >= 0;)
     {
@@ -521,6 +534,25 @@ bool EchoformProcessor::loadKickFile (const juce::File& f, juce::String& error)
     return true;
 }
 
+bool EchoformProcessor::loadWavetableFile (const juce::File& f, juce::String& error)
+{
+    std::unique_ptr<juce::AudioFormatReader> r (formatManager.createReaderFor (f));
+    if (r == nullptr) { error = T ("Dateiformat wird nicht unterstützt: ") + f.getFileName(); return false; }
+    const int len = (int) std::min (r->lengthInSamples, (juce::int64) 2048 * 256);
+    juce::AudioBuffer<float> buf (1, len);
+    r->read (&buf, 0, len, 0, true, false);
+    auto t = Wavetable::fromAudio (buf.getReadPointer (0), len, r->sampleRate, f.getFileNameWithoutExtension());
+    { const juce::SpinLock::ScopedLockType l (sampleLock); pendingTable = t; tablePending = true; }
+    customTable = t; tableKeepAlive.add (t);
+    return true;
+}
+
+const Wavetable* EchoformProcessor::tableForIndex (int index) const
+{
+    if (index == customWavetableIndex()) return customTable.get();
+    return builtinWavetable (index);
+}
+
 SampleData::Ptr EchoformProcessor::makeSample (const juce::AudioBuffer<float>& audio, double sr, const juce::String& name, const juce::String& path)
 {
     SampleData::Ptr s = new SampleData();
@@ -602,6 +634,15 @@ void EchoformProcessor::getStateInformation (juce::MemoryBlock& destData)
     state.removeChild (state.getChildWithName ("KICK"), nullptr);
     writeSampleTree (state, "SAMPLE", currentSample.get());
     writeSampleTree (state, "KICK", kickSample.get());
+    state.removeChild (state.getChildWithName ("WAVETABLE"), nullptr);
+    if (customTable != nullptr)
+    {
+        auto frames = customTable->rawFrames();
+        juce::AudioBuffer<float> b (1, (int) frames.size() * Wavetable::size);
+        for (size_t f = 0; f < frames.size(); ++f) b.copyFrom (0, (int) f * Wavetable::size, frames[f].data(), Wavetable::size);
+        SampleData::Ptr sd = makeSample (b, 44100.0, customTable->name, {});
+        writeSampleTree (state, "WAVETABLE", sd.get());
+    }
     if (auto xml = state.createXml()) copyXmlToBinary (*xml, destData);
 }
 
@@ -612,9 +653,20 @@ void EchoformProcessor::setStateInformation (const void* data, int sizeInBytes)
     auto tree = juce::ValueTree::fromXml (*xml);
     auto s = tree.getChildWithName ("SAMPLE");
     auto k = tree.getChildWithName ("KICK");
+    auto wt = tree.getChildWithName ("WAVETABLE");
     tree.removeChild (s, nullptr);
     tree.removeChild (k, nullptr);
+    tree.removeChild (wt, nullptr);
     apvts.replaceState (tree);
+    // make sure every parameter really takes the stored value (bool/choice parameters holding an
+    // in-between normalised value would otherwise be skipped as "unchanged")
+    for (auto child : tree)
+        if (auto* prm = apvts.getParameter (child["id"].toString()))
+            if (child.hasProperty ("value"))
+            {
+                const float norm = prm->convertTo0to1 ((float) child["value"]);
+                if (std::abs (prm->getValue() - norm) > 1.0e-6f) prm->setValueNotifyingHost (norm);
+            }
     if (auto smp = readSampleTree (s))
     {
         const float root = getParamValue ("smpRoot"), fine = getParamValue ("smpFine");
@@ -623,6 +675,12 @@ void EchoformProcessor::setStateInformation (const void* data, int sizeInBytes)
         if (! mono.empty()) { auto a = analyseSound (mono, smp->sampleRate); smp->pitched = a.pitched; smp->detectedRoot = a.pitched ? a.midiNote : 60; }
         currentSample = smp; keepAlive.add (smp);
         juce::ignoreUnused (root, fine);
+    }
+    if (auto w = readSampleTree (wt))
+    {
+        auto t = Wavetable::fromAudio (w->audio.getReadPointer (0), w->audio.getNumSamples(), 44100.0, w->name);
+        { const juce::SpinLock::ScopedLockType l (sampleLock); pendingTable = t; tablePending = true; }
+        customTable = t; tableKeepAlive.add (t);
     }
     if (auto kk = readSampleTree (k))
     {

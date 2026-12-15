@@ -5,9 +5,13 @@ Es besteht aus drei Teilen, die unabhängig voneinander arbeiten:
 
 | Bereich | Was er macht |
 |---|---|
-| **Synth** | Zwei Morph-Oszillatoren (Sinus → Dreieck → Säge → Rechteck → Puls), Rauschen, Sub-Oszillator, FM (B moduliert A), Analog-Drift, Multimode-Filter (TP12/TP24/BP/HP/Notch) mit Drive, Lautstärke- und Modulations-Hüllkurve (Ziele: Tonhöhe, FM, Wellenform, Mischung, Filter), LFO mit Tempo-Sync, Poly/Mono/Legato mit Glide, Modrad- und Aftertouch-Ziel. |
+| **Synth** | Zwei Oszillatoren, je wahlweise *Analog-Morph* (Sinus → Dreieck → Säge → Rechteck → Puls) oder *Wavetable* (8 eingebaute, bandbegrenzte Tabellen, Position modulierbar, Warp-Modi Sync/Biegen/Spiegeln/Quantisieren, eigene Wavetables importierbar – 2048er-Frame-Dateien oder beliebige Klänge, die automatisch in Einzelzyklen zerlegt werden), Rauschen, Sub-Oszillator, FM (B moduliert A), Analog-Drift, Multimode-Filter (TP12/TP24/BP/HP/Notch) mit Drive, Lautstärke- und Modulations-Hüllkurve (Ziele: Tonhöhe, FM, Wellenform, Mischung, Filter), LFO mit Tempo-Sync, Poly/Mono/Legato mit Glide, Modrad- und Aftertouch-Ziel. |
 | **Klang-Import** | Eine Audiodatei hineinziehen: Echoform erkennt Tonhöhe, Hüllkurve, Helligkeit und Geräuschanteil und sucht dann mit einer evolutionären Strategie (CMA-ES) tausende Synth-Patches durch, rendert jeden und vergleicht ihn spektral (Mel-Spektrogramm + Lautheitsverlauf) mit dem Original. Die vier besten, möglichst unterschiedlichen Ergebnisse erscheinen als Varianten mit Ähnlichkeitswert. |
 | **Sampler** | Separater Sampler mit eigener Hüllkurve, eigenem MIDI-Kanal und Tastaturbereich. Modus *Klassisch* (Repitch, Start/Ende, Loop mit Crossfade, Rückwärts) oder *Granular* (Grain-Größe, Dichte, Position, Scan-Tempo = Timestretch unabhängig von der Tonhöhe, Streuung, Pitch-Zufall, Stereo-Breite). Verfremdung: Bitcrusher, Downsampling, Drive, Filter. Grundton wird beim Laden automatisch erkannt. |
+| **Bass-Labor** | Eigene Bass-Engine mit den Modi *Sub*, *808* (Pitch-Drop, langer Ausklang) und *Reese* (vier verstimmte Sägezähne + Sub, Stereo-Breite, Bewegung). Filter, vier Verzerrungsarten, Glide-Noten (überlappende Noten gleiten wie bei einer 808, Modus „Immer“), Pitchbend bis ±24 Halbtöne. Kick-Layer (Synth-Kick oder eigenes Kick-Sample) mit Versatz und Ducking, damit Kick und 808 sauber zusammenspielen. 8 Bass-Presets. |
+| **Sample-Finder** | Durchsucht gewählte Ordner oder den ganzen Computer nach WAV/AIFF/FLAC/OGG/MP3, ordnet Samples automatisch Kategorien zu (Kick, Snare & Clap, Hi-Hat, Percussion, Drum-Loop, Bass & 808, Melodisch, Pad, Vocals, FX), erkennt Loops, BPM und Tonart (aus dem Namen oder per Analyse), Favoriten, Volltextsuche, Vorhören, Laden in Sampler/Kick/Klang-Import und Drag & Drop direkt in Cubase. Der Index wird zwischengespeichert. |
+| **Tonart-Sperre** | Nur Töne der gewählten Tonart sind spielbar (11 Skalen); fremde Töne werden stumm geschaltet oder auf den nächsten Skalenton gezogen. Die Bildschirm-Klaviatur zeigt spielbare Tasten farbig, gesperrte grau. |
+| **Sidechain** | Ducking über den Sidechain-Eingang (in Cubase per Sidechain-Taste) oder per MIDI-Trigger-Kanal, wahlweise für alles, Synth, Sampler oder Bass-Labor. |
 | **Effekte** | Chorus, Delay (Tempo-Sync, Ping-Pong), Hall, Master – gemeinsam für Synth und Sampler. |
 
 Dazu: 12 Werkspresets, eigene Presets (`Dokumente/Echoform/Presets/*.efpreset`), **Mutieren** (Klang zufällig variieren, Stärke einstellbar), **Zufall**, **Zurück** (Undo), skalierbare Oberfläche (50–200 %), Bildschirmtastatur.
@@ -21,6 +25,10 @@ Dazu: 12 Werkspresets, eigene Presets (`Dokumente/Echoform/Presets/*.efpreset`),
 * LFO und Delay folgen dem Projekttempo. Notennamen nach Cubase-Konvention (C3 = MIDI 60).
 * Drag & Drop von Audiodateien aus Explorer/Finder oder der MediaBay.
 * Sample-genaues MIDI-Timing, keine Latenz, Tail-Länge für den Hall gemeldet.
+
+## Native Instruments Komplete Kontrol
+
+Ein offizielles NKS-Siegel setzt einen Partnervertrag mit Native Instruments und deren NKS-SDK voraus und ist hier nicht enthalten. Echoform ist aber so aufgebaut, dass Komplete Kontrol es gut steuern kann: Die ersten 40 Parameter bilden die Gruppe „Schnellzugriff“ in fünf Achter-Seiten (Klang/Filter, Hüllkurven, Bass-Labor, Sampler, Effekte & Sidechain). Komplete Kontrol legt diese Reihenfolge automatisch auf die Regler; eigene Zuordnungen lassen sich dort als Preset speichern.
 
 ## Bauen
 

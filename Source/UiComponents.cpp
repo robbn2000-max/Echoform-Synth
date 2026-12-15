@@ -1,4 +1,5 @@
 #include "UiComponents.h"
+#include "Wavetable.h"
 
 namespace ef
 {
@@ -177,7 +178,10 @@ Section::Section (const juce::String& t, juce::Colour a, juce::AudioProcessorVal
     : title (t), accent (a), header (h), headerHeight (hh)
 {
     for (auto* id : ids)
+    {
+        if (juce::String (id) == "|") { breaks.add (controls.size()); continue; }
         if (auto* d = findDef (id)) addAndMakeVisible (controls.add (new ParamControl (s, *d, accent)));
+    }
     if (header != nullptr) addAndMakeVisible (header);
 }
 
@@ -196,22 +200,35 @@ void Section::resized()
     if (header != nullptr) header->setBounds (r.removeFromTop (headerHeight).reduced (4, 2));
     const int cellW = 72, cellH = 84;
     int x = r.getX(), y = r.getY();
-    for (auto* c : controls)
+    for (int i = 0; i < controls.size(); ++i)
     {
+        auto* c = controls[i];
         const int w = c->isWide() ? cellW * 3 / 2 : cellW;
-        if (x + w > r.getRight() && x > r.getX()) { x = r.getX(); y += cellH; }
+        if ((x + w > r.getRight() || breaks.contains (i)) && x > r.getX()) { x = r.getX(); y += cellH; }
         c->setBounds (x, y, w, c->def.type == PType::Float || c->def.type == PType::Int ? cellH : cellH);
         x += w;
     }
 }
 
 // ================================================================= WavePreview
-WavePreview::WavePreview (juce::AudioProcessorValueTreeState& s, const char* waveId, const char* noiseId, juce::Colour c)
-    : wave (s.getRawParameterValue (waveId)), noise (s.getRawParameterValue (noiseId)), colour (c) { startTimerHz (15); }
+WavePreview::WavePreview (juce::AudioProcessorValueTreeState& s, const char* waveId, const char* noiseId, juce::Colour c, const char* prefix,
+                          std::function<const Wavetable* (int)> resolver)
+    : wave (s.getRawParameterValue (waveId)), noise (s.getRawParameterValue (noiseId)), colour (c), getTable (std::move (resolver))
+{
+    if (prefix != nullptr)
+    {
+        const juce::String px (prefix);
+        type = s.getRawParameterValue (px + "Type"); table = s.getRawParameterValue (px + "Table");
+        warpMode = s.getRawParameterValue (px + "WarpMode"); warp = s.getRawParameterValue (px + "Warp");
+    }
+    startTimerHz (15);
+}
 
 void WavePreview::timerCallback()
 {
-    if (wave->load() != last || noise->load() != lastN) { last = wave->load(); lastN = noise->load(); repaint(); }
+    float sig = wave->load() * 1000.0f + noise->load() * 100.0f;
+    if (type != nullptr) sig += type->load() * 7.0f + table->load() * 13.0f + warpMode->load() * 17.0f + warp->load() * 19.0f;
+    if (sig != lastSig) { lastSig = sig; repaint(); }
 }
 
 void WavePreview::paint (juce::Graphics& g)
@@ -231,10 +248,15 @@ void WavePreview::paint (juce::Graphics& g)
     };
     juce::Path p; juce::Random rnd (42);
     const float n = noise->load();
+    const Wavetable* wt = (type != nullptr && type->load() > 0.5f && getTable) ? getTable ((int) table->load()) : nullptr;
+    const int wm = warpMode != nullptr ? (int) warpMode->load() : 0;
+    const float wa = warp != nullptr ? warp->load() : 0.0f;
     for (int i = 0; i <= 200; ++i)
     {
-        const float t = std::fmod (i / 100.0f, 1.0f);
-        float v = shape (t) * (1 - n) + (rnd.nextFloat() * 2 - 1) * n;
+        float t = std::fmod (i / 100.0f, 1.0f);
+        if (wm > 0) t = warpPhase (t, wm, wa);
+        const float base = wt != nullptr ? wt->lookup (t, wave->load(), 0) : shape (t);
+        float v = base * (1 - n) + (rnd.nextFloat() * 2 - 1) * n;
         const float px = r.getX() + 6 + (r.getWidth() - 12) * i / 200.0f;
         const float py = r.getCentreY() - v * (r.getHeight() * 0.38f);
         if (i == 0) p.startNewSubPath (px, py); else p.lineTo (px, py);

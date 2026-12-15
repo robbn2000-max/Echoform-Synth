@@ -47,7 +47,8 @@ set(ECHOFORM_DSP_SOURCES
   Source/SoundMatcher.cpp
   Source/Presets.cpp
   Source/BassEngine.cpp
-  Source/SampleLibrary.cpp)
+  Source/SampleLibrary.cpp
+  Source/Wavetable.cpp)
 
 target_sources(Echoform PRIVATE
   ${ECHOFORM_DSP_SOURCES}

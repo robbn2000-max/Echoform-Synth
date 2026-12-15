@@ -1,6 +1,7 @@
 // Headless tests for the Echoform engines (run: ./EchoformTests)
 #include "../Source/PluginProcessor.h"
 #include "../Source/SampleLibrary.h"
+#include "../Source/Wavetable.h"
 #include <iostream>
 
 using namespace ef;
@@ -299,6 +300,63 @@ static void testLibrary()
     CHECK (e.category == "Kick" && ! e.loop && std::abs (e.duration - 0.5f) < 0.01f, "unbenannte Kick erkannt als " + e.category);
 }
 
+static void testWavetables()
+{
+    std::cout << "[Wavetable] built-in tables, warp, aliasing, import\n";
+    initBuiltinWavetables();
+    for (int i = 0; i < customWavetableIndex(); ++i)
+        for (int warp = 0; warp < 6; ++warp)
+        {
+            auto p = makeSynthParams (defaults ({ { "oscAType", 1 }, { "oscATable", (float) i }, { "oscAWarpMode", (float) warp }, { "oscAWarp", 0.6f },
+                                                   { "oscAWave", 0.7f }, { "waveEnv", 0.3f }, { "oscMix", 0 }, { "cutoff", 18000 } }));
+            std::vector<float> out (22050);
+            SynthEngine::renderNote (p, 48 + i * 5, 0.8f, 15000, 22050, 44100.0, out.data());
+            float pk; const bool ok = finiteAndAudible (out, pk) && pk < 4.0f;
+            if (! ok || warp == 0) CHECK (ok, wavetableNames()[i] + " warp " + juce::String (warp) + " peak " + juce::String (pk, 3));
+        }
+    // high note: band limiting keeps energy above Nyquist-folded region low (C8 saw-ish frame)
+    {
+        auto p = makeSynthParams (defaults ({ { "oscAType", 1 }, { "oscATable", 0 }, { "oscAWave", 0.67f }, { "oscMix", 0 }, { "cutoff", 20000 }, { "ampS", 1 } }));
+        std::vector<float> out (8192);
+        SynthEngine::renderNote (p, 108, 0.8f, 8192, 8192, 44100.0, out.data());
+        juce::dsp::FFT fft (13); std::vector<float> b (16384, 0.0f);
+        for (int i = 0; i < 8192; ++i) b[(size_t) i] = out[(size_t) i] * (0.5f - 0.5f * std::cos (kTwoPi * i / 8191.0f));
+        fft.performFrequencyOnlyForwardTransform (b.data());
+        const int fundBin = (int) std::round (4186.0 * 8192 / 44100.0);
+        double low = 0, total = 0;
+        for (int k = 1; k < 4096; ++k) { total += b[(size_t) k] * b[(size_t) k]; if (k < fundBin - 8) low += b[(size_t) k] * b[(size_t) k]; }
+        CHECK (low / total < 0.01, "C8 Säge (Wavetable): Aliasing unterhalb des Grundtons " + juce::String (100.0 * low / total, 3) + " %");
+    }
+    // import: arbitrary sound sliced into cycles
+    std::vector<float> snd (44100);
+    for (int i = 0; i < 44100; ++i) { const float t = i / 44100.0f; snd[(size_t) i] = std::sin (kTwoPi * 220 * t) + (t * 0.8f) * std::sin (kTwoPi * 660 * t); }
+    auto wt = Wavetable::fromAudio (snd.data(), (int) snd.size(), 44100.0, "Test");
+    CHECK (wt->numFrames() == 16, "Klang -> " + juce::String (wt->numFrames()) + " Wavetable-Frames");
+    std::vector<float> frames (2048 * 8);
+    for (size_t i = 0; i < frames.size(); ++i) frames[i] = std::sin (kTwoPi * (float) (i % 2048) / 2048.0f * (1 + (float) (i / 2048)));
+    auto wt2 = Wavetable::fromAudio (frames.data(), (int) frames.size(), 44100.0, "Frames");
+    CHECK (wt2->numFrames() == 8, "2048er-Frame-Datei -> 8 Frames");
+}
+
+static void testBassGlide()
+{
+    std::cout << "[Bass-Labor] 808 glide notes + pitchbend\n";
+    BassEngine e; e.prepare (44100);
+    e.setParams (makeBassParams (defaults ({ { "bassOn", 1 }, { "bassMode", 1 }, { "bassGlide", 0.1f }, { "kickOn", 0 }, { "bassDecay", 5 } })));
+    juce::AudioBuffer<float> b (2, 44100); b.clear();
+    e.handleMidi (juce::MidiMessage::noteOn (1, 36, 0.9f));
+    e.render (b, 0, 11025);
+    e.handleMidi (juce::MidiMessage::noteOn (1, 43, 0.9f));   // overlapping -> glide, no retrigger
+    e.render (b, 11025, 11025);
+    e.handleMidi (juce::MidiMessage::pitchWheel (1, 16383));
+    e.render (b, 22050, 22050);
+    auto zc = [&] (int from, int len) { float conf; return detectPitch (b.getReadPointer (0, from), len, 44100.0, conf); };
+    const float f1 = zc (6000, 4000), f2 = zc (18000, 4000), f3 = zc (38000, 4000);
+    CHECK (std::abs (f1 - 65.4f) < 6 && std::abs (f2 - 98.0f) < 8 && f3 > f2 * 1.6f,
+           "C1 " + juce::String (f1, 1) + " Hz -> G1 " + juce::String (f2, 1) + " Hz -> +12 st Bend " + juce::String (f3, 1) + " Hz");
+    CHECK (e.activeVoiceCount() == 1, "Glide ohne neue Stimme");
+}
+
 static juce::TextButton* findButton (juce::Component& c, const juce::String& text)
 {
     if (auto* b = dynamic_cast<juce::TextButton*> (&c)) if (b->getButtonText() == text) return b;
@@ -352,10 +410,12 @@ static void snapshots (const juce::File& dir)
     juce::Thread::sleep (200);
     while (lib->scanning()) juce::Thread::sleep (50);
 
+    p.setParamValue ("oscAType", 1); p.setParamValue ("oscATable", 2); p.setParamValue ("oscAWarpMode", 2); p.setParamValue ("oscAWarp", 0.4f);
+    p.setParamValue ("oscBType", 1); p.setParamValue ("oscBTable", 5); p.setParamValue ("oscBWave", 0.5f);
     p.setParamValue ("scaleOn", 1); p.setParamValue ("scaleRoot", 0); p.setParamValue ("scaleType", 1);
     p.applyBassPreset (2);
     std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
-    ed->setSize (1200, 860);
+    ed->setSize (1200, 900);
     const char* tabs[] = { "Synth", "Bass-Labor", "Sampler", "Klang-Import", "Sample-Finder", "Effekte" };
     for (int i = 0; i < 6; ++i)
     {
@@ -384,6 +444,8 @@ int main()
     testBass();
     testScaleAndSidechain();
     testLibrary();
+    testWavetables();
+    testBassGlide();
     std::cout << (failures == 0 ? "\nALL TESTS PASSED\n" : "\nFAILURES: " + std::to_string (failures) + "\n");
     return failures == 0 ? 0 : 1;
 }

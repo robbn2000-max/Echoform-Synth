@@ -1,9 +1,12 @@
 #include "Params.h"
+#include "Wavetable.h"
 
 namespace ef
 {
 static const char* kWaves = "Sinus|Dreieck|S\xc3\xa4ge|Rechteck|Sample & Hold";
 static const char* kDivs  = "1/1|1/2|1/2.|1/2T|1/4|1/4.|1/4T|1/8|1/8.|1/8T|1/16|1/16.|1/16T|1/32";
+static const char* kTables = "Klassik|Obert\xc3\xb6ne|Formant (Vokale)|Pulsbreite|Sync-Sweep|FM-Glocke|Digital|Spektral-Wandel|Eigene (importiert)";
+static const char* kWarps  = "Aus|Sync|Biegen +|Biegen \xe2\x88\x92|Spiegeln|Quantisieren";
 static const char* kChan  = "Omni|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16";
 
 const std::vector<GroupDef>& groupDefs()
@@ -31,12 +34,20 @@ const std::vector<ParamDef>& paramDefs()
     using P = PType;
     static const std::vector<ParamDef> d {
         // ---------------- Oscillators
-        { "oscAWave",  "Osc A Wellenform", "Form",     "osc", P::Float, 0, 1, 0.5f, 0, nullptr, "", true },
+        { "oscAType",  "Osc A Typ",        "Typ",      "osc", P::Choice, 0, 1, 0, 0, "Analog-Morph|Wavetable", "", false },
+        { "oscATable", "Osc A Wavetable",  "Wavetable","osc", P::Choice, 0, 8, 0, 0, kTables, "", false },
+        { "oscAWarpMode","Osc A Warp-Modus","Warp",    "osc", P::Choice, 0, 5, 0, 0, kWarps, "", false },
+        { "oscAWarp",  "Osc A Warp",       "Warp-Menge","osc", P::Float, 0, 1, 0, 0, nullptr, "", true },
+        { "oscAWave",  "Osc A Wellenform / Position", "Form/Pos.", "osc", P::Float, 0, 1, 0.5f, 0, nullptr, "", true },
         { "oscAOct",   "Osc A Oktave",     "Oktave",   "osc", P::Int,  -3, 3, 0, 0, nullptr, "", false },
         { "oscASemi",  "Osc A Halbton",    "Halbton",  "osc", P::Int, -12, 12, 0, 0, nullptr, "st", false },
         { "oscAFine",  "Osc A Fein",       "Fein",     "osc", P::Float, -100, 100, 0, 0, nullptr, "ct", false },
         { "oscANoise", "Osc A Rauschen",   "Rauschen", "osc", P::Float, 0, 1, 0, 0, nullptr, "", true },
-        { "oscBWave",  "Osc B Wellenform", "Form",     "osc", P::Float, 0, 1, 0.75f, 0, nullptr, "", true },
+        { "oscBType",  "Osc B Typ",        "Typ",      "osc", P::Choice, 0, 1, 0, 0, "Analog-Morph|Wavetable", "", false },
+        { "oscBTable", "Osc B Wavetable",  "Wavetable","osc", P::Choice, 0, 8, 0, 0, kTables, "", false },
+        { "oscBWarpMode","Osc B Warp-Modus","Warp",    "osc", P::Choice, 0, 5, 0, 0, kWarps, "", false },
+        { "oscBWarp",  "Osc B Warp",       "Warp-Menge","osc", P::Float, 0, 1, 0, 0, nullptr, "", true },
+        { "oscBWave",  "Osc B Wellenform / Position", "Form/Pos.", "osc", P::Float, 0, 1, 0.75f, 0, nullptr, "", true },
         { "oscBOct",   "Osc B Oktave",     "Oktave",   "osc", P::Int,  -3, 3, 0, 0, nullptr, "", true },
         { "oscBSemi",  "Osc B Halbton",    "Halbton",  "osc", P::Int, -12, 12, 7, 0, nullptr, "st", true },
         { "oscBFine",  "Osc B Fein",       "Fein",     "osc", P::Float, -100, 100, 6, 0, nullptr, "ct", true },
@@ -140,6 +151,8 @@ const std::vector<ParamDef>& paramDefs()
         { "bassDistType","Bass Verzerrung Typ", "Verzerrung","bass", P::Choice, 0, 3, 0, 0, "Warm|Hart|Fold|Bitcrush", "", false },
         { "bassDrive",  "Bass Verzerrung",      "Drive",     "bass", P::Float, 0, 1, 0.2f, 0, nullptr, "", false },
         { "bassGlide",  "Bass Glide",           "Glide",     "bass", P::Float, 0, 1, 0.05f, 0.15f, nullptr, "s", false },
+        { "bassGlideMode","Bass Glide-Modus",   "Glide-Modus","bass", P::Choice, 0, 1, 0, 0, "Nur gebundene Noten|Immer", "", false },
+        { "bassBend",   "Bass Pitchbend-Bereich","Bend",     "bass", P::Int, 0, 24, 12, 0, nullptr, "st", false },
         { "bassMono",   "Bass Mono/Legato",     "Mono",      "bass", P::Bool, 0, 1, 1, 0, nullptr, "", false },
         { "bassChan",   "Bass MIDI-Kanal",      "Kanal",     "bass", P::Choice, 0, 16, 0, 0, kChan, "", false },
         { "bassKeyLow", "Bass Tastatur von",    "Von",       "bass", P::Int, 0, 127, 0, 0, nullptr, "", false },
@@ -310,6 +323,12 @@ SynthParams makeSynthParams (const ValueGetter& g)
     SynthParams p;
     p.on = g ("synthOn") > 0.5f; p.level = g ("synthLevel"); p.channel = (int) g ("synthChan");
     p.oscAWave = g ("oscAWave"); p.oscBWave = g ("oscBWave");
+    p.oscAType = (int) g ("oscAType"); p.oscBType = (int) g ("oscBType");
+    p.oscATable = (int) g ("oscATable"); p.oscBTable = (int) g ("oscBTable");
+    p.oscAWarpMode = (int) g ("oscAWarpMode"); p.oscBWarpMode = (int) g ("oscBWarpMode");
+    p.oscAWarp = g ("oscAWarp"); p.oscBWarp = g ("oscBWarp");
+    p.tableA = p.oscATable == customWavetableIndex() ? nullptr : builtinWavetable (p.oscATable);
+    p.tableB = p.oscBTable == customWavetableIndex() ? nullptr : builtinWavetable (p.oscBTable);
     p.oscAOct = (int) g ("oscAOct"); p.oscBOct = (int) g ("oscBOct");
     p.oscASemi = g ("oscASemi"); p.oscBSemi = g ("oscBSemi");
     p.oscAFine = g ("oscAFine"); p.oscBFine = g ("oscBFine");
@@ -362,6 +381,7 @@ BassParams makeBassParams (const ValueGetter& g)
     p.drop = g ("bassDrop"); p.dropTime = g ("bassDropTime"); p.a = g ("bassA"); p.decay = g ("bassDecay"); p.s = g ("bassS"); p.r = g ("bassR");
     p.detune = g ("reeseDetune"); p.width = g ("reeseWidth"); p.move = g ("reeseMove");
     p.cutoff = g ("bassCutoff"); p.reso = g ("bassReso"); p.fltEnv = g ("bassFltEnv"); p.distType = (int) g ("bassDistType"); p.drive = g ("bassDrive");
+    p.glideAlways = (int) g ("bassGlideMode") == 1; p.bendRange = g ("bassBend");
     p.glide = g ("bassGlide"); p.mono = g ("bassMono") > 0.5f; p.channel = (int) g ("bassChan");
     p.keyLow = (int) g ("bassKeyLow"); p.keyHigh = (int) g ("bassKeyHigh"); p.level = g ("bassLevel");
     p.kickOn = g ("kickOn") > 0.5f; p.kickSource = (int) g ("kickSource"); p.kickTone = g ("kickTone"); p.kickPunch = g ("kickPunch");

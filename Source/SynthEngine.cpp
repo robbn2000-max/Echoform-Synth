@@ -1,4 +1,5 @@
 #include "SynthEngine.h"
+#include "Wavetable.h"
 
 namespace ef
 {
@@ -116,6 +117,10 @@ void SynthVoice::render (float* out, int n, const SynthParams& p, const ModState
             curMix   = std::clamp (p.oscMix + p.mixEnv * modEnv, 0.0f, 1.0f);
             float fm = std::clamp (fmBase + p.fmEnv * modEnv, 0.0f, 1.0f);
             fmIdx = fm * fm * 2.5f;
+            const float warpFacA = p.oscAWarpMode == 1 ? 1.0f + 7.0f * p.oscAWarp : 1.0f;
+            const float warpFacB = p.oscBWarpMode == 1 ? 1.0f + 7.0f * p.oscBWarp : 1.0f;
+            levelA = Wavetable::levelFor (incA * (1.0f + fmIdx) * warpFacA);
+            levelB = Wavetable::levelFor (incB * warpFacB);
 
             float cutOct = p.fltEnv * 7.0f * modEnv + p.fltKey * (currentPitch - 60.0f) / 12.0f
                          + p.lfoFilter * 3.0f * lfo + fltWheel;
@@ -126,15 +131,16 @@ void SynthVoice::render (float* out, int n, const SynthParams& p, const ModState
         }
 
         // oscillator B
-        const float tb = (float) phaseB;
-        float b = renderWave (tb, incB, p.oscBWave);
+        const float tb = p.oscBWarpMode > 0 ? warpPhase ((float) phaseB, p.oscBWarpMode, p.oscBWarp) : (float) phaseB;
+        float b = (p.oscBType == 1 && p.tableB != nullptr) ? p.tableB->lookup (tb, p.oscBWave, levelB) : renderWave (tb, incB, p.oscBWave);
         if (p.oscBNoise > 0) b = b * (1.0f - p.oscBNoise) + rng.nextBi() * p.oscBNoise;
         phaseB += incB; if (phaseB >= 1.0) phaseB -= 1.0;
 
         // oscillator A (phase modulated by B)
         float ta = (float) phaseA + fmIdx * b;
         ta -= std::floor (ta);
-        float a = renderWave (ta, incA * (1.0f + fmIdx), curWaveA);
+        if (p.oscAWarpMode > 0) ta = warpPhase (ta, p.oscAWarpMode, p.oscAWarp);
+        float a = (p.oscAType == 1 && p.tableA != nullptr) ? p.tableA->lookup (ta, curWaveA, levelA) : renderWave (ta, incA * (1.0f + fmIdx), curWaveA);
         if (p.oscANoise > 0) a = a * (1.0f - p.oscANoise) + rng.nextBi() * p.oscANoise;
         phaseA += incA; if (phaseA >= 1.0) phaseA -= 1.0;
 

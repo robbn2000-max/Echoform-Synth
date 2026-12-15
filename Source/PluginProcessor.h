@@ -10,6 +10,7 @@
 #include "Presets.h"
 #include "BassEngine.h"
 #include "Sidechain.h"
+#include "Wavetable.h"
 #include <unordered_map>
 
 class EchoformProcessor : public juce::AudioProcessor, private juce::Timer
@@ -64,6 +65,9 @@ public:
     void previewReference();
     bool previewFile (const juce::File& f);
     bool loadKickFile (const juce::File& f, juce::String& error);
+    bool loadWavetableFile (const juce::File& f, juce::String& error);
+    const ef::Wavetable* tableForIndex (int index) const;   // message thread (UI preview)
+    juce::String customWavetableName() const { return customTable != nullptr ? customTable->name : juce::String(); }
     ef::SampleData::Ptr getKickSample() const { return kickSample; }
     float getDuckReduction() const { return duckDisplay.load(); }
     bool isSidechainConnected() const;
@@ -101,6 +105,9 @@ private:
     std::atomic<float> duckDisplay { 0.0f };
     ef::SampleData::Ptr kickSample, pendingKick;
     bool kickPending = false;
+    ef::Wavetable::Ptr customTable, pendingTable, audioTable;
+    bool tablePending = false;
+    juce::ReferenceCountedArray<ef::Wavetable> tableKeepAlive;
     static ef::SampleData::Ptr makeSample (const juce::AudioBuffer<float>& audio, double sr, const juce::String& name, const juce::String& path);
     static void writeSampleTree (juce::ValueTree& parent, const char* tag, const ef::SampleData* s);
     ef::SampleData::Ptr readSampleTree (const juce::ValueTree& t);

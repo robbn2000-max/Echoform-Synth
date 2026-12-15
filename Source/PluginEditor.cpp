@@ -62,22 +62,61 @@ public:
 } // namespace
 
 // =====================================================================================
+class OscHeader : public juce::Component
+{
+public:
+    OscHeader (EchoformProcessor& p, const char* prefix, const char* waveId, const char* noiseId)
+        : proc (p), px (prefix),
+          preview (p.apvts, waveId, noiseId, Colours::synth, prefix, [&p] (int i) { return p.tableForIndex (i); })
+    {
+        addAndMakeVisible (preview);
+        addAndMakeVisible (load);
+        load.setTooltip (T ("Eigene Wavetable laden: WAV mit 2048-Sample-Frames (z. B. aus Serum/Vital) oder ein beliebiger Klang, der automatisch in Einzelzyklen zerlegt wird."));
+        load.onClick = [this]
+        {
+            chooser = std::make_unique<juce::FileChooser> (T ("Wavetable oder Klang laden"), juce::File(), kAudioWildcard);
+            chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc)
+            {
+                juce::String err;
+                if (! fc.getResult().existsAsFile()) return;
+                if (proc.loadWavetableFile (fc.getResult(), err))
+                {
+                    proc.setParamValue (px + "Type", 1.0f);
+                    proc.setParamValue (px + "Table", (float) customWavetableIndex());
+                }
+                else juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Echoform", err);
+            });
+        };
+    }
+    void resized() override
+    {
+        auto r = getLocalBounds();
+        load.setBounds (r.removeFromRight (130).reduced (0, 2));
+        r.removeFromRight (6);
+        preview.setBounds (r);
+    }
+    EchoformProcessor& proc; juce::String px;
+    WavePreview preview;
+    juce::TextButton load { T ("Wavetable laden …") };
+    std::unique_ptr<juce::FileChooser> chooser;
+};
+
 class SynthPage : public juce::Component
 {
 public:
-    SynthPage (juce::AudioProcessorValueTreeState& s)
-        : waveA (s, "oscAWave", "oscANoise", Colours::synth), waveB (s, "oscBWave", "oscBNoise", Colours::synth),
-          ampView (s, { "ampA", "ampD", "ampS", "ampR" }, Colours::synth), modView (s, { "modA", "modD", "modS", "modR" }, Colours::import),
-          oscA (T ("Oszillator A"), Colours::synth, s, { "oscAWave", "oscAOct", "oscASemi", "oscAFine", "oscANoise" }, &waveA, 50),
-          oscB (T ("Oszillator B"), Colours::synth, s, { "oscBWave", "oscBOct", "oscBSemi", "oscBFine", "oscBNoise" }, &waveB, 50),
-          mix (T ("Mischung & FM"), Colours::synth, s, { "oscMix", "subLevel", "fmAmount", "drift" }),
-          filter (T ("Filter"), Colours::synth, s, { "fltMode", "cutoff", "reso", "fltEnv", "fltKey", "fltDrive" }),
-          amp (T ("Lautstärke-Hüllkurve"), Colours::synth, s, { "ampA", "ampD", "ampS", "ampR" }, &ampView, 50),
-          modEnv (T ("Modulations-Hüllkurve"), Colours::import, s, { "modA", "modD", "modS", "modR" }, &modView, 50),
-          modTargets (T ("Mod-Hüllkurve steuert"), Colours::import, s, { "pitchEnv", "fmEnv", "waveEnv", "mixEnv" }),
-          lfo (T ("LFO"), Colours::import, s, { "lfoWave", "lfoRate", "lfoSync", "lfoDiv", "lfoPitch", "lfoFilter", "lfoAmp", "lfoDelay" }),
-          voice (T ("Stimme & Spielweise"), Colours::fx, s, { "synthOn", "voiceMode", "glide", "velSens", "bendRange", "wheelTarget", "wheelAmount", "synthChan", "synthLevel" }),
-          tip (T ("Tipp"), T ("Doppelklick setzt einen Regler zurück. Alle Regler sind in Cubase automatisierbar und erscheinen dort gruppiert; die Gruppe „Schnellzugriff“ enthält die wichtigsten Regler in Achter-Seiten (z. B. für Komplete Kontrol). Per MIDI-Kanal lassen sich Synth, Bass-Labor und Sampler getrennt spielen."), Colours::fx)
+    SynthPage (EchoformProcessor& p)
+        : headA (p, "oscA", "oscAWave", "oscANoise"), headB (p, "oscB", "oscBWave", "oscBNoise"),
+          ampView (p.apvts, { "ampA", "ampD", "ampS", "ampR" }, Colours::synth), modView (p.apvts, { "modA", "modD", "modS", "modR" }, Colours::import),
+          oscA (T ("Oszillator A"), Colours::synth, p.apvts, { "oscAType", "oscATable", "oscAWarpMode", "oscAWarp", "|", "oscAWave", "oscAOct", "oscASemi", "oscAFine", "oscANoise" }, &headA, 38),
+          oscB (T ("Oszillator B"), Colours::synth, p.apvts, { "oscBType", "oscBTable", "oscBWarpMode", "oscBWarp", "|", "oscBWave", "oscBOct", "oscBSemi", "oscBFine", "oscBNoise" }, &headB, 38),
+          mix (T ("Mischung & FM"), Colours::synth, p.apvts, { "oscMix", "subLevel", "|", "fmAmount", "drift" }),
+          filter (T ("Filter"), Colours::synth, p.apvts, { "fltMode", "cutoff", "reso", "fltEnv", "fltKey", "fltDrive" }),
+          amp (T ("Lautstärke-Hüllkurve"), Colours::synth, p.apvts, { "ampA", "ampD", "ampS", "ampR" }, &ampView, 44),
+          modEnv (T ("Modulations-Hüllkurve"), Colours::import, p.apvts, { "modA", "modD", "modS", "modR" }, &modView, 44),
+          modTargets (T ("Mod-Hüllkurve steuert"), Colours::import, p.apvts, { "pitchEnv", "fmEnv", "waveEnv", "mixEnv" }),
+          lfo (T ("LFO"), Colours::import, p.apvts, { "lfoWave", "lfoRate", "lfoSync", "lfoDiv", "lfoPitch", "lfoFilter", "lfoAmp", "lfoDelay" }),
+          voice (T ("Stimme & Spielweise"), Colours::fx, p.apvts, { "synthOn", "voiceMode", "glide", "velSens", "bendRange", "wheelTarget", "wheelAmount", "synthChan", "synthLevel" }),
+          tip (T ("Tipp"), T ("Typ „Wavetable“: „Form/Pos.“ fährt durch die Tabelle, „> Form“ moduliert die Position per Hüllkurve. Warp verbiegt die Phase. Doppelklick setzt Regler zurück; die Gruppe „Schnellzugriff“ enthält die wichtigsten Regler in Achter-Seiten (z. B. für Komplete Kontrol)."), Colours::fx)
     {
         for (auto* c : std::initializer_list<juce::Component*> { &oscA, &oscB, &mix, &filter, &amp, &modEnv, &modTargets, &lfo, &voice, &tip })
             addAndMakeVisible (c);
@@ -85,15 +124,15 @@ public:
     void resized() override
     {
         auto r = getLocalBounds();
-        RowLayout::layout (r.removeFromTop (rowHHeader), { { &oscA, sectionWidth (5) }, { &oscB, sectionWidth (5) }, { &mix, sectionWidth (4) } });
+        RowLayout::layout (r.removeFromTop (30 + 38 + 2 * 84 + 8), { { &oscA, 470 }, { &oscB, 470 }, { &mix, sectionWidth (2) } });
         r.removeFromTop (8);
-        RowLayout::layout (r.removeFromTop (rowHHeader), { { &filter, sectionWidth (5, 1) }, { &amp, sectionWidth (4) }, { &modEnv, sectionWidth (4) } });
+        RowLayout::layout (r.removeFromTop (rowHHeader - 6), { { &filter, sectionWidth (5, 1) }, { &amp, sectionWidth (4) }, { &modEnv, sectionWidth (4) } });
         r.removeFromTop (8);
         RowLayout::layout (r.removeFromTop (rowH), { { &modTargets, sectionWidth (4) }, { &lfo, sectionWidth (6, 2) } });
         r.removeFromTop (8);
         RowLayout::layout (r.removeFromTop (rowH), { { &voice, sectionWidth (6, 3) }, { &tip, 300 } });
     }
-    WavePreview waveA, waveB; EnvelopeView ampView, modView;
+    OscHeader headA, headB; EnvelopeView ampView, modView;
     Section oscA, oscB, mix, filter, amp, modEnv, modTargets, lfo, voice;
     InfoPanel tip;
 };
@@ -405,7 +444,7 @@ class BassPage : public juce::Component
 public:
     BassPage (EchoformProcessor& p)
         : proc (p),
-          bassSec (T ("Bass"), Colours::sampler, p.apvts, { "bassOn", "bassMode", "bassOct", "bassShape", "bassGlide", "bassMono" }),
+          bassSec (T ("Bass"), Colours::sampler, p.apvts, { "bassOn", "bassMode", "bassOct", "bassShape", "bassMono", "bassGlide", "bassGlideMode", "bassBend" }),
           drop (T ("808-Pitch-Drop"), Colours::sampler, p.apvts, { "bassDrop", "bassDropTime" }),
           env (T ("Hüllkurve"), Colours::sampler, p.apvts, { "bassA", "bassDecay", "bassS", "bassR" }),
           reese (T ("Reese"), Colours::import, p.apvts, { "reeseDetune", "reeseWidth", "reeseMove" }),
@@ -413,7 +452,7 @@ public:
           routing (T ("Routing"), Colours::fx, p.apvts, { "bassChan", "bassKeyLow", "bassKeyHigh", "bassLevel" }),
           kick (T ("Kick-Layer"), Colours::synth, p.apvts, { "kickOn", "kickSource", "kickTone", "kickPunch", "kickDecay", "kickClick", "kickTune", "kickLevel" }, &kickHeader, 32),
           glue (T ("Kick ↔ Bass"), Colours::synth, p.apvts, { "bassOffset", "kickDuck" }),
-          info (T ("So geht's"), T ("Sub: reine Tiefbass-Welle. 808: Sub mit Pitch-Drop und langem Ausklang. Reese: vier verstimmte Sägezähne plus Sub. Die Kick startet mit jeder neuen Note; „Ducking“ lässt den Bass der Kick ausweichen, „Versatz“ setzt den Bass später ein. Im Mono-Modus gleiten gebundene Noten wie bei einer 808."), Colours::sampler)
+          info (T ("So geht's"), T ("Sub: reine Tiefbass-Welle. 808: Sub mit Pitch-Drop und langem Ausklang. Reese: vier verstimmte Sägezähne plus Sub. Die Kick startet mit jeder neuen Note; „Ducking“ lässt den Bass der Kick ausweichen, „Versatz“ setzt den Bass später ein. Glide-Noten: Im Mono-Modus gleiten überlappende Noten wie bei einer 808 (Glide-Modus „Immer“ gleitet auch bei getrennten Noten); Pitchbend biegt den Bass um bis zu ±24 Halbtöne."), Colours::sampler)
     {
         int i = 0;
         for (auto& pr : bassPresets())
@@ -460,7 +499,7 @@ public:
         const int w = pb.getWidth() / juce::jmax (1, presetButtons.size());
         for (auto* b : presetButtons) b->setBounds (pb.removeFromLeft (w).reduced (3, 0));
         r.removeFromTop (8);
-        RowLayout::layout (r.removeFromTop (rowH), { { &bassSec, sectionWidth (5, 1) }, { &drop, sectionWidth (2) }, { &env, sectionWidth (4) } });
+        RowLayout::layout (r.removeFromTop (rowH), { { &bassSec, sectionWidth (6, 2) }, { &drop, sectionWidth (2) }, { &env, sectionWidth (4) } });
         r.removeFromTop (8);
         RowLayout::layout (r.removeFromTop (rowH), { { &reese, sectionWidth (3) }, { &tone, sectionWidth (4, 1) }, { &routing, sectionWidth (3, 1) } });
         r.removeFromTop (8);
@@ -815,7 +854,7 @@ class EchoformEditor::Content : public juce::Component, public juce::DragAndDrop
 public:
     enum Page { pSynth, pBass, pSampler, pImport, pFinder, pFx };
     Content (EchoformProcessor& p)
-        : proc (p), synthPage (p.apvts), bassPage (p), samplerPage (p), importPage (p),
+        : proc (p), synthPage (p), bassPage (p), samplerPage (p), importPage (p),
           finderPage (p, [this] (int i) { showPage (i); }), fxPage (p.apvts),
           keyboard (p),
           scaleOn (p.apvts, *findDef ("scaleOn"), Colours::synth), scaleRoot (p.apvts, *findDef ("scaleRoot"), Colours::synth),

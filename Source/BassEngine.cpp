@@ -39,7 +39,7 @@ static inline float distort (float x, int type, float drive, float& hold, int& c
     }
 }
 
-void BassVoice::render (float* outL, float* outR, int n, const BassParams& p, const SampleData* ks, float* kickL, float* kickR)
+void BassVoice::render (float* outL, float* outR, int n, const BassParams& p, const SampleData* ks, float* kickL, float* kickR, float bendSemis)
 {
     if (! active) return;
     const float fsr = (float) sr;
@@ -89,7 +89,7 @@ void BassVoice::render (float* outL, float* outR, int n, const BassParams& p, co
         const int bt = t - delaySamples;
 
         currentPitch = glideCoef > 0 ? targetPitch + (currentPitch - targetPitch) * glideCoef : targetPitch;
-        float pitch = currentPitch + p.oct * 12.0f;
+        float pitch = currentPitch + p.oct * 12.0f + bendSemis;
         if (p.mode == 1) pitch += p.drop * std::exp (-(float) bt / dropTau);
         const float f0 = std::min (midiToHz (pitch), fsr * 0.45f);
         const float inc = f0 / fsr;
@@ -177,8 +177,13 @@ void BassEngine::handleMidi (const juce::MidiMessage& m)
         {
             auto& v = voices[0];
             for (int i = 1; i < maxVoices; ++i) voices[i].kill();
-            if (v.isActive() && held.size() > 1 && v.held) v.glideTo (n);       // legato: slide, no new kick
-            else v.start (n, m.getFloatVelocity(), (params.glide > 0 && lastPitch >= 0 && v.isActive()) ? v.currentPitch : -1.0f, params, ++seed * 2654435761u);
+            if (v.isActive() && held.size() > 1 && v.held) v.glideTo (n);       // overlapping (gebunden): slide, no new kick
+            else
+            {
+                float from = -1.0f;
+                if (params.glideAlways && params.glide > 0 && lastPitch >= 0) from = v.isActive() ? v.currentPitch : lastPitch;
+                v.start (n, m.getFloatVelocity(), from, params, ++seed * 2654435761u);
+            }
             v.age = ++ageCounter;
         }
         else
@@ -186,7 +191,7 @@ void BassEngine::handleMidi (const juce::MidiMessage& m)
             BassVoice* v = nullptr;
             for (auto& x : voices) if (! x.isActive()) { v = &x; break; }
             if (v == nullptr) for (auto& x : voices) if (v == nullptr || x.age < v->age) v = &x;
-            v->start (n, m.getFloatVelocity(), -1.0f, params, ++seed * 2654435761u);
+            v->start (n, m.getFloatVelocity(), (params.glideAlways && params.glide > 0 && lastPitch >= 0) ? lastPitch : -1.0f, params, ++seed * 2654435761u);
             v->age = ++ageCounter;
         }
         lastPitch = (float) n;
@@ -207,6 +212,7 @@ void BassEngine::handleMidi (const juce::MidiMessage& m)
         for (auto& v : voices)
             if (v.isActive() && v.held && v.note == n) { if (sustainPedal) { v.sustained = true; v.held = false; } else v.release(); }
     }
+    else if (m.isPitchWheel()) bend = (m.getPitchWheelValue() - 8192) / 8192.0f;
     else if (m.isSustainPedalOn()) sustainPedal = true;
     else if (m.isSustainPedalOff()) { sustainPedal = false; for (auto& v : voices) if (v.sustained) { v.sustained = false; v.release(); } }
     else if (m.isAllNotesOff() || m.isAllSoundOff()) allNotesOff();
@@ -223,7 +229,7 @@ void BassEngine::render (juce::AudioBuffer<float>& buffer, int start, int num)
         if (v.isActive())
         {
             v.render (scratch.getWritePointer (0), scratch.getWritePointer (1), num, params, kickSample.get(),
-                      scratch.getWritePointer (2), scratch.getWritePointer (3));
+                      scratch.getWritePointer (2), scratch.getWritePointer (3), bend * params.bendRange);
             any = true;
         }
     if (! any) return;

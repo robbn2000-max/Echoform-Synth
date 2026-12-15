@@ -15,7 +15,7 @@ public:
     void release() { amp.noteOff(); held = false; }
     void kill() { amp.reset(); active = false; kickActive = false; }
     bool isActive() const { return active; }
-    void render (float* l, float* r, int n, const BassParams& p, const SampleData* kickSample, float* kickOutL, float* kickOutR);
+    void render (float* l, float* r, int n, const BassParams& p, const SampleData* kickSample, float* kickOutL, float* kickOutR, float bendSemis = 0);
 
     int note = 36; bool held = false, sustained = false; uint64_t age = 0; float currentPitch = 36;
 
@@ -53,7 +53,7 @@ private:
     std::vector<int> held;
     double sr = 44100.0;
     uint64_t ageCounter = 0; uint32_t seed = 11;
-    float lastPitch = -1; bool sustainPedal = false;
+    float lastPitch = -1, bend = 0; bool sustainPedal = false;
     juce::AudioBuffer<float> scratch;
     juce::SmoothedValue<float> gain, kickGain;
 };

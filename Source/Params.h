@@ -4,6 +4,7 @@
 
 namespace ef
 {
+class Wavetable;
 inline juce::String T (const char* utf8) { return juce::String::fromUTF8 (utf8); }
 
 enum class PType { Float, Int, Bool, Choice };
@@ -43,6 +44,10 @@ struct SynthParams
     float level = 0.0f;        // dB
     int   channel = 0;         // 0 = omni
     float oscAWave = 0.5f, oscBWave = 0.5f;
+    int   oscAType = 0, oscBType = 0, oscATable = 0, oscBTable = 0, oscAWarpMode = 0, oscBWarpMode = 0;
+    float oscAWarp = 0, oscBWarp = 0;
+    const Wavetable* tableA = nullptr;   // resolved wavetable (nullptr = fall back to analog morph)
+    const Wavetable* tableB = nullptr;
     int   oscAOct = 0, oscBOct = 0;
     float oscASemi = 0, oscBSemi = 0, oscAFine = 0, oscBFine = 0;
     float oscANoise = 0, oscBNoise = 0;
@@ -96,7 +101,7 @@ struct BassParams
     float a = 0.002f, decay = 1.6f, s = 0, r = 0.15f;
     float detune = 0.35f, width = 0.5f, move = 0.3f;
     float cutoff = 2500, reso = 0.15f, fltEnv = 0; int distType = 0; float drive = 0.2f;
-    float glide = 0.05f; bool mono = true; int channel = 0, keyLow = 0, keyHigh = 127; float level = -6;
+    float glide = 0.05f, bendRange = 12; bool mono = true, glideAlways = false; int channel = 0, keyLow = 0, keyHigh = 127; float level = -6;
     bool kickOn = true; int kickSource = 0; float kickTone = 50, kickPunch = 0.6f, kickDecay = 0.35f, kickClick = 0.3f;
     int kickTune = 0; float kickLevel = -3, offsetMs = 0, duck = 0.5f;
 };
