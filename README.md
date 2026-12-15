@@ -66,6 +66,16 @@ Auf der Build-Seite unter *Artifacts* **Echoform-macOS** laden. Darin liegen `Ec
    ```
 4. In Cubase: Studio → VST-Plug-in-Manager → Neu laden.
 
+### Selbst bauen auf dem Mac (ein Befehl)
+
+Falls der automatische Mac-Build nicht verfügbar ist: Quellcode-ZIP entpacken, Terminal öffnen und
+
+```
+bash ~/Downloads/Echoform-Quellcode/scripts/build-mac.sh
+```
+
+ausführen (Pfad anpassen). Das Skript prüft die Xcode-Kommandozeilenwerkzeuge und CMake, baut Echoform als Universal-Version (Apple Silicon und Intel) und installiert VST3 und App direkt an die richtigen Stellen.
+
 ### Standalone-App
 
 Die App läuft ohne Cubase. Angeschlossene MIDI-Keyboards werden automatisch eingeschaltet. Audio-Ausgang, Puffergröße und MIDI-Geräte stellst du oben links unter **Options → Audio/MIDI Settings** ein. Ohne Keyboard spielst du über die Klaviatur unten. Die Einstellungen und der letzte Klang bleiben beim Beenden erhalten.

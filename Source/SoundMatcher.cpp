@@ -1,6 +1,7 @@
 #include "SoundMatcher.h"
 #include "SynthEngine.h"
 #include <thread>
+#include <iostream>
 #include <random>
 #include <unordered_map>
 
@@ -566,7 +567,7 @@ void SoundMatcher::run()
     const auto seedG = I.fromValues (seedVals);
 
     // ---- family 1: resynthesis (tonal sounds only)
-    const bool tonal = A.pitched && A.pitchConfidence > 0.85f && A.noisiness < 0.45f;
+    const bool tonal = A.pitched && A.pitchConfidence > 0.85f;   // (flatness is no use here: a pure 808 sine looks "flat" above 100 Hz)
     std::vector<float> resynthSeed;
     std::vector<int> resynthActive;
     if (tonal)
@@ -584,7 +585,7 @@ void SoundMatcher::run()
         b["fltMode"] = 0; b["cutoff"] = 20000; b["reso"] = 0; b["fltEnv"] = 0; b["fltDrive"] = 0;
         b["ampA"] = 0.001f; b["ampD"] = 10.0f; b["ampS"] = 1.0f; b["ampR"] = std::max (0.05f, A.release);
         resynthSeed = I.fromValues (b);
-        for (const char* id : { "ampA", "ampD", "ampS", "ampR", "oscANoise", "cutoff", "reso", "fltEnv", "fltDrive", "modD", "subLevel" })
+        for (const char* id : { "ampA", "ampD", "ampS", "ampR", "oscANoise", "cutoff", "reso", "fltEnv", "fltDrive", "modD" })
             if (int c = idx (id); c >= 0) resynthActive.push_back (c);
     }
 
@@ -649,30 +650,80 @@ void SoundMatcher::run()
     auto tuneResults = [&]
     {
         if (! A.pitched) return;
-        std::vector<MatchCandidate> list;
-        { std::lock_guard<std::mutex> l (resultLock); list = resultList; }
-        for (auto& c : list)
+        // measured pitch offset (cents) of a candidate played at key 'note' relative to 'refF'
+        auto measure = [&] (const MatchCandidate& c, int note, float refF, bool& ok)
         {
-            for (int iter = 0; iter < 2; ++iter)
+            ok = false;
+            const ValueGetter get = [&c] (const char* id) { auto it = c.values.find (id); if (it != c.values.end()) return it->second; auto* d = findDef (id); return d ? d->def : 0.0f; };
+            // render like the plugin will play it: 44.1 kHz, the user's velocity response, slight drift
+            auto p = makeSynthParams (get);
+            p.drift = 0.05f; p.glide = 0; p.lfoSync = false; p.voiceMode = 0; p.lfoDelay = 0; p.level = 0;
+            if (c.table != nullptr && p.oscAType == 1 && p.oscATable == customWavetableIndex()) p.tableA = c.table.get();
+            const double rsr = 44100.0;
+            std::vector<float> r ((size_t) ((double) I.target.size() / I.sr * rsr));
+            SynthEngine::renderNote (p, note, 0.9f, (int) (I.hold / I.sr * rsr), (int) r.size(), rsr, r.data());
+            float pk = 0; for (auto v : r) pk = std::max (pk, std::abs (v));
+            if (pk < 1e-6f) return 0.0f;
+            for (auto& v : r) v /= pk;
+            const auto ra = analyseSound (r, rsr);
+            if (! ra.pitched) return 0.0f;
+            ok = true;
+            return 1200.0f * std::log2 (ra.f0 / refF);
+        };
+        // walk through the archive from the best result down: each candidate is tuned to the key;
+        // candidates whose pitch is off by more than a semitone (octave jumps from sub oscillator,
+        // detuned layers ...) are dropped, so the variants always play the right note
+        std::vector<const Ind*> sorted; sorted.reserve (archive.size());
+        for (auto& a : archive) sorted.push_back (&a);
+        std::sort (sorted.begin(), sorted.end(), [] (auto* x, auto* y) { return x->loss < y->loss; });
+        std::vector<MatchCandidate> out;
+        std::vector<const Ind*> picked;
+        int checked = 0;
+        const float refPlus7 = A.f0 * std::pow (2.0f, 7.0f / 12.0f);
+        // the best resynthesis result is always among the first ones checked
+        for (size_t i = 0; i < sorted.size(); ++i)
+            if (sorted[i]->family == 1) { if (i > 1) std::rotate (sorted.begin() + 1, sorted.begin() + (long) i, sorted.begin() + (long) i + 1); break; }
+        std::vector<const Ind*> seen;
+        for (auto* s : sorted)
+        {
+            if (out.size() >= 4 || checked >= 40 || threadShouldExit()) break;
+            bool distinct = true;
+            for (auto* q : seen)
             {
-                const ValueGetter get = [&c] (const char* id) { auto it = c.values.find (id); if (it != c.values.end()) return it->second; auto* d = findDef (id); return d ? d->def : 0.0f; };
-                auto p = makeSynthParams (get);
-                p.drift = 0; p.glide = 0; p.velSens = 0; p.lfoSync = false; p.voiceMode = 0; p.lfoDelay = 0; p.level = 0;
-                if (c.table != nullptr && p.oscAType == 1 && p.oscATable == customWavetableIndex()) p.tableA = c.table.get();
-                std::vector<float> r (I.target.size());
-                SynthEngine::renderNote (p, I.note, 0.8f, I.hold, (int) r.size(), I.sr, r.data());
-                float pk = 0; for (auto v : r) pk = std::max (pk, std::abs (v));
-                if (pk < 1e-6f) break;
-                for (auto& v : r) v /= pk;
-                const auto ra = analyseSound (r, I.sr);
-                if (! ra.pitched) break;
-                const float off = 1200.0f * std::log2 (ra.f0 / A.f0);
-                if (std::abs (off) < 1.0f || std::abs (off) > 60.0f) break;
+                if (q->family != s->family) continue;
+                float d = 0; for (int i = 0; i < D; ++i) d += std::abs (s->g[(size_t) i] - q->g[(size_t) i]);
+                if (d / D < 0.03f) { distinct = false; break; }
+            }
+            if (! distinct) continue;
+            seen.push_back (s);
+            ++checked;
+            MatchCandidate c; c.values = valuesOf (*s); c.loss = s->loss; c.score = lossToScore (s->loss);
+            if (s->family == 1) c.table = I.resynthTable;
+            bool ok = false, good = false;
+            for (int iter = 0; iter < 3; ++iter)
+            {
+                const float off = measure (c, I.note, A.f0, ok);
+                if (! ok || std::abs (off) > 100.0f) { good = false; break; }
+                if (std::abs (off) < 2.0f) { good = true; break; }
                 c.values["oscAFine"] = juce::jlimit (-100.0f, 100.0f, c.values["oscAFine"] - off);
                 c.values["oscBFine"] = juce::jlimit (-100.0f, 100.0f, c.values["oscBFine"] - off);
+                good = std::abs (off) < 100.0f;
             }
+            float off7 = 0;
+            if (good)
+            {
+                off7 = measure (c, I.note + 7, refPlus7, ok);
+                good = ok && std::abs (off7) < 30.0f;
+            }
+            if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_DEBUG", {}).isNotEmpty())
+                std::cerr << "tune cand fam " << s->family << " loss " << s->loss << " good " << good << " off7 " << off7 << "\n";
+            if (! good) continue;
+            picked.push_back (s);
+            out.push_back (std::move (c));
         }
-        { std::lock_guard<std::mutex> l (resultLock); resultList = std::move (list); }
+        if (out.empty()) return;          // nothing verifiable (e.g. very noisy): keep the plain results
+        bestScoreValue = out.front().score;
+        { std::lock_guard<std::mutex> l (resultLock); resultList = std::move (out); }
         ++version;
     };
 
