@@ -55,12 +55,15 @@ public:
     void paint (juce::Graphics& g) override
     {
         auto r = getLocalBounds().toFloat();
-        g.setColour (Colours::panel); g.fillRoundedRectangle (r, 8.0f);
-        g.setColour (accent); g.fillRoundedRectangle (r.withHeight (3.0f).reduced (10, 0), 1.5f);
-        g.setColour (Colours::text); g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
-        g.drawText (title, 12, 8, getWidth() - 24, 18, juce::Justification::left);
-        g.setColour (Colours::dim); g.setFont (juce::FontOptions (12.5f));
-        g.drawFittedText (body, getLocalBounds().reduced (12).withTrimmedTop (22), juce::Justification::topLeft, 12, 1.0f);
+        Theme::metalPanel (g, r, Colours::panel);
+        Theme::labelPlate (g, { 16.0f, 6.0f, r.getWidth() - 40.0f, 19.0f }, title, accent);
+        // the text sits on a paper note fixed to the plate
+        auto note = r.reduced (10).withTrimmedTop (22).withTrimmedBottom (4);
+        g.setColour (Colours::ink.withAlpha (0.5f)); g.fillRect (note.translated (2, 2));
+        g.setColour (juce::Colour (0xffe4dbbd)); g.fillRect (note);
+        g.setColour (juce::Colour (0xffcfc5a3)); g.fillRect (note.withTop (note.getBottom() - 3));
+        g.setColour (juce::Colour (0xff2b3331)); g.setFont (juce::FontOptions (12.5f));
+        g.drawFittedText (body, note.toNearestInt().reduced (8, 6), juce::Justification::topLeft, 14, 1.0f);
     }
     juce::String title, body; juce::Colour accent;
 };
@@ -72,11 +75,17 @@ public:
     void paint (juce::Graphics& g) override
     {
         auto r = getLocalBounds().toFloat();
-        g.setColour (Colours::panelHi); g.fillRoundedRectangle (r, 3);
+        g.setColour (Colours::ink); g.fillRoundedRectangle (r, 2);
         const float db = juce::Decibels::gainToDecibels (level, -60.0f);
-        const float w = r.getWidth() * juce::jlimit (0.0f, 1.0f, (db + 60.0f) / 63.0f);
-        g.setColour (db > -1.0f ? juce::Colour (0xffff5a5a) : Colours::synth);
-        g.fillRoundedRectangle (r.withWidth (w), 3);
+        const float lit = juce::jlimit (0.0f, 1.0f, (db + 60.0f) / 63.0f);
+        const int n = 14; const float sw = (r.getWidth() - 2) / n;
+        for (int i = 0; i < n; ++i)
+        {
+            const bool on = (float) i / n < lit;
+            const auto c = i >= n - 2 ? Colours::sampler : (i >= n - 5 ? Colours::synth : Colours::phosphor);
+            g.setColour (on ? c : c.darker (0.9f).withSaturation (0.25f));
+            g.fillRect (r.getX() + 1 + i * sw + 0.8f, r.getY() + 1.5f, sw - 1.6f, r.getHeight() - 3);
+        }
     }
     float level = 0;
 };
@@ -105,7 +114,7 @@ public:
                     proc.setParamValue (px + "Type", 1.0f);
                     proc.setParamValue (px + "Table", (float) customWavetableIndex());
                 }
-                else juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Echoform", err);
+                else juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "CELL", err);
             });
         };
     }
@@ -194,7 +203,7 @@ public:
     {
         juce::String err;
         if (! proc.loadSamplerFile (f, err))
-            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Echoform", err);
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "CELL", err);
         refresh();
     }
     void refresh()
@@ -242,7 +251,7 @@ class ImportPage : public juce::Component, private juce::Timer
 public:
     ImportPage (EchoformProcessor& p) : proc (p), wave (Colours::import), progressBar (progress)
     {
-        wave.emptyText = T ("Klang hierher ziehen (WAV, AIFF, FLAC, MP3 …)\noder klicken, um eine Datei zu wählen.\n\nEchoform analysiert Tonhöhe, Hüllkurve und Spektrum\nund sucht dann einen Synth-Patch, der ihn nachbildet.");
+        wave.emptyText = T ("Klang hierher ziehen (WAV, AIFF, FLAC, MP3 …)\noder klicken, um eine Datei zu wählen.\n\nCELL analysiert Tonhöhe, Hüllkurve und Spektrum\nund sucht dann einen Synth-Patch, der ihn nachbildet.");
         wave.onEmptyClick = [this] { choose(); };
         chooseButton.onClick = [this] { choose(); };
         listenButton.onClick = [this] { proc.previewReference(); };
@@ -289,7 +298,7 @@ public:
     void load (const juce::File& f)
     {
         juce::String err;
-        if (! proc.importReference (f, err)) { juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Echoform", err); return; }
+        if (! proc.importReference (f, err)) { juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "CELL", err); return; }
         selected = -1; refresh(); updateResults (true);
         proc.startMatching (quality.getSelectedId() - 1);   // start right away
         lastVersion = -1;
@@ -316,7 +325,7 @@ public:
         {
             auto f = fc.getResult();
             if (f != juce::File() && ! proc.exportReferenceMidi (f.withFileExtension ("mid")))
-                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Echoform", T ("MIDI-Datei konnte nicht gespeichert werden."));
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "CELL", T ("MIDI-Datei konnte nicht gespeichert werden."));
         });
     }
     void auditionSynth()
@@ -404,7 +413,7 @@ public:
     double progress = 0;
     juce::ProgressBar progressBar;
     juce::OwnedArray<juce::TextButton> results;
-    InfoPanel help { T ("Klang-Import"), T ("1. Klang importieren – die Analyse startet automatisch.\n2. Echoform rendert tausende Kandidaten-Patches und vergleicht sie spektral mit dem Original (evolutionäre Suche). Bei tonalen Klängen baut es zusätzlich eine Resynthese-Wavetable aus dem Original selbst – sie trifft Synths, Bässe und 808s am genauesten.\n3. Die besten, möglichst unterschiedlichen Ergebnisse erscheinen rechts als Varianten. Klick lädt die Variante in den Synth und spielt sie an. Die Taste mit dem erkannten Ton spielt genau diesen Ton.\nLoops und Melodien: Echoform schneidet eine saubere Note heraus und baut das Instrument nach; die erkannten Noten lassen sich als MIDI-Datei speichern.\n4. Danach frei weiterformen, mutieren oder als Preset speichern (die Resynthese-Wavetable wird im Preset mitgespeichert). 'Zurück' im Kopfbereich macht das Laden rückgängig."), Colours::import };
+    InfoPanel help { T ("Klang-Import"), T ("1. Klang importieren – die Analyse startet automatisch.\n2. CELL rendert tausende Kandidaten-Patches und vergleicht sie spektral mit dem Original (evolutionäre Suche). Bei tonalen Klängen baut es zusätzlich eine Resynthese-Wavetable aus dem Original selbst – sie trifft Synths, Bässe und 808s am genauesten.\n3. Die besten, möglichst unterschiedlichen Ergebnisse erscheinen rechts als Varianten. Klick lädt die Variante in den Synth und spielt sie an. Die Taste mit dem erkannten Ton spielt genau diesen Ton.\nLoops und Melodien: CELL schneidet eine saubere Note heraus und baut das Instrument nach; die erkannten Noten lassen sich als MIDI-Datei speichern.\n4. Danach frei weiterformen, mutieren oder als Preset speichern (die Resynthese-Wavetable wird im Preset mitgespeichert). 'Zurück' im Kopfbereich macht das Laden rückgängig."), Colours::import };
     std::unique_ptr<juce::FileChooser> chooser;
     int lastVersion = -1, selected = -1, auditionNote = -1;
     bool autoApply = true, wasRunning = false;
@@ -420,7 +429,7 @@ public:
           reverb (T ("Hall"), Colours::fx, s, { "reverbMix", "reverbSize", "reverbDamp" }),
           master (T ("Ausgang"), Colours::fx, s, { "fxWidth", "master" }),
           sidechain (T ("Sidechain / Ducking"), Colours::import, s, { "scSource", "scTarget", "scAmount", "scThreshold", "scAttack", "scRelease", "scChan" }),
-          cubase (T ("Echoform in Cubase"), T ("• Instrumentenspur anlegen und 'Echoform' wählen (Kategorie Synth/Sampler).\n• Synth, Bass-Labor und Sampler teilen sich diese Effekte. Für getrennte Bearbeitung in Cubase: Effekte hier auf 0 stellen und Insert-Effekte der Spur nutzen.\n• Sidechain mit Audio: Im Plug-in-Fenster von Cubase oben die Sidechain-Taste aktivieren, in der Kick-Spur bei den Sends/Routing „Echoform – Sidechain“ als Ziel wählen und hier Quelle „Sidechain-Eingang“ einstellen.\n• Sidechain per MIDI: Quelle „MIDI-Trigger“ und eine MIDI-Spur auf den Trigger-Kanal (Standard 16) legen – jede Note dort duckt das Ziel, ohne zu klingen.\n• Zwei MIDI-Spuren auf dieselbe Instanz routen und Synth bzw. Sampler auf verschiedene MIDI-Kanäle legen (Seiten Synth/Sampler) – so spielst du beide getrennt.\n• Delay und LFO folgen im Sync-Modus dem Projekttempo.\n• Cubase-Presets (.vstpreset) speichern den kompletten Zustand inklusive des geladenen Samples.\n• Quick Controls: Rechtsklick in Cubase auf ein Quick-Control-Feld und beliebigen Echoform-Parameter zuweisen."), Colours::fx)
+          cubase (T ("CELL in Cubase"), T ("• Instrumentenspur anlegen und 'CELL' wählen (Kategorie Synth/Sampler).\n• Synth, Bass-Labor und Sampler teilen sich diese Effekte. Für getrennte Bearbeitung in Cubase: Effekte hier auf 0 stellen und Insert-Effekte der Spur nutzen.\n• Sidechain mit Audio: Im Plug-in-Fenster von Cubase oben die Sidechain-Taste aktivieren, in der Kick-Spur bei den Sends/Routing „CELL – Sidechain“ als Ziel wählen und hier Quelle „Sidechain-Eingang“ einstellen.\n• Sidechain per MIDI: Quelle „MIDI-Trigger“ und eine MIDI-Spur auf den Trigger-Kanal (Standard 16) legen – jede Note dort duckt das Ziel, ohne zu klingen.\n• Zwei MIDI-Spuren auf dieselbe Instanz routen und Synth bzw. Sampler auf verschiedene MIDI-Kanäle legen (Seiten Synth/Sampler) – so spielst du beide getrennt.\n• Delay und LFO folgen im Sync-Modus dem Projekttempo.\n• Cubase-Presets (.vstpreset) speichern den kompletten Zustand inklusive des geladenen Samples.\n• Quick Controls: Rechtsklick in Cubase auf ein Quick-Control-Feld und beliebigen CELL-Parameter zuweisen."), Colours::fx)
     {
         for (auto* c : std::initializer_list<juce::Component*> { &chorus, &delay, &reverb, &master, &sidechain, &cubase }) addAndMakeVisible (c);
     }
@@ -457,12 +466,14 @@ public:
     void drawWhiteNote (int note, juce::Graphics& g, juce::Rectangle<float> area, bool down, bool over, juce::Colour line, juce::Colour text) override
     {
         const bool ok = playable (note);
-        juce::Colour c = ok ? juce::Colour (0xffdfe3ea) : juce::Colour (0xff6b6f78);
-        if (ok && lastSig >= 1000) c = isRoot (note) ? Colours::synth.withAlpha (0.85f).overlaidWith (juce::Colours::white.withAlpha (0.25f)) : juce::Colour (0xffe9fbf6);
+        juce::Colour c = ok ? juce::Colour (0xffe9e0c4) : juce::Colour (0xff5d625c);
+        if (ok && lastSig >= 1000) c = isRoot (note) ? Colours::synth.overlaidWith (juce::Colours::white.withAlpha (0.2f)) : juce::Colour (0xfff3ecd6);
         if (down) c = Colours::synth;
         else if (over && ok) c = c.darker (0.08f);
         g.setColour (c); g.fillRect (area);
-        g.setColour (line); g.fillRect (area.withWidth (1.0f));
+        g.setColour (c.darker (0.18f)); g.fillRect (area.withTop (area.getBottom() - 5));
+        g.setColour (Colours::ink); g.fillRect (area.withWidth (1.2f));
+        juce::ignoreUnused (line);
         if (note % 12 == 0)
         {
             g.setColour (text); g.setFont (juce::FontOptions (10.0f));
@@ -472,11 +483,14 @@ public:
     void drawBlackNote (int note, juce::Graphics& g, juce::Rectangle<float> area, bool down, bool over, juce::Colour) override
     {
         const bool ok = playable (note);
-        juce::Colour c = ok ? juce::Colour (0xff1f2229) : juce::Colour (0xff8d9199);
-        if (ok && lastSig >= 1000) c = isRoot (note) ? Colours::synth.darker (0.4f) : juce::Colour (0xff163d36);
+        juce::Colour c = ok ? juce::Colour (0xff1b1f1d) : juce::Colour (0xff7d8079);
+        if (ok && lastSig >= 1000) c = isRoot (note) ? Colours::synth.darker (0.45f) : juce::Colour (0xff1f3a33);
         if (down) c = Colours::synth;
         else if (over && ok) c = c.brighter (0.2f);
-        g.setColour (c); g.fillRect (area.reduced (1.0f, 0.0f));
+        g.setColour (Colours::ink); g.fillRect (area);
+        auto k = area.reduced (1.5f, 0.0f).withTrimmedBottom (1.5f);
+        g.setColour (c); g.fillRect (k);
+        g.setColour (c.brighter (0.25f)); g.fillRect (k.withTop (k.getBottom() - 6).reduced (2, 0));
     }
     EchoformProcessor& proc;
     int lastSig = -1;
@@ -516,7 +530,7 @@ public:
             {
                 juce::String err;
                 if (fc.getResult().existsAsFile() && ! proc.loadKickFile (fc.getResult(), err))
-                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Echoform", err);
+                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "CELL", err);
             });
         };
         for (auto* c : std::initializer_list<juce::Component*> { &bassSec, &drop, &env, &reese, &tone, &routing, &kick, &glue, &info })
@@ -713,7 +727,7 @@ public:
         if (how == 0) { ok = proc.loadSamplerFile (f, err); if (ok) showPage (2); }
         else if (how == 1) { ok = proc.loadKickFile (f, err); if (ok) showPage (1); }
         else if (onImport) onImport (f);
-        if (! ok) juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Echoform", err);
+        if (! ok) juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "CELL", err);
     }
 
     void folderMenu()
@@ -922,10 +936,7 @@ public:
         for (auto* c : std::initializer_list<juce::Component*> { &scaleOn, &scaleRoot, &scaleType, &scaleMode }) addAndMakeVisible (c);
 
         // ---- header
-        title.setText ("ECHOFORM", juce::dontSendNotification);
-        title.setFont (juce::FontOptions (24.0f, juce::Font::bold));
-        title.setColour (juce::Label::textColourId, Colours::text);
-        addAndMakeVisible (title);
+        title.setText ({}, juce::dontSendNotification);   // the CELL logo is painted in paint()
         addAndMakeVisible (presetBox);
         presetBox.setTextWhenNothingSelected ("Preset");
         presetBox.onChange = [this] { presetChosen(); };
@@ -1021,15 +1032,64 @@ public:
 
     void paint (juce::Graphics& g) override
     {
+        // lab wall: painted teal with panel seams
         g.fillAll (Colours::bg);
-        g.setColour (Colours::panel); g.fillRect (0, 0, getWidth(), 56);
+        g.setColour (Colours::bg.brighter (0.05f));
+        for (int x = 0; x < getWidth(); x += 240) g.fillRect (x + 120, 56, 120, getHeight());
+        g.setColour (Colours::ink.withAlpha (0.35f));
+        for (int x = 0; x < getWidth(); x += 240) g.fillRect (x, 56, 1, getHeight());
+
+        // header plate
         const juce::Colour cols[] = { Colours::synth, Colours::sampler, Colours::sampler, Colours::import, Colours::fx, Colours::fx };
-        g.setColour (cols[current]); g.fillRect (0, 55, getWidth(), 2);
-        g.setColour (Colours::panel); g.fillRect (scaleStrip);
-        g.setColour (Colours::dim); g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
-        g.drawText (T ("Klaviatur"), scaleStrip.getX() + 12, scaleStrip.getY(), 80, scaleStrip.getHeight(), juce::Justification::centredLeft);
-        g.setColour (Colours::dim); g.setFont (juce::FontOptions (11.0f));
-        g.drawText (T ("Synth · Sampler · Klang-Import"), 16, 36, 220, 14, juce::Justification::left);
+        auto hdr = juce::Rectangle<float> (0, 0, (float) getWidth(), 56);
+        g.setColour (Colours::shadow); g.fillRect (hdr);
+        g.setColour (Colours::shadow.brighter (0.12f)); g.fillRect (hdr.withHeight (22));
+        g.setColour (Colours::ink); g.fillRect (hdr.withTop (53));
+        // hazard stripe under the header in the colour of the open page
+        {
+            juce::Graphics::ScopedSaveState ss (g);
+            auto stripe = hdr.withTop (53).withHeight (4);
+            g.reduceClipRegion (stripe.toNearestInt());
+            g.setColour (cols[current]); g.fillRect (stripe);
+            g.setColour (Colours::ink);
+            for (float x = -10; x < hdr.getWidth(); x += 16)
+            {
+                juce::Path d; d.addQuadrilateral (x, stripe.getBottom(), x + 6, stripe.getBottom(), x + 10, stripe.getY(), x + 4, stripe.getY());
+                g.fillPath (d);
+            }
+        }
+        Theme::rivet (g, { 6, 6 }, 2.4f); Theme::rivet (g, { 6, 46 }, 2.4f);
+        Theme::rivet (g, { hdr.getRight() - 6, 6 }, 2.4f); Theme::rivet (g, { hdr.getRight() - 6, 46 }, 2.4f);
+
+        // logo: thick cel-style lettering with ink outline and a hard drop shadow
+        {
+            juce::GlyphArrangement ga;
+            ga.addLineOfText (juce::Font (juce::FontOptions (40.0f, juce::Font::bold)).withHorizontalScale (1.12f), "CELL", 18.0f, 40.0f);
+            juce::Path logo; ga.createPath (logo);
+            const auto skew = juce::AffineTransform::shear (-0.16f, 0.0f).translated (6.0f, 0.0f);
+            logo.applyTransform (skew);
+            g.setColour (Colours::ink); g.fillPath (logo, juce::AffineTransform::translation (3.5f, 3.0f));
+            g.setColour (Colours::synth); g.fillPath (logo, juce::AffineTransform::translation (2.0f, 1.8f));
+            g.setColour (Colours::cream); g.fillPath (logo);
+            g.setColour (Colours::ink); g.strokePath (logo, juce::PathStrokeType (1.6f));
+            g.setColour (Colours::dim); g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
+            g.drawText (T ("BIO-SYNTH-LABOR"), 22, 41, 120, 11, juce::Justification::left);
+        }
+        // microscope monitor with living cells
+        {
+            auto mon = juce::Rectangle<float> (140, 6, 72, 42);
+            auto glass = Theme::crt (g, mon);
+            Theme::cells (g, glass, Colours::phosphor, 3, 6);
+            Theme::crtOverlay (g, glass);
+        }
+
+        // keyboard shelf
+        Theme::metalPanel (g, scaleStrip.toFloat().expanded (0, 1), Colours::panel, false);
+        g.setColour (Colours::cream); g.setFont (juce::FontOptions (11.5f, juce::Font::bold));
+        g.drawText (T ("KLAVIATUR"), scaleStrip.getX() + 14, scaleStrip.getY(), 80, scaleStrip.getHeight(), juce::Justification::centredLeft);
+        // coiled cable from the shelf into the keyboard
+        Theme::coiledCable (g, { (float) scaleStrip.getRight() - 40, (float) scaleStrip.getY() + 6 },
+                               { (float) scaleStrip.getRight() - 140, (float) scaleStrip.getCentreY() + 2 }, Colours::sampler.darker (0.2f), 4.0f);
     }
 
     void resized() override

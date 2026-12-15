@@ -24,13 +24,13 @@ endif()
 option(ECHOFORM_BUILD_TESTS "Build headless engine tests" ON)
 
 juce_add_plugin(Echoform
-  COMPANY_NAME "Echoform Audio"
+  COMPANY_NAME "CELL Audio"
   COMPANY_WEBSITE "https://example.invalid"
   BUNDLE_ID "audio.echoform.synth"
   PLUGIN_MANUFACTURER_CODE Echf
   PLUGIN_CODE Ecf1
   FORMATS VST3 Standalone
-  PRODUCT_NAME "Echoform"
+  PRODUCT_NAME "CELL"
   IS_SYNTH TRUE
   NEEDS_MIDI_INPUT TRUE
   NEEDS_MIDI_OUTPUT FALSE
@@ -74,7 +74,7 @@ target_link_libraries(Echoform
 if(ECHOFORM_BUILD_TESTS)
   juce_add_console_app(EchoformTests PRODUCT_NAME "EchoformTests")
   target_sources(EchoformTests PRIVATE Tests/EngineTests.cpp ${ECHOFORM_DSP_SOURCES} Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/UiComponents.cpp)
-  target_compile_definitions(EchoformTests PRIVATE ${ECHOFORM_DEFS} JucePlugin_Name="Echoform" ECHOFORM_TEST_BUILD=1
+  target_compile_definitions(EchoformTests PRIVATE ${ECHOFORM_DEFS} JucePlugin_Name="CELL" ECHOFORM_TEST_BUILD=1
     JucePlugin_IsSynth=1 JucePlugin_WantsMidiInput=1 JucePlugin_ProducesMidiOutput=0 JucePlugin_IsMidiEffect=0)
   target_link_libraries(EchoformTests PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
 endif()

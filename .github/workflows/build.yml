@@ -1,4 +1,4 @@
-name: Build Echoform
+name: Build CELL
 
 on:
   push:
@@ -41,28 +41,28 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           mkdir -p dist
-          codesign --force --deep -s - build/Echoform_artefacts/Release/VST3/Echoform.vst3
-          codesign --force --deep -s - build/Echoform_artefacts/Release/Standalone/Echoform.app
-          ditto -c -k --keepParent build/Echoform_artefacts/Release/VST3/Echoform.vst3 dist/Echoform-VST3-macOS.zip
-          ditto -c -k --keepParent build/Echoform_artefacts/Release/Standalone/Echoform.app dist/Echoform-App-macOS.zip
+          codesign --force --deep -s - build/Echoform_artefacts/Release/VST3/CELL.vst3
+          codesign --force --deep -s - build/Echoform_artefacts/Release/Standalone/CELL.app
+          ditto -c -k --keepParent build/Echoform_artefacts/Release/VST3/CELL.vst3 dist/CELL-VST3-macOS.zip
+          ditto -c -k --keepParent build/Echoform_artefacts/Release/Standalone/CELL.app dist/CELL-App-macOS.zip
 
       - name: Upload macOS
         if: runner.os == 'macOS'
         uses: actions/upload-artifact@v4
         with:
-          name: Echoform-macOS
+          name: CELL-macOS
           path: dist/*.zip
 
       - name: Upload VST3
         if: runner.os != 'macOS'
         uses: actions/upload-artifact@v4
         with:
-          name: Echoform-VST3-${{ matrix.name }}
-          path: build/Echoform_artefacts/Release/VST3/Echoform.vst3
+          name: CELL-VST3-${{ matrix.name }}
+          path: build/Echoform_artefacts/Release/VST3/CELL.vst3
 
       - name: Upload Standalone
         if: runner.os != 'macOS'
         uses: actions/upload-artifact@v4
         with:
-          name: Echoform-Standalone-${{ matrix.name }}
+          name: CELL-Standalone-${{ matrix.name }}
           path: build/Echoform_artefacts/Release/Standalone

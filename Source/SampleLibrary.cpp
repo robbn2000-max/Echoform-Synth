@@ -145,7 +145,7 @@ void SampleLibrary::analyseFile (LibEntry& e, juce::AudioFormatManager& fm)
 
 juce::File SampleLibrary::indexFile()
 {
-    auto d = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Echoform");
+    auto d = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("CELL");
     d.createDirectory();
     return d.getChildFile ("SampleIndex.xml");
 }

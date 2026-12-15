@@ -365,7 +365,11 @@ void EchoformProcessor::randomize()
 // =================================================================== presets on disk
 juce::File EchoformProcessor::userPresetFolder()
 {
-    auto f = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Echoform").getChildFile ("Presets");
+    const auto docs = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
+    auto f = docs.getChildFile ("CELL").getChildFile ("Presets");
+    // presets saved under the former name "Echoform" move along once
+    const auto old = docs.getChildFile ("Echoform").getChildFile ("Presets");
+    if (! f.isDirectory() && old.isDirectory()) { f.getParentDirectory().createDirectory(); old.copyDirectoryTo (f); }
     f.createDirectory();
     return f;
 }

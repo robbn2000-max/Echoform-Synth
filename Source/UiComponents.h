@@ -10,15 +10,37 @@ namespace ef
 class Wavetable;
 namespace Colours
 {
-    const juce::Colour bg      { 0xff121419 };
-    const juce::Colour panel   { 0xff1b1e26 };
-    const juce::Colour panelHi { 0xff242833 };
-    const juce::Colour text    { 0xffe6e8ee };
-    const juce::Colour dim     { 0xff8a90a0 };
-    const juce::Colour synth   { 0xff3ad6b4 };
-    const juce::Colour sampler { 0xffffa24a };
-    const juce::Colour import  { 0xffa58bff };
-    const juce::Colour fx      { 0xff5aa8ff };
+    // "vintage lab" palette: painted teal-grey metal, cream lettering, amber / phosphor / coral lamps
+    const juce::Colour bg      { 0xff1f2b2a };
+    const juce::Colour panel   { 0xff384845 };
+    const juce::Colour panelHi { 0xff4d605c };
+    const juce::Colour shadow  { 0xff25302e };
+    const juce::Colour ink     { 0xff0e1413 };
+    const juce::Colour slot    { 0xff172120 };
+    const juce::Colour cream   { 0xfff0e6c8 };
+    const juce::Colour text    { 0xfff0e6c8 };
+    const juce::Colour dim     { 0xffa7ac98 };
+    const juce::Colour glass   { 0xff0b1815 };
+    const juce::Colour phosphor{ 0xff86e8b8 };
+    const juce::Colour synth   { 0xfff2a541 };
+    const juce::Colour sampler { 0xffe46a52 };
+    const juce::Colour import  { 0xff86e8b8 };
+    const juce::Colour fx      { 0xff8cc0d2 };
+}
+
+// Hand-painted 80s lab look: cel-shaded metal plates with rivets, CRT screens, label plates,
+// and the microscope "cell" motif of the CELL logo
+namespace Theme
+{
+    juce::String upper (const juce::String&);   // upper case incl. German umlauts
+    void rivet (juce::Graphics&, juce::Point<float> c, float radius);
+    void metalPanel (juce::Graphics&, juce::Rectangle<float> r, juce::Colour base, bool rivets = true);
+    void labelPlate (juce::Graphics&, juce::Rectangle<float> r, const juce::String& text, juce::Colour lamp);
+    juce::Rectangle<float> crt (juce::Graphics&, juce::Rectangle<float> r);     // bezel + glass, returns the glass
+    void crtOverlay (juce::Graphics&, juce::Rectangle<float> glass);           // scanlines, vignette, reflection
+    void glowPath (juce::Graphics&, const juce::Path&, juce::Colour, float width = 1.8f);
+    void cells (juce::Graphics&, juce::Rectangle<float> r, juce::Colour c, int seed, int count);
+    void coiledCable (juce::Graphics&, juce::Point<float> a, juce::Point<float> b, juce::Colour c, float radius = 4.0f);
 }
 
 class EfLookAndFeel : public juce::LookAndFeel_V4

@@ -1,4 +1,6 @@
-# Echoform – Synthesizer · Sampler · Klang-Import
+# CELL – Synthesizer · Sampler · Klang-Import
+
+(früher „Echoform“; bestehende Cubase-Projekte laden das Plug-in weiter, eigene Presets werden aus `Dokumente/Echoform/Presets` übernommen)
 
 Echoform ist ein VST3-Instrument (plus Standalone-App), entwickelt und optimiert für **Cubase**.
 Es besteht aus drei Teilen, die unabhängig voneinander arbeiten:
@@ -14,7 +16,7 @@ Es besteht aus drei Teilen, die unabhängig voneinander arbeiten:
 | **Sidechain** | Ducking über den Sidechain-Eingang (in Cubase per Sidechain-Taste) oder per MIDI-Trigger-Kanal, wahlweise für alles, Synth, Sampler oder Bass-Labor. |
 | **Effekte** | Stereo-Breite (monokompatibel, Bass bleibt in der Mitte), Chorus, Delay (Tempo-Sync, Ping-Pong), Hall, Master – gemeinsam für Synth und Sampler. |
 
-Dazu: 12 Werkspresets, eigene Presets (`Dokumente/Echoform/Presets/*.efpreset`, inklusive eigener oder per Klang-Import erzeugter Wavetable), **Mutieren** (Klang zufällig variieren, Stärke einstellbar), **Zufall**, **Zurück** (Undo), skalierbare Oberfläche (50–200 %), Bildschirmtastatur.
+Dazu: 12 Werkspresets, eigene Presets (`Dokumente/CELL/Presets/*.efpreset`, inklusive eigener oder per Klang-Import erzeugter Wavetable), **Mutieren** (Klang zufällig variieren, Stärke einstellbar), **Zufall**, **Zurück** (Undo), skalierbare Oberfläche (50–200 %), Bildschirmtastatur.
 
 ## Cubase-spezifisch
 
@@ -41,7 +43,7 @@ cmake -B build -G "Visual Studio 17 2022"
 cmake --build build --config Release
 ```
 
-Dann `build\Echoform_artefacts\Release\VST3\Echoform.vst3` nach `C:\Program Files\Common Files\VST3\` kopieren.
+Dann `build\Echoform_artefacts\Release\VST3\CELL.vst3` nach `C:\Program Files\Common Files\VST3\` kopieren.
 
 **macOS** (Xcode-Kommandozeilenwerkzeuge):
 
@@ -50,7 +52,7 @@ cmake -B build -G Xcode
 cmake --build build --config Release
 ```
 
-Dann `Echoform.vst3` nach `~/Library/Audio/Plug-Ins/VST3/` kopieren. Da das Plug-in nicht signiert ist, ggf. einmal `xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/Echoform.vst3` ausführen.
+Dann `CELL.vst3` nach `~/Library/Audio/Plug-Ins/VST3/` kopieren. Da das Plug-in nicht signiert ist, ggf. einmal `xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/CELL.vst3` ausführen.
 
 In Cubase danach *Studio → VST-PlugIn-Manager → Neu laden*.
 
@@ -59,10 +61,10 @@ In Cubase danach *Studio → VST-PlugIn-Manager → Neu laden*.
 Auf der Build-Seite unter *Artifacts* **Echoform-macOS** laden. Darin liegen `Echoform-VST3-macOS.zip` und `Echoform-App-macOS.zip`.
 
 1. Beide ZIPs per Doppelklick entpacken.
-2. `Echoform.vst3` nach `~/Library/Audio/Plug-Ins/VST3/` kopieren (im Finder: Gehe zu → Gehe zum Ordner …). `Echoform.app` in den Programme-Ordner ziehen.
+2. `CELL.vst3` nach `~/Library/Audio/Plug-Ins/VST3/` kopieren (im Finder: Gehe zu → Gehe zum Ordner …). `CELL.app` in den Programme-Ordner ziehen.
 3. Echoform ist nicht bei Apple notarisiert. macOS blockiert es deshalb beim ersten Start. Einmal im Terminal ausführen:
    ```
-   xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/Echoform.vst3 /Applications/Echoform.app
+   xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/CELL.vst3 /Applications/CELL.app
    ```
 4. In Cubase: Studio → VST-Plug-in-Manager → Neu laden.
 
