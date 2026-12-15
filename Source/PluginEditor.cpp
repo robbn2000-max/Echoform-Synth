@@ -130,7 +130,7 @@ public:
           ampView (p.apvts, { "ampA", "ampD", "ampS", "ampR" }, Colours::synth), modView (p.apvts, { "modA", "modD", "modS", "modR" }, Colours::import),
           oscA (T ("Oszillator A"), Colours::synth, p.apvts, { "oscAType", "oscATable", "oscAWarpMode", "oscAWarp", "|", "oscAWave", "oscAOct", "oscASemi", "oscAFine", "oscANoise" }, &headA, 38),
           oscB (T ("Oszillator B"), Colours::synth, p.apvts, { "oscBType", "oscBTable", "oscBWarpMode", "oscBWarp", "|", "oscBWave", "oscBOct", "oscBSemi", "oscBFine", "oscBNoise" }, &headB, 38),
-          mix (T ("Mischung & FM"), Colours::synth, p.apvts, { "oscMix", "subLevel", "|", "fmAmount", "drift" }),
+          mix (T ("Mischung, FM & Unison"), Colours::synth, p.apvts, { "oscMix", "subLevel", "fmAmount", "drift", "|", "uniVoices", "uniDetune", "uniWidth" }),
           filter (T ("Filter"), Colours::synth, p.apvts, { "fltMode", "cutoff", "reso", "fltEnv", "fltKey", "fltDrive" }),
           amp (T ("Lautstärke-Hüllkurve"), Colours::synth, p.apvts, { "ampA", "ampD", "ampS", "ampR" }, &ampView, 44),
           modEnv (T ("Modulations-Hüllkurve"), Colours::import, p.apvts, { "modA", "modD", "modS", "modR" }, &modView, 44),
@@ -145,7 +145,7 @@ public:
     void resized() override
     {
         auto r = getLocalBounds();
-        RowLayout::layout (r.removeFromTop (30 + 38 + 2 * 84 + 8), { { &oscA, 470 }, { &oscB, 470 }, { &mix, sectionWidth (2) } });
+        RowLayout::layout (r.removeFromTop (30 + 38 + 2 * 84 + 8), { { &oscA, 430 }, { &oscB, 430 }, { &mix, sectionWidth (4) } });
         r.removeFromTop (8);
         RowLayout::layout (r.removeFromTop (rowHHeader - 6), { { &filter, sectionWidth (5, 1) }, { &amp, sectionWidth (4) }, { &modEnv, sectionWidth (4) } });
         r.removeFromTop (8);
@@ -418,7 +418,7 @@ public:
         : chorus (T ("Chorus"), Colours::fx, s, { "chorusMix", "chorusRate", "chorusDepth" }),
           delay (T ("Delay"), Colours::fx, s, { "delayMix", "delaySync", "delayDiv", "delayTime", "delayFb", "delayPing" }),
           reverb (T ("Hall"), Colours::fx, s, { "reverbMix", "reverbSize", "reverbDamp" }),
-          master (T ("Ausgang"), Colours::fx, s, { "master" }),
+          master (T ("Ausgang"), Colours::fx, s, { "fxWidth", "master" }),
           sidechain (T ("Sidechain / Ducking"), Colours::import, s, { "scSource", "scTarget", "scAmount", "scThreshold", "scAttack", "scRelease", "scChan" }),
           cubase (T ("Echoform in Cubase"), T ("• Instrumentenspur anlegen und 'Echoform' wählen (Kategorie Synth/Sampler).\n• Synth, Bass-Labor und Sampler teilen sich diese Effekte. Für getrennte Bearbeitung in Cubase: Effekte hier auf 0 stellen und Insert-Effekte der Spur nutzen.\n• Sidechain mit Audio: Im Plug-in-Fenster von Cubase oben die Sidechain-Taste aktivieren, in der Kick-Spur bei den Sends/Routing „Echoform – Sidechain“ als Ziel wählen und hier Quelle „Sidechain-Eingang“ einstellen.\n• Sidechain per MIDI: Quelle „MIDI-Trigger“ und eine MIDI-Spur auf den Trigger-Kanal (Standard 16) legen – jede Note dort duckt das Ziel, ohne zu klingen.\n• Zwei MIDI-Spuren auf dieselbe Instanz routen und Synth bzw. Sampler auf verschiedene MIDI-Kanäle legen (Seiten Synth/Sampler) – so spielst du beide getrennt.\n• Delay und LFO folgen im Sync-Modus dem Projekttempo.\n• Cubase-Presets (.vstpreset) speichern den kompletten Zustand inklusive des geladenen Samples.\n• Quick Controls: Rechtsklick in Cubase auf ein Quick-Control-Feld und beliebigen Echoform-Parameter zuweisen."), Colours::fx)
     {
@@ -427,7 +427,7 @@ public:
     void resized() override
     {
         auto r = getLocalBounds();
-        RowLayout::layout (r.removeFromTop (rowH), { { &chorus, sectionWidth (3) }, { &delay, sectionWidth (4, 1) + 10 }, { &reverb, sectionWidth (3) }, { &master, sectionWidth (1) } });
+        RowLayout::layout (r.removeFromTop (rowH), { { &chorus, sectionWidth (3) }, { &delay, sectionWidth (4, 1) + 10 }, { &reverb, sectionWidth (3) }, { &master, sectionWidth (2) } });
         r.removeFromTop (8);
         RowLayout::layout (r.removeFromTop (rowH), { { &sidechain, sectionWidth (4, 3) }, { nullptr, 300 } });
         r.removeFromTop (8);

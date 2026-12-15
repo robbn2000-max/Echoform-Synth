@@ -5,7 +5,7 @@ namespace ef
 {
 static constexpr int kCtrl = 16; // control rate divider
 
-void SynthVoice::prepare (double sampleRate) { sr = sampleRate; f1.reset(); f2.reset(); }
+void SynthVoice::prepare (double sampleRate) { sr = sampleRate; f1.reset(); f2.reset(); f1R.reset(); f2R.reset(); }
 
 void SynthVoice::start (int n, float vel, float startPitch, bool retrigger, uint32_t seed)
 {
@@ -15,8 +15,10 @@ void SynthVoice::start (int n, float vel, float startPitch, bool retrigger, uint
     {
         if (! active)
         {
-            phaseA = phaseB = phaseSub = 0; f1.reset(); f2.reset();
+            phaseA = phaseB = phaseSub = 0; f1.reset(); f2.reset(); f1R.reset(); f2R.reset();
             rng.seed (seed); driftValue = driftTarget = 0; lastB = 0;
+            // unison voices start at random phases (no phasey "all start together" attack)
+            for (auto& ph : phaseU) ph = rng.next01();
         }
         lfoPhase = 0; lfoTime = 0; lfoSh = rng.nextBi();
         amp.noteOn(); mod.noteOn();
@@ -49,7 +51,7 @@ inline float SynthVoice::renderWave (float t, float dt, float wave) const
     }
 }
 
-void SynthVoice::render (float* out, int n, const SynthParams& p, const ModState& m)
+void SynthVoice::render (float* outL, float* outR, int n, const SynthParams& p, const ModState& m)
 {
     if (! active) return;
     const float fsr = (float) sr;
@@ -76,6 +78,22 @@ void SynthVoice::render (float* out, int n, const SynthParams& p, const ModState
     const float bendSemis = m.bend * p.bendRange;
     float modEnv = mod.v, curWaveA = waveA, curMix = p.oscMix, fmIdx = 0, lfoDepthFade = 1;
     float tremolo = 1;
+
+    // unison on oscillator A: voices spread symmetrically in pitch (up to +-50 ct) and stereo
+    const int U = std::clamp (p.uniVoices, 1, maxUnison);
+    float uRatio[maxUnison], uL[maxUnison], uR[maxUnison];
+    for (int k = 0; k < U; ++k)
+    {
+        const float pos = U > 1 ? (float) k / (float) (U - 1) * 2.0f - 1.0f : 0.0f;   // -1..1
+        // slightly uneven spacing avoids a periodic, "mechanical" beat pattern
+        const float uneven = U > 2 ? 1.0f + 0.13f * std::sin (2.3f * (float) k + 0.7f) : 1.0f;
+        uRatio[k] = std::exp2 (pos * uneven * p.uniDetune * p.uniDetune * 50.0f / 1200.0f);
+        const float pan = pos * p.uniWidth;
+        const float norm = U > 1 ? 1.0f / std::sqrt ((float) U) : 1.0f;
+        uL[k] = std::sqrt (1.0f - pan) * norm;      // equal power; the stack keeps the level of one voice
+        uR[k] = std::sqrt (1.0f + pan) * norm;
+    }
+    const bool stereo = U > 1;
 
     for (int i = 0; i < n; ++i)
     {
@@ -127,6 +145,7 @@ void SynthVoice::render (float* out, int n, const SynthParams& p, const ModState
             const float fc = p.cutoff * std::exp2 (cutOct);
             f1.set (fc, p.reso, fsr);
             f2.set (fc, p.reso * 0.6f, fsr);
+            if (stereo) { f1R.set (fc, p.reso, fsr); f2R.set (fc, p.reso * 0.6f, fsr); }
             tremolo = 1.0f - p.lfoAmp * 0.5f * (1.0f - lfo);
         }
 
@@ -136,39 +155,67 @@ void SynthVoice::render (float* out, int n, const SynthParams& p, const ModState
         if (p.oscBNoise > 0) b = b * (1.0f - p.oscBNoise) + rng.nextBi() * p.oscBNoise;
         phaseB += incB; if (phaseB >= 1.0) phaseB -= 1.0;
 
-        // oscillator A (phase modulated by B)
-        float ta = (float) phaseA + fmIdx * b;
-        ta -= std::floor (ta);
-        if (p.oscAWarpMode > 0) ta = warpPhase (ta, p.oscAWarpMode, p.oscAWarp);
-        float a = (p.oscAType == 1 && p.tableA != nullptr) ? p.tableA->lookup (ta, curWaveA, levelA) : renderWave (ta, incA * (1.0f + fmIdx), curWaveA);
-        if (p.oscANoise > 0) a = a * (1.0f - p.oscANoise) + rng.nextBi() * p.oscANoise;
+        // oscillator A (phase modulated by B), optionally as a unison stack
+        auto oscA = [&] (double ph, float inc)
+        {
+            float ta = (float) ph + fmIdx * b;
+            ta -= std::floor (ta);
+            if (p.oscAWarpMode > 0) ta = warpPhase (ta, p.oscAWarpMode, p.oscAWarp);
+            return (p.oscAType == 1 && p.tableA != nullptr) ? p.tableA->lookup (ta, curWaveA, levelA) : renderWave (ta, inc * (1.0f + fmIdx), curWaveA);
+        };
+        float aL, aR;
+        if (! stereo)
+        {
+            aL = aR = oscA (phaseA, incA);
+        }
+        else
+        {
+            aL = aR = 0;
+            for (int k = 0; k < U; ++k)
+            {
+                const float inc = incA * uRatio[k];
+                const float v = oscA (phaseU[k], inc);
+                aL += v * uL[k]; aR += v * uR[k];
+                phaseU[k] += inc; if (phaseU[k] >= 1.0) phaseU[k] -= 1.0;
+            }
+        }
+        if (p.oscANoise > 0)
+        {
+            const float nz = rng.nextBi() * p.oscANoise;
+            aL = aL * (1.0f - p.oscANoise) + nz; aR = aR * (1.0f - p.oscANoise) + nz;
+        }
         phaseA += incA; if (phaseA >= 1.0) phaseA -= 1.0;
 
         float sub = std::sin (kTwoPi * (float) phaseSub);
         phaseSub += incSub; if (phaseSub >= 1.0) phaseSub -= 1.0;
 
-        float x = a * (1.0f - curMix) + b * curMix + sub * p.subLevel;
-
-        if (p.fltDrive > 0)
+        auto voiceOut = [&] (float a, Svf& fa, Svf& fb)
         {
-            const float dg = 1.0f + p.fltDrive * 6.0f;
-            x = fastTanh (x * dg) / std::sqrt (dg);
-        }
-
-        float lp, bp, hp, y;
-        f1.process (x, lp, bp, hp);
-        switch (p.fltMode)
-        {
-            case 0:  y = lp; break;
-            case 1:  { float lp2, bp2, hp2; f2.process (lp, lp2, bp2, hp2); y = lp2; break; }
-            case 2:  y = bp * (f1.k * 0.5f + 0.5f); break;
-            case 3:  y = hp; break;
-            default: y = lp + hp; break;
-        }
+            float x = a * (1.0f - curMix) + b * curMix + sub * p.subLevel;
+            if (p.fltDrive > 0)
+            {
+                const float dg = 1.0f + p.fltDrive * 6.0f;
+                x = fastTanh (x * dg) / std::sqrt (dg);
+            }
+            float lp, bp, hp;
+            fa.process (x, lp, bp, hp);
+            switch (p.fltMode)
+            {
+                case 0:  return lp;
+                case 1:  { float lp2, bp2, hp2; fb.process (lp, lp2, bp2, hp2); return lp2; }
+                case 2:  return bp * (fa.k * 0.5f + 0.5f);
+                case 3:  return hp;
+                default: return lp + hp;
+            }
+        };
+        const float yL = voiceOut (aL, f1, f2);
+        const float yR = stereo ? voiceOut (aR, f1R, f2R) : yL;
 
         const float e = amp.next();
         mod.next();
-        out[i] += y * e * velGain * tremolo * 0.35f;
+        const float g = e * velGain * tremolo * 0.35f;
+        if (outR != nullptr) { outL[i] += yL * g; outR[i] += yR * g; }
+        else outL[i] += 0.5f * (yL + yR) * g;
         if (! amp.active()) { active = false; mod.reset(); break; }
     }
 }
@@ -179,7 +226,7 @@ void SynthEngine::prepare (double sampleRate)
     sr = sampleRate;
     for (auto& v : voices) { v.prepare (sampleRate); v.kill(); }
     heldNotes.clear(); heldNotes.reserve (128);
-    scratch.assign (4096, 0.0f);
+    scratch.assign (4096, 0.0f); scratchR.assign (4096, 0.0f);
     gain.reset (sampleRate, 0.03); gain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (params.level));
 }
 
@@ -277,17 +324,20 @@ void SynthEngine::render (juce::AudioBuffer<float>& buffer, int start, int num)
 {
     gain.setTargetValue (params.on ? juce::Decibels::decibelsToGain (params.level, -48.0f) : 0.0f);
     if ((int) scratch.size() < num) scratch.resize ((size_t) num);
+    if ((int) scratchR.size() < num) scratchR.resize ((size_t) num);
     std::fill (scratch.begin(), scratch.begin() + num, 0.0f);
+    std::fill (scratchR.begin(), scratchR.begin() + num, 0.0f);
     bool any = false;
     for (auto& v : voices)
-        if (v.isActive()) { v.render (scratch.data(), num, params, mod); any = true; }
+        if (v.isActive()) { v.render (scratch.data(), scratchR.data(), num, params, mod); any = true; }
     if (! any && ! gain.isSmoothing()) return;
     auto* l = buffer.getWritePointer (0, start);
     auto* r = buffer.getNumChannels() > 1 ? buffer.getWritePointer (1, start) : nullptr;
     for (int i = 0; i < num; ++i)
     {
-        const float s = scratch[(size_t) i] * gain.getNextValue();
-        l[i] += s; if (r) r[i] += s;
+        const float gn = gain.getNextValue();
+        if (r) { l[i] += scratch[(size_t) i] * gn; r[i] += scratchR[(size_t) i] * gn; }
+        else l[i] += 0.5f * (scratch[(size_t) i] + scratchR[(size_t) i]) * gn;
     }
 }
 
@@ -304,7 +354,7 @@ void SynthEngine::renderNote (const SynthParams& p, int note, float velocity, in
     {
         int n = std::min (256, totalSamples - pos);
         if (pos < holdSamples) n = std::min (n, holdSamples - pos);
-        v.render (out + pos, n, p, m);
+        v.render (out + pos, nullptr, n, p, m);
         pos += n;
         if (pos == holdSamples) v.release();
     }

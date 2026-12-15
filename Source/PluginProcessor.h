@@ -63,6 +63,8 @@ public:
     const std::vector<float>& getReferenceLoop() const { return refLoop; }
     const std::vector<ef::NoteEvent>& getReferenceNotes() const { return refNotes; }
     double getReferenceTempo() const { return refTempo; }
+    float getReferenceSide() const { return refSide; }
+    const juce::AudioBuffer<float>& getReferenceStereo() const { return refStereo; }   // the recreated part, original channels
     bool exportReferenceMidi (const juce::File& f) const;
     void referenceToSampler();
     void startMatching (int quality);
@@ -136,7 +138,10 @@ private:
     bool refIsLoop = false;
     std::vector<float> refLoop;
     std::vector<ef::NoteEvent> refNotes;
+    std::vector<ef::NoteCut> refExtras;
     double refTempo = 0;
+    float refSide = 0, refHighShare = 1;
+    juce::AudioBuffer<float> refStereo;     // stereo image of the imported sound
     ef::SoundMatcher matcher;
     std::atomic<int> previewPos { -1 };
     juce::SpinLock previewLock;

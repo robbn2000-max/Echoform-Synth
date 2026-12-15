@@ -13,12 +13,18 @@ void FxChain::prepare (double sampleRate, int blockSize)
     wet.setSize (2, juce::jmax (1, blockSize));
     delaySamples.reset (sampleRate, 0.25);
     master.reset (sampleRate, 0.03);
+    widthSm.reset (sampleRate, 0.05);
+    const float ms[3] = { 4.7f, 8.3f, 12.9f };
+    for (int i = 0; i < 3; ++i) ap[i].buf.assign ((size_t) std::max (1, (int) (ms[i] * 0.001 * sampleRate)), 0.0f);
+    sideHp.set (150.0f, 0.0f, (float) sampleRate); sideHp2.set (150.0f, 0.0f, (float) sampleRate);
     reset();
 }
 
 void FxChain::reset()
 {
     chorus.reset(); reverb.reset(); delayBuf.clear(); writePos = 0; fbStateL = fbStateR = 0;
+    for (auto& a : ap) { std::fill (a.buf.begin(), a.buf.end(), 0.0f); a.pos = 0; }
+    sideHp.reset(); sideHp2.reset();
 }
 
 void FxChain::process (juce::AudioBuffer<float>& buffer, const FxParams& p, double bpm)
@@ -27,6 +33,25 @@ void FxChain::process (juce::AudioBuffer<float>& buffer, const FxParams& p, doub
     if (buffer.getNumChannels() < 2 || n == 0) return;
     juce::dsp::AudioBlock<float> block (buffer);
     juce::dsp::ProcessContextReplacing<float> ctx (block);
+
+    // ---- stereo width (mono-compatible: L+R stays the same, the bass stays in the centre)
+    widthSm.setTargetValue (p.width);
+    if (p.width > 0.001f || widthSm.isSmoothing())
+    {
+        auto* l = buffer.getWritePointer (0); auto* r = buffer.getWritePointer (1);
+        for (int i = 0; i < n; ++i)
+        {
+            const float w = widthSm.getNextValue();
+            const float mid = 0.5f * (l[i] + r[i]), side = 0.5f * (l[i] - r[i]);
+            float d = mid;
+            for (auto& a : ap) d = a.process (d);
+            float lp, bp, hp, lp2, bp2, hp2;
+            sideHp.process (d, lp, bp, hp);
+            sideHp2.process (hp, lp2, bp2, hp2);
+            const float s = side + w * 3.0f * hp2;
+            l[i] = mid + s; r[i] = mid - s;
+        }
+    }
 
     // ---- chorus
     if (p.chorusMix > 0.001f)

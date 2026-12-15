@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_dsp/juce_dsp.h>
 #include "Params.h"
+#include "DspCommon.h"
 
 namespace ef
 {
@@ -20,5 +21,11 @@ private:
     int writePos = 0;
     juce::SmoothedValue<float> delaySamples, master;
     float fbStateL = 0, fbStateR = 0;
+    // widener: decorrelated mid -> side (allpass cascade + high-pass), mono sum unchanged
+    struct Allpass { std::vector<float> buf; int pos = 0; float g = 0.6f;
+        float process (float x) { const float d = buf[(size_t) pos]; const float y = -g * x + d; buf[(size_t) pos] = x + g * y; if (++pos >= (int) buf.size()) pos = 0; return y; } };
+    Allpass ap[3];
+    Svf sideHp, sideHp2;
+    juce::SmoothedValue<float> widthSm;
 };
 } // namespace ef

@@ -56,6 +56,9 @@ const std::vector<ParamDef>& paramDefs()
         { "subLevel",  "Sub-Oszillator",   "Sub",      "osc", P::Float, 0, 1, 0, 0, nullptr, "", true },
         { "fmAmount",  "FM Menge (B>A)",   "FM",       "osc", P::Float, 0, 1, 0, 0, nullptr, "", true },
         { "drift",     "Analog-Drift",     "Drift",    "osc", P::Float, 0, 1, 0.15f, 0, nullptr, "", false },
+        { "uniVoices", "Unison Stimmen (Osc A)", "Unison", "osc", P::Int, 1, 7, 1, 0, nullptr, "", false },
+        { "uniDetune", "Unison Verstimmung", "Verstimm.", "osc", P::Float, 0, 1, 0.25f, 0, nullptr, "", false },
+        { "uniWidth",  "Unison Stereo-Breite", "Breite", "osc", P::Float, 0, 1, 0.7f, 0, nullptr, "", false },
         // ---------------- Filter
         { "fltMode",   "Filter Typ",       "Typ",      "flt", P::Choice, 0, 4, 1, 0, "Tiefpass 12|Tiefpass 24|Bandpass|Hochpass|Notch", "", true },
         { "cutoff",    "Filter Cutoff",    "Cutoff",   "flt", P::Float, 20, 20000, 6000, 800, nullptr, "Hz", true },
@@ -194,6 +197,7 @@ const std::vector<ParamDef>& paramDefs()
         { "reverbMix", "Hall Mix",         "Mix",      "fx", P::Float, 0, 1, 0.12f, 0, nullptr, "", false },
         { "reverbSize","Hall Gr\xc3\xb6\xc3\x9f" "e", "Gr\xc3\xb6\xc3\x9f" "e", "fx", P::Float, 0, 1, 0.6f, 0, nullptr, "", false },
         { "reverbDamp","Hall D\xc3\xa4mpfung", "D\xc3\xa4mpfung", "fx", P::Float, 0, 1, 0.4f, 0, nullptr, "", false },
+        { "fxWidth",   "Stereo-Breite",    "Breite",   "fx", P::Float, 0, 1, 0, 0, nullptr, "", false },
         { "master",    "Master",           "Master",   "fx", P::Float, -48, 6, 0, 0, nullptr, "dB", false },
     };
     return d;
@@ -335,6 +339,7 @@ SynthParams makeSynthParams (const ValueGetter& g)
     p.oscANoise = g ("oscANoise"); p.oscBNoise = g ("oscBNoise");
     p.oscMix = g ("oscMix"); p.subLevel = g ("subLevel"); p.fmAmount = g ("fmAmount"); p.fmEnv = g ("fmEnv");
     p.pitchEnv = g ("pitchEnv"); p.waveEnv = g ("waveEnv"); p.mixEnv = g ("mixEnv"); p.drift = g ("drift");
+    p.uniVoices = juce::jlimit (1, 7, (int) std::round (g ("uniVoices"))); p.uniDetune = g ("uniDetune"); p.uniWidth = g ("uniWidth");
     p.fltMode = (int) g ("fltMode"); p.cutoff = g ("cutoff"); p.reso = g ("reso");
     p.fltEnv = g ("fltEnv"); p.fltKey = g ("fltKey"); p.fltDrive = g ("fltDrive");
     p.ampA = g ("ampA"); p.ampD = g ("ampD"); p.ampS = g ("ampS"); p.ampR = g ("ampR");
@@ -369,7 +374,7 @@ FxParams makeFxParams (const ValueGetter& g)
     p.chorusMix = g ("chorusMix"); p.chorusRate = g ("chorusRate"); p.chorusDepth = g ("chorusDepth");
     p.delayMix = g ("delayMix"); p.delayTime = g ("delayTime"); p.delayFeedback = g ("delayFb");
     p.delaySync = g ("delaySync") > 0.5f; p.delayDiv = (int) g ("delayDiv"); p.pingPong = g ("delayPing") > 0.5f;
-    p.reverbMix = g ("reverbMix"); p.reverbSize = g ("reverbSize"); p.reverbDamp = g ("reverbDamp");
+    p.width = g ("fxWidth"); p.reverbMix = g ("reverbMix"); p.reverbSize = g ("reverbSize"); p.reverbDamp = g ("reverbDamp");
     p.master = g ("master");
     return p;
 }

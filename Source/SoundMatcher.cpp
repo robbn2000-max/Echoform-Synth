@@ -1,5 +1,6 @@
 #include "SoundMatcher.h"
 #include "SynthEngine.h"
+#include "DspCommon.h"
 #include <thread>
 #include <algorithm>
 #include <iostream>
@@ -58,7 +59,7 @@ float detectPitch (const float* x, int n, double sr, float& confidence)
     return (float) (sr / (best + juce::jlimit (-1.0f, 1.0f, shift)));
 }
 
-std::vector<float> prepareMono (const juce::AudioBuffer<float>& in, double sr, double maxSeconds)
+std::vector<float> prepareMono (const juce::AudioBuffer<float>& in, double sr, double maxSeconds, size_t* startOut)
 {
     const int n = in.getNumSamples();
     std::vector<float> m ((size_t) n, 0.0f);
@@ -74,6 +75,7 @@ std::vector<float> prepareMono (const juce::AudioBuffer<float>& in, double sr, d
     size_t b = m.size(); while (b > a && std::abs (m[b - 1]) < thr * 0.3f) --b;
     a = a > 32 ? a - 32 : 0;
     b = std::min (b, a + (size_t) (maxSeconds * sr));
+    if (startOut != nullptr) *startOut = a;
     std::vector<float> out (m.begin() + (long) a, m.begin() + (long) b);
     for (auto& v : out) v /= peak;
     return out;
@@ -358,7 +360,42 @@ std::vector<NoteEvent> transcribeNotes (const std::vector<float>& x, double sr)
     return notes;
 }
 
-bool extractNoteFromLoop (std::vector<float>& mono, double sr, std::vector<NoteEvent>& notes, int& chosen)
+// the level-based onset can be up to ~30 ms late: walk back to where the attack really starts
+static double refineOnset (const std::vector<float>& x, double sr, double t, double earliest)
+{
+    const int w = std::max (8, (int) (0.002 * sr));
+    const long from = std::max ((long) (std::max (earliest, t - 0.045) * sr), 0L), to = std::min ((long) x.size() - w, (long) ((t + 0.03) * sr));
+    if (to <= from + 4 * w) return t;
+    std::vector<float> e;
+    for (long i = from; i < to; i += w)
+    {
+        double q = 0; for (int j = 0; j < w; ++j) q += x[(size_t) (i + j)] * x[(size_t) (i + j)];
+        e.push_back ((float) std::sqrt (q / w));
+    }
+    // steepest rise, then back to the last local minimum before it
+    size_t best = 1; float rise = 0;
+    for (size_t k = 1; k < e.size(); ++k) if (e[k] - e[k - 1] > rise) { rise = e[k] - e[k - 1]; best = k; }
+    size_t k = best - 1;
+    while (k > 0 && e[k - 1] <= e[k] * 1.02f) --k;
+    return (double) (from + (long) k * w) / sr;
+}
+
+static std::vector<float> cutNote (const std::vector<float>& x, double sr, const std::vector<NoteEvent>& notes, size_t i)
+{
+    const double total = (double) x.size() / sr;
+    const double nextStart = i + 1 < notes.size() ? notes[i + 1].start : total;
+    const size_t a = (size_t) std::max (0.0, (notes[i].start - 0.002) * sr);
+    const size_t b = std::min (x.size(), (size_t) (std::min (nextStart - 0.003, notes[i].start + 3.0) * sr));
+    if (b <= a + (size_t) (0.05 * sr)) return {};
+    std::vector<float> cut (x.begin() + (long) a, x.begin() + (long) b);
+    const int fade = std::min ((int) cut.size() / 4, (int) (0.008 * sr));
+    for (int k = 0; k < fade; ++k) cut[cut.size() - 1 - (size_t) k] *= (float) k / (float) fade;
+    float pk = 0; for (auto v : cut) pk = std::max (pk, std::abs (v));
+    if (pk > 0) for (auto& v : cut) v /= pk;
+    return cut;
+}
+
+bool extractNoteFromLoop (std::vector<float>& mono, double sr, std::vector<NoteEvent>& notes, int& chosen, std::vector<NoteCut>* extras)
 {
     chosen = -1;
     notes = transcribeNotes (mono, sr);
@@ -375,12 +412,23 @@ bool extractNoteFromLoop (std::vector<float>& mono, double sr, std::vector<NoteE
     }
     const bool loop = attacks >= 3 || (pitches.size() >= 2 && pitchedTime > 0.4 * total);
     if (! loop) return false;
+    // exact note starts (also makes the MIDI export tighter)
+    for (size_t i = 0; i < notes.size(); ++i)
+        notes[i].start = refineOnset (mono, sr, notes[i].start, i > 0 ? notes[i - 1].start + 0.02 : 0.0);
+    for (size_t i = 0; i + 1 < notes.size(); ++i) notes[i].end = std::min (notes[i].end, notes[i + 1].start);
+
     // most frequent pitch (by time) = the "home" note (the first note of a loop counts a bit more:
-    // loops usually start on their root); prefer a long, loud, clean note on it
+    // loops usually start on their root)
     std::map<int, double> timeOn;
     for (size_t i = 0; i < notes.size(); ++i) if (notes[i].midi >= 0) timeOn[notes[i].midi] += (notes[i].end - notes[i].start) * (i == 0 ? 1.25 : 1.0);
     int home = -1; double ht = 0; for (auto& [m, t] : timeOn) if (t > ht) { ht = t; home = m; }
-    struct Cand { int i; double sc; };
+    auto rmsAt = [&] (double t0, double t1)
+    {
+        const size_t a = (size_t) (juce::jlimit (0.0, total, t0) * sr), b = std::min (mono.size(), (size_t) (juce::jlimit (0.0, total, t1) * sr));
+        double e = 0; for (size_t i = a; i < b; ++i) e += mono[i] * mono[i];
+        return std::sqrt (e / (double) std::max<size_t> (1, b - a));
+    };
+    struct Cand { int i; double sc; int midi = -1; float conf = 0; };
     std::vector<Cand> cands;
     for (size_t i = 0; i < notes.size(); ++i)
     {
@@ -388,37 +436,73 @@ bool extractNoteFromLoop (std::vector<float>& mono, double sr, std::vector<NoteE
         if (n.midi < 0) continue;
         const double nextStart = i + 1 < notes.size() ? notes[i + 1].start : total;
         const double len = std::min (2.5, nextStart - n.start);
-        cands.push_back ({ (int) i, std::min (len, 1.5) * std::sqrt ((double) n.velocity) * (n.midi == home ? 1.6 : 1.0) });
+        // a note that starts while the previous one still rings (or under reverb) makes a muddy one-shot
+        const double bleed = n.start > 0.01 ? rmsAt (n.start - 0.03, n.start - 0.002) / std::max (1e-9, rmsAt (n.start, n.start + 0.1)) : 0.0;
+        cands.push_back ({ (int) i, std::min (len, 1.5) * std::sqrt ((double) n.velocity) * (n.midi == home ? 1.6 : 1.0) / (1.0 + 3.0 * bleed) });
     }
     std::sort (cands.begin(), cands.end(), [] (const Cand& a, const Cand& b) { return a.sc > b.sc; });
-    // verify the best few with the full analysis: the cut must clearly sit on the transcribed note
-    double bestScore = -1;
-    for (size_t k = 0; k < std::min<size_t> (8, cands.size()); ++k)
+    // verify the best ones with the full analysis: the cut must clearly sit on the transcribed note
+    std::vector<Cand> verified;
+    for (size_t k = 0; k < std::min<size_t> (16, cands.size()); ++k)
     {
-        const auto& n = notes[(size_t) cands[k].i];
-        const double nextStart = (size_t) cands[k].i + 1 < notes.size() ? notes[(size_t) cands[k].i + 1].start : total;
-        const size_t a = (size_t) std::max (0.0, n.start * sr), b = std::min (mono.size(), (size_t) (std::min (nextStart, n.start + 3.0) * sr));
-        if (b <= a + (size_t) (0.05 * sr)) continue;
-        const auto an = analyseSound (std::vector<float> (mono.begin() + (long) a, mono.begin() + (long) b), sr);
-        double sc = cands[k].sc;
-        if (! an.pitched) sc *= 0.3;
-        else if (an.midiNote != n.midi) sc *= (an.midiNote % 12 == n.midi % 12 ? 0.6 : 0.3);
-        sc *= 0.5 + 0.5 * an.pitchConfidence;
-        if (sc > bestScore) { bestScore = sc; chosen = cands[k].i; }
+        auto c = cands[k];
+        auto cut = cutNote (mono, sr, notes, (size_t) c.i);
+        if (cut.empty()) continue;
+        const auto an = analyseSound (cut, sr);
+        const int m = notes[(size_t) c.i].midi;
+        if (! an.pitched) c.sc *= 0.3;
+        else if (an.midiNote != m) c.sc *= (an.midiNote % 12 == m % 12 ? 0.6 : 0.3);
+        c.sc *= 0.5 + 0.5 * an.pitchConfidence;
+        c.midi = an.pitched && an.midiNote == m ? m : -1; c.conf = an.pitchConfidence;
+        verified.push_back (c);
     }
-    if (chosen < 0) return false;
-    const auto& n = notes[(size_t) chosen];
-    const double nextStart = (size_t) chosen + 1 < notes.size() ? notes[(size_t) chosen + 1].start : total;
-    const size_t a = (size_t) std::max (0.0, (n.start - 0.005) * sr);
-    const size_t b = std::min (mono.size(), (size_t) (std::min (nextStart, n.start + 3.0) * sr));
-    if (b <= a + (size_t) (0.05 * sr)) return false;
-    std::vector<float> cut (mono.begin() + (long) a, mono.begin() + (long) b);
-    const int fade = std::min ((int) cut.size() / 4, (int) (0.008 * sr));
-    for (int i = 0; i < fade; ++i) cut[cut.size() - 1 - (size_t) i] *= (float) i / (float) fade;
-    float pk = 0; for (auto v : cut) pk = std::max (pk, std::abs (v));
-    if (pk > 0) for (auto& v : cut) v /= pk;
-    mono = std::move (cut);
-    return true;
+    if (verified.empty()) return false;
+    std::sort (verified.begin(), verified.end(), [] (const Cand& a, const Cand& b) { return a.sc > b.sc; });
+    chosen = verified.front().i;
+    // further clean notes at other pitches: the matcher checks the patch on them too, so the
+    // one-shot also sounds right away from its root key
+    // (measured on 29 loops: matching several notes at once did not make the one-shot or the
+    //  replayed loop more similar, and it hurt bright plucks whose timbre changes with pitch;
+    //  therefore only on request)
+    if (extras != nullptr && juce::SystemStats::getEnvironmentVariable ("ECHOFORM_MULTINOTE", {}).isNotEmpty())
+    {
+        extras->clear();
+        std::vector<int> used { notes[(size_t) chosen].midi };
+        for (size_t k = 1; k < verified.size() && extras->size() < 2; ++k)
+        {
+            const auto& c = verified[k];
+            if (c.midi < 0 || c.sc < 0.35 * verified.front().sc) continue;
+            bool far = true; for (int u : used) if (std::abs (u - c.midi) < 3) far = false;
+            if (! far || std::abs (c.midi - used.front()) > 24) continue;
+            auto cut = cutNote (mono, sr, notes, (size_t) c.i);
+            if (cut.size() < (size_t) (0.12 * sr)) continue;
+            used.push_back (c.midi);
+            extras->push_back ({ std::move (cut), c.midi });
+        }
+    }
+    mono = cutNote (mono, sr, notes, (size_t) chosen);
+    return ! mono.empty();
+}
+
+void measureStereo (const juce::AudioBuffer<float>& b, double sr, float& sideRatio, float& highShare)
+{
+    sideRatio = 0; highShare = 1;
+    const int n = b.getNumSamples();
+    if (n < 64) return;
+    Svf h1, h2; h1.set (150.0f, 0.0f, (float) sr); h2.set (150.0f, 0.0f, (float) sr);
+    double em = 0, es = 0, eh = 0;
+    const bool st = b.getNumChannels() > 1;
+    for (int i = 0; i < n; ++i)
+    {
+        const float l = b.getSample (0, i), r = st ? b.getSample (1, i) : l;
+        const float m = 0.5f * (l + r), sd = 0.5f * (l - r);
+        float lp, bp, hp, lp2, bp2, hp2;
+        h1.process (m, lp, bp, hp); h2.process (hp, lp2, bp2, hp2);
+        em += (double) m * m; es += (double) sd * sd; eh += (double) hp2 * hp2;
+    }
+    if (em <= 1e-12) return;
+    sideRatio = (float) std::sqrt (es / em);
+    highShare = (float) std::sqrt (eh / em);
 }
 
 double tempoFromName (const juce::String& name)
@@ -515,14 +599,17 @@ struct Gene { const ParamDef* def; juce::NormalisableRange<float> range; };
 
 struct SoundMatcher::Impl
 {
-    std::vector<float> target;
-    double sr = analysisRate;
+    std::vector<float> target, full;           // analysis-rate target, full-rate original
+    double sr = analysisRate, fullSr = 44100.0;
     SoundAnalysis analysis;
     std::map<juce::String, float> base;
     std::vector<Gene> genes;
     int quality = 1, note = 60, hold = 0;
     float targetRms = 0, targetMax = 0, loudMax = 0;
     std::vector<float> tMel, tLoud, frameW;
+    // further notes of a loop (other pitches): the patch must fit them too
+    struct Extra { std::vector<float> x; int note = 60, hold = 0; float rms = 0, tMax = 0, lMax = 0; std::vector<float> mel, loud, frameW; };
+    std::vector<Extra> extras;
 
     struct Worker { std::unique_ptr<Spectro> spec; std::vector<float> render, mel, loud; };
 
@@ -565,35 +652,49 @@ struct SoundMatcher::Impl
         p.drift = 0; p.glide = 0; p.velSens = 0; p.lfoSync = false; p.voiceMode = 0;
         p.lfoDelay = 0; p.level = 0;
         if (table != nullptr && p.oscAType == 1 && p.oscATable == customWavetableIndex()) p.tableA = table;
-        const int n = (int) target.size();
+        float loss = noteLoss (p, w, target, note, hold, targetRms, tMel, tLoud, frameW, targetMax, loudMax);
+        if (loss >= 10.0f) return loss;
+        if (! extras.empty())
+        {
+            float sum = 0;
+            for (auto& x : extras) sum += noteLoss (p, w, x.x, x.note, x.hold, x.rms, x.mel, x.loud, x.frameW, x.tMax, x.lMax);
+            loss = (loss + 0.5f * sum) / (1.0f + 0.5f * (float) extras.size());
+        }
+        // a pitch envelope that stays on (mod sustain > 0) shifts the note permanently: the patch
+        // would no longer play the pitch of the key it is triggered with. Penalise it.
+        const float sustainedShift = std::abs (p.pitchEnv * std::abs (p.pitchEnv) * 48.0f * p.modS);
+        return loss + 0.25f * std::max (0.0f, sustainedShift - 0.1f);
+    }
+
+    float noteLoss (const SynthParams& p, Worker& w, const std::vector<float>& tgt, int nt, int hd, float tRms,
+                    const std::vector<float>& tm, const std::vector<float>& tl, const std::vector<float>& fw, float tMax, float lMax) const
+    {
+        const int n = (int) tgt.size();
         w.render.resize ((size_t) n);
-        SynthEngine::renderNote (p, note, 0.8f, hold, n, sr, w.render.data());
+        SynthEngine::renderNote (p, nt, 0.8f, hd, n, sr, w.render.data());
         double e = 0; for (auto v : w.render) e += (double) v * v;
         const float rms = (float) std::sqrt (e / std::max (1, n));
         if (! std::isfinite (rms) || rms < 1e-6f) return 10.0f;
-        const float gain = std::min (1000.0f, targetRms / rms);
+        const float gain = std::min (1000.0f, tRms / rms);
         w.spec->compute (w.render.data(), n, gain, w.mel, w.loud);
-        const float floorDb = targetMax - 80.0f, loudFloor = loudMax - 60.0f;
+        const float floorDb = tMax - 80.0f, loudFloor = lMax - 60.0f;
         double specSum = 0, envSum = 0, wSum = 0;
-        const size_t frames = tLoud.size();
+        const size_t frames = std::min (tl.size(), w.loud.size());
         for (size_t f = 0; f < frames; ++f)
         {
             double d = 0;
             for (int b = 0; b < Spectro::bands; ++b)
             {
                 const size_t k = f * Spectro::bands + (size_t) b;
-                d += std::abs (std::max (tMel[k], floorDb) - std::max (w.mel[k], floorDb));
+                d += std::abs (std::max (tm[k], floorDb) - std::max (w.mel[k], floorDb));
             }
-            specSum += frameW[f] * d / Spectro::bands;
-            wSum += frameW[f];
-            envSum += std::abs (std::max (tLoud[f], loudFloor) - std::max (w.loud[f], loudFloor));
+            specSum += fw[f] * d / Spectro::bands;
+            wSum += fw[f];
+            envSum += std::abs (std::max (tl[f], loudFloor) - std::max (w.loud[f], loudFloor));
         }
         const float spec = (float) (specSum / std::max (1e-9, wSum)) / 20.0f;
         const float env  = (float) (envSum / std::max<size_t> (1, frames)) / 20.0f;
-        // a pitch envelope that stays on (mod sustain > 0) shifts the note permanently: the patch
-        // would no longer play the pitch of the key it is triggered with. Penalise it.
-        const float sustainedShift = std::abs (p.pitchEnv * std::abs (p.pitchEnv) * 48.0f * p.modS);
-        return spec + 0.5f * env + 0.25f * std::max (0.0f, sustainedShift - 0.1f);
+        return spec + 0.5f * env;
     }
 };
 
@@ -631,7 +732,7 @@ static std::vector<float> resampleTo (const std::vector<float>& x, double fromSr
 }
 
 void SoundMatcher::start (const std::vector<float>& mono, double sampleRate, const SoundAnalysis& analysis,
-                          const std::map<juce::String, float>& currentValues, int quality)
+                          const std::map<juce::String, float>& currentValues, int quality, const std::vector<NoteCut>& extraNotes)
 {
     cancel();
     auto& I = *impl;
@@ -642,9 +743,12 @@ void SoundMatcher::start (const std::vector<float>& mono, double sampleRate, con
     I.target = resampleTo (mono, sampleRate, I.sr);
     const double maxLen = wide ? 2.0 : 3.0;
     if (I.target.size() > (size_t) (I.sr * maxLen)) I.target.resize ((size_t) (I.sr * maxLen));
+    I.full.assign (mono.begin(), mono.begin() + (long) std::min (mono.size(), (size_t) (sampleRate * maxLen)));
+    I.fullSr = sampleRate;
     I.analysis = analysis; I.base = currentValues; I.quality = quality;
     I.resynthTable = nullptr; I.resynthBase.clear();
     I.note = analysis.pitched ? analysis.midiNote : 60;
+    I.base["uniVoices"] = 1;                 // unison is not part of the search (pitch stays unambiguous)
     I.base["oscAOct"] = 0; I.base["oscASemi"] = 0; I.base["oscAFine"] = analysis.pitched ? analysis.cents : 0.0f;
     I.hold = std::min ((int) I.target.size(), std::max (64, (int) (analysis.holdTime * I.sr)));
     I.genes.clear();
@@ -660,6 +764,27 @@ void SoundMatcher::start (const std::vector<float>& mono, double sampleRate, con
     I.frameW.resize (I.tLoud.size());
     for (size_t f = 0; f < I.tLoud.size(); ++f)
         I.frameW[f] = 0.2f + 0.8f * juce::jlimit (0.0f, 1.0f, (I.tLoud[f] - (I.loudMax - 50.0f)) / 50.0f);
+
+    I.extras.clear();
+    if (analysis.pitched)
+        for (auto& en : extraNotes)
+        {
+            Impl::Extra x;
+            x.x = resampleTo (en.audio, sampleRate, I.sr);
+            if (x.x.size() > (size_t) (I.sr * 1.5)) x.x.resize ((size_t) (I.sr * 1.5));
+            if (x.x.size() < 2048) continue;
+            const auto ea = analyseSound (en.audio, sampleRate);
+            x.note = en.midi;
+            x.hold = std::min ((int) x.x.size(), std::max (64, (int) (ea.holdTime * I.sr)));
+            double ee = 0; for (auto v : x.x) ee += (double) v * v;
+            x.rms = (float) std::sqrt (ee / (double) x.x.size());
+            sp.compute (x.x.data(), (int) x.x.size(), 1.0f, x.mel, x.loud);
+            x.tMax = *std::max_element (x.mel.begin(), x.mel.end());
+            x.lMax = *std::max_element (x.loud.begin(), x.loud.end());
+            x.frameW.resize (x.loud.size());
+            for (size_t f = 0; f < x.loud.size(); ++f) x.frameW[f] = 0.2f + 0.8f * juce::jlimit (0.0f, 1.0f, (x.loud[f] - (x.lMax - 50.0f)) / 50.0f);
+            I.extras.push_back (std::move (x));
+        }
 
     progressValue = 0; bestScoreValue = 0;
     { std::lock_guard<std::mutex> l (resultLock); resultList.clear(); }
@@ -796,7 +921,8 @@ void SoundMatcher::run()
         const float tEnd = (float) I.target.size() / (float) I.sr;
         const int K = 48;
         const float modD = juce::jlimit (0.02f, 14.0f, 4.6f * tEnd / std::log (2.0f * (K - 1)));
-        I.resynthTable = buildResynthTable (I.target, I.sr, A, modD, K);
+        // cycles are taken from the full-rate original: the table keeps the complete top end
+        I.resynthTable = buildResynthTable (I.full, I.fullSr, A, modD, K);
         I.resynthBase = I.base;
         auto& b = I.resynthBase;
         b["oscAType"] = 1; b["oscATable"] = (float) customWavetableIndex(); b["oscAWarpMode"] = 0; b["oscAWarp"] = 0;
@@ -805,6 +931,7 @@ void SoundMatcher::run()
         b["lfoPitch"] = 0; b["lfoFilter"] = 0; b["lfoAmp"] = 0; b["pitchEnv"] = 0; b["oscANoise"] = 0;
         b["fltMode"] = 0; b["cutoff"] = 20000; b["reso"] = 0; b["fltEnv"] = 0; b["fltDrive"] = 0;
         b["ampA"] = 0.001f; b["ampD"] = 10.0f; b["ampS"] = 1.0f; b["ampR"] = std::max (0.05f, A.release);
+        b["uniVoices"] = 1;
         resynthSeed = I.fromValues (b);
         for (const char* id : { "ampA", "ampD", "ampS", "ampR", "oscANoise", "cutoff", "reso", "fltEnv", "fltDrive", "modD" })
             if (int c = idx (id); c >= 0) resynthActive.push_back (c);
@@ -955,7 +1082,24 @@ void SoundMatcher::run()
             picked.push_back (s);
             out.push_back (std::move (c));
         }
-        if (out.empty()) return;          // nothing verifiable (e.g. very noisy): keep the plain results
+        if (out.empty())
+        {
+            // nothing measured cleanly (chords, reverb clouds ...): the resynthesis variants play the
+            // key's pitch by construction (table cycles + fine tuning, no pitch modulation), so offer
+            // those; only sounds without one keep the plain results
+            std::vector<const Ind*> fam1;
+            for (auto* sp : sorted)
+            {
+                if (sp->family != 1 || fam1.size() >= 4) continue;
+                bool distinct = true;
+                for (auto* q : fam1) { float d = 0; for (int i = 0; i < D; ++i) d += std::abs (sp->g[(size_t) i] - q->g[(size_t) i]); if (d / D < 0.03f) { distinct = false; break; } }
+                if (! distinct) continue;
+                fam1.push_back (sp);
+                MatchCandidate c; c.values = valuesOf (*sp); c.loss = sp->loss; c.score = lossToScore (sp->loss); c.table = I.resynthTable;
+                out.push_back (std::move (c));
+            }
+            if (out.empty()) return;
+        }
         bestScoreValue = out.front().score;
         { std::lock_guard<std::mutex> l (resultLock); resultList = std::move (out); }
         ++version;

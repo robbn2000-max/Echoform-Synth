@@ -24,7 +24,7 @@ struct SoundAnalysis
 float detectPitch (const float* x, int n, double sr, float& confidence);
 
 // Mix to mono, trim silence, limit length
-std::vector<float> prepareMono (const juce::AudioBuffer<float>& in, double sr, double maxSeconds);
+std::vector<float> prepareMono (const juce::AudioBuffer<float>& in, double sr, double maxSeconds, size_t* startOut = nullptr);
 SoundAnalysis analyseSound (const std::vector<float>& mono, double sr);
 
 // ------------------------------------------------------------ melodies / loops
@@ -35,8 +35,14 @@ std::vector<NoteEvent> transcribeNotes (const std::vector<float>& mono, double s
 
 // If the audio is a loop/melody (several notes), cut out the best single note (with its tail)
 // so the matcher recreates one note of the instrument. Returns true if something was cut;
-// 'notes' receives the transcription (for the MIDI export), 'chosen' the index of the cut note.
-bool extractNoteFromLoop (std::vector<float>& mono, double sr, std::vector<NoteEvent>& notes, int& chosen);
+// 'notes' receives the transcription (for the MIDI export), 'chosen' the index of the cut note,
+// 'extras' up to two more clean notes at other pitches (same sample rate) for multi-note matching.
+struct NoteCut { std::vector<float> audio; int midi = 60; };
+bool extractNoteFromLoop (std::vector<float>& mono, double sr, std::vector<NoteEvent>& notes, int& chosen,
+                          std::vector<NoteCut>* extras = nullptr);
+
+// stereo image of a recording: side/mid level ratio and the share of the mid signal above 150 Hz
+void measureStereo (const juce::AudioBuffer<float>& b, double sr, float& sideRatio, float& highShare);
 
 // tempo hint from a file name ("..._140_...", "108bpm"); 0 if none
 double tempoFromName (const juce::String& name);
@@ -58,7 +64,7 @@ public:
 
     // quality: 0 = schnell, 1 = normal, 2 = gruendlich
     void start (const std::vector<float>& mono, double sampleRate, const SoundAnalysis& analysis,
-                const std::map<juce::String, float>& currentValues, int quality);
+                const std::map<juce::String, float>& currentValues, int quality, const std::vector<NoteCut>& extraNotes = {});
     void cancel();
     bool running() const { return isThreadRunning(); }
     float progress() const { return progressValue.load(); }
@@ -66,7 +72,7 @@ public:
     std::vector<MatchCandidate> results() const;
     int resultsVersion() const { return version.load(); }
 
-    static constexpr double analysisRate = 22050.0;
+    static constexpr double analysisRate = 32000.0;   // long tonal sounds; mel bands reach 14 kHz
 
     // exposed for tests
     float evaluate (const std::map<juce::String, float>& values);

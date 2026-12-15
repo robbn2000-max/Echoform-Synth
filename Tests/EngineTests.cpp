@@ -540,9 +540,45 @@ static void testLoopAndPreset()
     mid.deleteFile(); file.deleteFile();
 }
 
+static void testStereo()
+{
+    std::cout << "[Stereo] unison spreads oscillator A, widener keeps the mono sum\n";
+    juce::ScopedJuceInitialiser_GUI init;
+    const double sr = 44100.0;
+    auto renderSt = [&] (std::map<juce::String, float> vals)
+    {
+        EchoformProcessor p;
+        p.setPlayConfigDetails (0, 2, sr, 512);
+        p.prepareToPlay (sr, 512);
+        p.setParamValue ("reverbMix", 0); p.setParamValue ("delayMix", 0); p.setParamValue ("chorusMix", 0);
+        p.setParamValue ("smpOn", 0); p.setParamValue ("bassOn", 0);
+        for (auto& [k, v] : vals) p.setParamValue (k, v);
+        juce::AudioBuffer<float> st;
+        std::vector<float> mono;
+        playAndMeasure (p, 48, sr, &mono, 0.8, 1.0, &st);
+        return st;
+    };
+    auto side = [&] (const juce::AudioBuffer<float>& b) { float s = 0, h = 0; measureStereo (b, sr, s, h); return s; };
+    auto rms = [] (const juce::AudioBuffer<float>& b) { return 0.5f * (b.getRMSLevel (0, 0, b.getNumSamples()) + b.getRMSLevel (1, 0, b.getNumSamples())); };
+    const auto one = renderSt ({ { "uniVoices", 1 } });
+    const auto uni = renderSt ({ { "uniVoices", 5 }, { "uniDetune", 0.4f }, { "uniWidth", 1.0f } });
+    CHECK (side (one) < 0.01f, "single voice is mono (side " + juce::String (side (one), 3) + ")");
+    CHECK (side (uni) > 0.2f, "5-voice unison is wide (side " + juce::String (side (uni), 2) + ")");
+    CHECK (std::abs (juce::Decibels::gainToDecibels (rms (uni) / rms (one))) < 4.0f, "unison keeps the level (" + juce::String (juce::Decibels::gainToDecibels (rms (uni) / rms (one)), 1) + " dB)");
+    const auto wide = renderSt ({ { "uniVoices", 1 }, { "fxWidth", 1.0f } });
+    float monoDiff = 0, monoRef = 0;
+    for (int i = 0; i < std::min (one.getNumSamples(), wide.getNumSamples()); ++i)
+    {
+        const float a = one.getSample (0, i) + one.getSample (1, i), b = wide.getSample (0, i) + wide.getSample (1, i);
+        monoDiff += (a - b) * (a - b); monoRef += a * a;
+    }
+    CHECK (side (wide) > 0.2f && monoDiff < 1e-6f * monoRef + 1e-9f, "widener: side " + juce::String (side (wide), 2) + ", mono sum unchanged");
+}
+
 int main()
 {
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_COMPARE", {}); d.isNotEmpty()) { comparePairs (juce::File (d)); return 0; }
+    if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_ANALYSE", {}); d.isNotEmpty()) { juce::ScopedJuceInitialiser_GUI ini; double sr = 44100; auto m = readMono (juce::File (d), sr); juce::AudioBuffer<float> b (1, (int) m.size()); b.copyFrom (0, 0, m.data(), (int) m.size()); auto x = prepareMono (b, sr, 3.0); auto a = analyseSound (x, sr); std::cout << a.describe() << "\nconf " << a.pitchConfidence << " f0 " << a.f0 << "\n"; return 0; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_PACKTEST", {}); d.isNotEmpty()) { packTest (juce::File (d)); return 0; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_SNAPSHOTS", {}); d.isNotEmpty()) { snapshots (juce::File (d)); return 0; }
     testSynthPresets();
@@ -561,6 +597,7 @@ int main()
     testBassGlide();
     testKeyMapping();
     testLoopAndPreset();
+    testStereo();
     std::cout << (failures == 0 ? "\nALL TESTS PASSED\n" : "\nFAILURES: " + std::to_string (failures) + "\n");
     return failures == 0 ? 0 : 1;
 }

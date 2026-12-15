@@ -53,6 +53,7 @@ struct SynthParams
     float oscANoise = 0, oscBNoise = 0;
     float oscMix = 0.0f, subLevel = 0, fmAmount = 0, fmEnv = 0;
     float pitchEnv = 0, waveEnv = 0, mixEnv = 0, drift = 0;
+    int   uniVoices = 1; float uniDetune = 0, uniWidth = 0;   // unison on oscillator A
     int   fltMode = 0;
     float cutoff = 8000, reso = 0.1f, fltEnv = 0, fltKey = 0.5f, fltDrive = 0;
     float ampA = 0.005f, ampD = 0.3f, ampS = 1.0f, ampR = 0.2f;
@@ -90,6 +91,7 @@ struct FxParams
     float delayMix = 0, delayTime = 350, delayFeedback = 0.35f; bool delaySync = true; int delayDiv = 3; bool pingPong = true;
     float reverbMix = 0.15f, reverbSize = 0.6f, reverbDamp = 0.4f;
     float master = 0;
+    float width = 0;      // mono-compatible stereo widener (side signal above ~150 Hz)
 };
 
 FxParams makeFxParams (const ValueGetter& get);

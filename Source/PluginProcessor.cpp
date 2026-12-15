@@ -476,12 +476,14 @@ bool EchoformProcessor::importReference (const juce::File& f, juce::String& erro
     const int len = (int) std::min (r->lengthInSamples, (juce::int64) (r->sampleRate * 60.0));
     juce::AudioBuffer<float> buf ((int) juce::jlimit (1u, 2u, r->numChannels), len);
     r->read (&buf, 0, len, 0, true, buf.getNumChannels() > 1);
-    auto full = prepareMono (buf, r->sampleRate, 60.0);
+    size_t trimStart = 0;
+    auto full = prepareMono (buf, r->sampleRate, 60.0, &trimStart);
     if (full.size() < 1024) { error = T ("Die Datei ist zu kurz oder still."); return false; }
     // loops and melodies: recreate one clean note of the instrument, keep the notes for MIDI
     std::vector<NoteEvent> notes; int chosen = -1;
+    std::vector<NoteCut> extras;
     auto mono = full;
-    const bool loop = extractNoteFromLoop (mono, r->sampleRate, notes, chosen);
+    const bool loop = extractNoteFromLoop (mono, r->sampleRate, notes, chosen, &extras);
     if (! loop && mono.size() > (size_t) (r->sampleRate * 6.0)) mono.resize ((size_t) (r->sampleRate * 6.0));
     stopPreview();
     matcher.cancel();
@@ -494,7 +496,18 @@ bool EchoformProcessor::importReference (const juce::File& f, juce::String& erro
     refIsLoop = loop;
     refLoop = loop ? std::move (full) : std::vector<float>();
     refNotes = loop ? std::move (notes) : std::vector<NoteEvent>();
+    refExtras = loop ? std::move (extras) : std::vector<NoteCut>();
     refTempo = tempoFromName (f.getFileNameWithoutExtension());
+    {
+        // the part that is recreated, in the original channels (listening, stereo analysis)
+        const double cutStart = loop && chosen >= 0 ? std::max (0.0, refNotes[(size_t) chosen].start - 0.002) : 0.0;
+        const int from = juce::jlimit (0, buf.getNumSamples(), (int) trimStart + (int) (cutStart * r->sampleRate));
+        const int len = juce::jlimit (0, buf.getNumSamples() - from, (int) refMono.size());
+        refStereo.setSize (2, std::max (1, len));
+        refStereo.clear();
+        for (int c = 0; c < 2; ++c) refStereo.copyFrom (c, 0, buf, std::min (c, buf.getNumChannels() - 1), from, len);
+        measureStereo (refStereo, r->sampleRate, refSide, refHighShare);
+    }
     refRate = r->sampleRate; previewRate = r->sampleRate; refName = f.getFileNameWithoutExtension(); refPath = f.getFullPathName();
     refAnalysis = analyseSound (refMono, refRate);
     return true;
@@ -614,7 +627,7 @@ SampleData::Ptr EchoformProcessor::makeSample (const juce::AudioBuffer<float>& a
 void EchoformProcessor::startMatching (int quality)
 {
     if (refMono.empty() || ! refAnalysis.valid) return;
-    matcher.start (refMono, refRate, refAnalysis, synthValues(), quality);
+    matcher.start (refMono, refRate, refAnalysis, synthValues(), quality, refExtras);
 }
 
 void EchoformProcessor::applyMatchResult (int index)
@@ -636,6 +649,16 @@ void EchoformProcessor::applyMatchResult (int index)
         setParamValue (id, v);
     }
     setParamValue ("drift", 0.05f);
+    setParamValue ("uniVoices", 1);        // the matcher works without unison: keeps the pitch unambiguous
+    // stereo image like the original: the matcher works in mono, so width is set from the analysis.
+    // Unison patches spread their voices, everything else gets the mono-compatible widener.
+    {
+        const float want = juce::jlimit (0.0f, 1.2f, refSide);
+        const bool unison = getParamValue ("uniVoices") > 1.5f;
+        if (unison) setParamValue ("uniWidth", juce::jlimit (0.0f, 1.0f, want * 1.6f));
+        const float fx = want / (3.0f * std::max (0.05f, refHighShare)) * (unison ? 0.4f : 1.0f);
+        setParamValue ("fxWidth", juce::jlimit (0.0f, 1.0f, want < 0.05f ? 0.0f : fx));
+    }
     setParamValue ("lfoSync", 0.0f);
     setParamValue ("lfoDelay", 0.0f);
     // Tuning: the match was searched at the reference's exact pitch (incl. its cent offset).

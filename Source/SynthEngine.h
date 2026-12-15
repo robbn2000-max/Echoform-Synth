@@ -24,8 +24,8 @@ public:
     void kill() { amp.reset(); mod.reset(); active = false; }
     bool isActive() const { return active; }
 
-    // adds mono output into out[0..n)
-    void render (float* out, int n, const SynthParams& p, const ModState& m);
+    // adds output into outL/outR[0..n); outR == nullptr renders a mono fold-down into outL
+    void render (float* outL, float* outR, int n, const SynthParams& p, const ModState& m);
 
     int note = 60;
     bool held = false, sustained = false;
@@ -39,12 +39,14 @@ private:
     bool active = false;
     float targetPitch = 60, velocity = 1;
     double phaseA = 0, phaseB = 0, phaseSub = 0;
+    static constexpr int maxUnison = 7;
+    double phaseU[maxUnison] {};
     float lfoPhase = 0, lfoValue = 0, lfoSh = 0, lfoTime = 0;
     float driftValue = 0, driftTarget = 0;
     int ctrlCounter = 0;
     float incA = 0, incB = 0, incSub = 0;
     Adsr amp, mod;
-    Svf f1, f2;
+    Svf f1, f2, f1R, f2R;
     FastRandom rng;
     float lastB = 0;
     int levelA = 0, levelB = 0;
@@ -78,7 +80,7 @@ private:
     uint64_t ageCounter = 0;
     float lastPitch = -1;
     bool sustainPedal = false;
-    std::vector<float> scratch;
+    std::vector<float> scratch, scratchR;
     juce::SmoothedValue<float> gain;
     uint32_t seedCounter = 1;
 };

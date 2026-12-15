@@ -28,11 +28,12 @@ static float noteHz (int note) { return 440.0f * std::pow (2.0f, (note - 69) / 1
 
 // play one note through the full processor and measure the pitch that comes out
 static float playAndMeasure (EchoformProcessor& p, int note, double sr, std::vector<float>* keep = nullptr,
-                             double holdSecs = 1.2, double totalSecs = 1.6)
+                             double holdSecs = 1.2, double totalSecs = 1.6, juce::AudioBuffer<float>* keepStereo = nullptr)
 {
     const int block = 512, total = (int) (sr * totalSecs), hold = (int) (sr * holdSecs);
     juce::AudioBuffer<float> b (2, block);
     std::vector<float> mono; mono.reserve ((size_t) total);
+    if (keepStereo) keepStereo->setSize (2, ((total + block - 1) / block) * block);
     juce::MidiBuffer midi;
     // flush anything still ringing
     for (int i = 0; i < 40; ++i) { midi.clear(); if (i == 0) midi.addEvent (juce::MidiMessage::allNotesOff (1), 0); b.clear(); p.processBlock (b, midi); }
@@ -43,6 +44,7 @@ static float playAndMeasure (EchoformProcessor& p, int note, double sr, std::vec
         if (pos <= hold && pos + block > hold) midi.addEvent (juce::MidiMessage::noteOff (1, note), hold - pos);
         p.processBlock (b, midi);
         for (int i = 0; i < block; ++i) mono.push_back (0.5f * (b.getSample (0, i) + b.getSample (1, i)));
+        if (keepStereo) for (int c = 0; c < 2; ++c) keepStereo->copyFrom (c, pos, b, c, 0, block);
     }
     if (keep) *keep = mono;
     juce::AudioBuffer<float> mb (1, (int) mono.size()); mb.copyFrom (0, 0, mono.data(), (int) mono.size());
@@ -75,6 +77,21 @@ static std::vector<float> renderNotes (EchoformProcessor& p, const std::vector<e
     }
     mono.resize ((size_t) total);
     return mono;
+}
+
+static void writeWavStereo (const juce::File& f, const juce::AudioBuffer<float>& x, double sr)
+{
+    f.deleteFile();
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::OutputStream> os (f.createOutputStream());
+    if (! os) return;
+    std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (os.get(), sr, 2, 24, {}, 0));
+    if (! w) return;
+    os.release();
+    juce::AudioBuffer<float> y (x);
+    const float pk = y.getMagnitude (0, y.getNumSamples());
+    if (pk > 0) y.applyGain (0.8f / pk);
+    w->writeFromAudioSampleBuffer (y, 0, y.getNumSamples());
 }
 
 static void writeWav (const juce::File& f, const std::vector<float>& x, double sr)
@@ -112,7 +129,7 @@ static void packTest (const juce::File& dir)
     struct Cmp { int compareElements (const juce::File& a, const juce::File& b) const { return a.getFullPathName().compareNatural (b.getFullPathName()); } } cmp;
     files.sort (cmp);
     const double sr = 44100.0;
-    std::cout << "file\tdur\tpitched\tconf\tf0\tnote\tcents\tlabel\tlabelOK\tscore\tsynthRoot_ct\tsynth+7_ct\tsynth-12_ct\tsynth+12_ct\tsmpRoot_ct\tsmp+5_ct\tsmp-12_ct\tsecs\tfullScore\tloopNotes\tloopScore\n";
+    std::cout << "file\tdur\tpitched\tconf\tf0\tnote\tcents\tlabel\tlabelOK\tscore\tsynthRoot_ct\tsynth+7_ct\tsynth-12_ct\tsynth+12_ct\tsmpRoot_ct\tsmp+5_ct\tsmp-12_ct\tsecs\tfullScore\tloopNotes\tloopScore\tside_ref/out\n";
     for (auto& f : files)
     {
         EchoformProcessor p;
@@ -126,6 +143,7 @@ static void packTest (const juce::File& dir)
         const int label = labelPitchClass (f.getFileNameWithoutExtension());
         const bool isLoop = p.referenceIsLoop();
         int loopScore = -1;
+        juce::String widthInfo = "-";
         if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_NOTES", {}).isNotEmpty())
         {
             std::cerr << "== " << rel << (isLoop ? "  LOOP" : "") << "\n";
@@ -150,11 +168,14 @@ static void packTest (const juce::File& dir)
                 if (outDir != juce::File())
                 {
                     std::vector<float> rendered;
-                    playAndMeasure (p, a.pitched ? a.midiNote : 60, sr, &rendered, a.holdTime, a.duration + 0.05);
+                    juce::AudioBuffer<float> renderedSt;
+                    playAndMeasure (p, a.pitched ? a.midiNote : 60, sr, &rendered, a.holdTime, a.duration + 0.05, &renderedSt);
+                    float sideOut = 0, hs = 0; measureStereo (renderedSt, sr, sideOut, hs);
+                    widthInfo = juce::String (p.getReferenceSide(), 2) + "/" + juce::String (sideOut, 2);
                     auto stem = rel.replaceCharacters ("/\\ ", "___").upToLastOccurrenceOf (".", false, false);
                     if (stem.isEmpty()) stem = rel.replaceCharacters ("/\\ ", "___");
-                    writeWav (outDir.getChildFile (stem + "_1_original.wav"), p.getReferenceMono(), p.getReferenceRate());
-                    writeWav (outDir.getChildFile (stem + "_2_echoform.wav"), rendered, sr);
+                    writeWavStereo (outDir.getChildFile (stem + "_1_original.wav"), p.getReferenceStereo(), p.getReferenceRate());
+                    writeWavStereo (outDir.getChildFile (stem + "_2_echoform.wav"), renderedSt, sr);
                     fullScore = compareSounds (p.getReferenceMono(), p.getReferenceRate(), rendered, sr);
                     if (isLoop)
                     {
@@ -195,7 +216,7 @@ static void packTest (const juce::File& dir)
                   << "\t" << juce::String (a.f0, 1) << "\t" << (a.pitched ? juce::MidiMessage::getMidiNoteName (a.midiNote, true, true, 3) : juce::String ("-"))
                   << "\t" << juce::String (a.cents, 0) << "\t" << (label >= 0 ? juce::MidiMessage::getMidiNoteName (label, true, false, 3) : juce::String ("-"))
                   << "\t" << labelOk << "\t" << score << "\t" << sRoot << "\t" << s7 << "\t" << sm12 << "\t" << s12
-                  << "\t" << smRoot << "\t" << sm5 << "\t" << smm12 << "\t" << juce::String (secs, 1) << "\t" << fullScore << "\t" << (isLoop ? juce::String ((int) p.getReferenceNotes().size()) : juce::String ("-")) << "\t" << loopScore << std::endl;
+                  << "\t" << smRoot << "\t" << sm5 << "\t" << smm12 << "\t" << juce::String (secs, 1) << "\t" << fullScore << "\t" << (isLoop ? juce::String ((int) p.getReferenceNotes().size()) : juce::String ("-")) << "\t" << loopScore << "\t" << widthInfo << std::endl;
     }
 }
 
