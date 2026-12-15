@@ -1,0 +1,288 @@
+#include "Params.h"
+
+namespace ef
+{
+static const char* kWaves = "Sinus|Dreieck|S\xc3\xa4ge|Rechteck|Sample & Hold";
+static const char* kDivs  = "1/1|1/2|1/2.|1/2T|1/4|1/4.|1/4T|1/8|1/8.|1/8T|1/16|1/16.|1/16T|1/32";
+static const char* kChan  = "Omni|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16";
+
+const std::vector<GroupDef>& groupDefs()
+{
+    static const std::vector<GroupDef> g {
+        { "osc",     "Synth Oszillatoren" },
+        { "flt",     "Synth Filter" },
+        { "env",     "Synth H\xc3\xbcllkurven" },
+        { "lfo",     "Synth LFO" },
+        { "voice",   "Synth Stimme" },
+        { "smp",     "Sampler" },
+        { "grain",   "Sampler Granular" },
+        { "smpfx",   "Sampler Verfremdung" },
+        { "fx",      "Effekte" },
+    };
+    return g;
+}
+
+const std::vector<ParamDef>& paramDefs()
+{
+    using P = PType;
+    static const std::vector<ParamDef> d {
+        // ---------------- Oscillators
+        { "oscAWave",  "Osc A Wellenform", "Form",     "osc", P::Float, 0, 1, 0.5f, 0, nullptr, "", true },
+        { "oscAOct",   "Osc A Oktave",     "Oktave",   "osc", P::Int,  -3, 3, 0, 0, nullptr, "", false },
+        { "oscASemi",  "Osc A Halbton",    "Halbton",  "osc", P::Int, -12, 12, 0, 0, nullptr, "st", false },
+        { "oscAFine",  "Osc A Fein",       "Fein",     "osc", P::Float, -100, 100, 0, 0, nullptr, "ct", false },
+        { "oscANoise", "Osc A Rauschen",   "Rauschen", "osc", P::Float, 0, 1, 0, 0, nullptr, "", true },
+        { "oscBWave",  "Osc B Wellenform", "Form",     "osc", P::Float, 0, 1, 0.75f, 0, nullptr, "", true },
+        { "oscBOct",   "Osc B Oktave",     "Oktave",   "osc", P::Int,  -3, 3, 0, 0, nullptr, "", true },
+        { "oscBSemi",  "Osc B Halbton",    "Halbton",  "osc", P::Int, -12, 12, 7, 0, nullptr, "st", true },
+        { "oscBFine",  "Osc B Fein",       "Fein",     "osc", P::Float, -100, 100, 6, 0, nullptr, "ct", true },
+        { "oscBNoise", "Osc B Rauschen",   "Rauschen", "osc", P::Float, 0, 1, 0, 0, nullptr, "", true },
+        { "oscMix",    "Osc Mischung A/B", "Mix A/B",  "osc", P::Float, 0, 1, 0.3f, 0, nullptr, "", true },
+        { "subLevel",  "Sub-Oszillator",   "Sub",      "osc", P::Float, 0, 1, 0, 0, nullptr, "", true },
+        { "fmAmount",  "FM Menge (B>A)",   "FM",       "osc", P::Float, 0, 1, 0, 0, nullptr, "", true },
+        { "drift",     "Analog-Drift",     "Drift",    "osc", P::Float, 0, 1, 0.15f, 0, nullptr, "", false },
+        // ---------------- Filter
+        { "fltMode",   "Filter Typ",       "Typ",      "flt", P::Choice, 0, 4, 1, 0, "Tiefpass 12|Tiefpass 24|Bandpass|Hochpass|Notch", "", true },
+        { "cutoff",    "Filter Cutoff",    "Cutoff",   "flt", P::Float, 20, 20000, 6000, 800, nullptr, "Hz", true },
+        { "reso",      "Filter Resonanz",  "Resonanz", "flt", P::Float, 0, 1, 0.15f, 0, nullptr, "", true },
+        { "fltEnv",    "Filter Mod-H\xc3\xbcllkurve", "Env",   "flt", P::Float, -1, 1, 0.25f, 0, nullptr, "", true },
+        { "fltKey",    "Filter Key-Tracking", "Key",   "flt", P::Float, 0, 1, 0.5f, 0, nullptr, "", false },
+        { "fltDrive",  "Filter Drive",     "Drive",    "flt", P::Float, 0, 1, 0, 0, nullptr, "", true },
+        // ---------------- Envelopes
+        { "ampA",      "Amp Attack",       "Attack",   "env", P::Float, 0.001f, 10, 0.005f, 0.4f, nullptr, "s", true },
+        { "ampD",      "Amp Decay",        "Decay",    "env", P::Float, 0.005f, 15, 0.6f, 0.8f, nullptr, "s", true },
+        { "ampS",      "Amp Sustain",      "Sustain",  "env", P::Float, 0, 1, 0.7f, 0, nullptr, "", true },
+        { "ampR",      "Amp Release",      "Release",  "env", P::Float, 0.005f, 15, 0.3f, 0.8f, nullptr, "s", true },
+        { "modA",      "Mod Attack",       "Attack",   "env", P::Float, 0.001f, 10, 0.005f, 0.4f, nullptr, "s", true },
+        { "modD",      "Mod Decay",        "Decay",    "env", P::Float, 0.005f, 15, 0.5f, 0.8f, nullptr, "s", true },
+        { "modS",      "Mod Sustain",      "Sustain",  "env", P::Float, 0, 1, 0.0f, 0, nullptr, "", true },
+        { "modR",      "Mod Release",      "Release",  "env", P::Float, 0.005f, 15, 0.3f, 0.8f, nullptr, "s", true },
+        { "pitchEnv",  "Mod > Tonh\xc3\xb6he", "> Pitch",  "env", P::Float, -1, 1, 0, 0, nullptr, "", true },
+        { "fmEnv",     "Mod > FM",         "> FM",     "env", P::Float, -1, 1, 0, 0, nullptr, "", true },
+        { "waveEnv",   "Mod > Wellenform A", "> Form", "env", P::Float, -1, 1, 0, 0, nullptr, "", true },
+        { "mixEnv",    "Mod > Mischung",   "> Mix",    "env", P::Float, -1, 1, 0, 0, nullptr, "", true },
+        // ---------------- LFO
+        { "lfoWave",   "LFO Wellenform",   "Form",     "lfo", P::Choice, 0, 4, 0, 0, kWaves, "", true },
+        { "lfoRate",   "LFO Rate",         "Rate",     "lfo", P::Float, 0.02f, 30, 5, 3, nullptr, "Hz", true },
+        { "lfoSync",   "LFO Tempo-Sync",   "Sync",     "lfo", P::Bool, 0, 1, 0, 0, nullptr, "", false },
+        { "lfoDiv",    "LFO Notenwert",    "Notenwert","lfo", P::Choice, 0, 13, 4, 0, kDivs, "", false },
+        { "lfoPitch",  "LFO > Vibrato",    "Vibrato",  "lfo", P::Float, 0, 1, 0, 0, nullptr, "", true },
+        { "lfoFilter", "LFO > Filter",     "> Filter", "lfo", P::Float, 0, 1, 0, 0, nullptr, "", true },
+        { "lfoAmp",    "LFO > Tremolo",    "Tremolo",  "lfo", P::Float, 0, 1, 0, 0, nullptr, "", true },
+        { "lfoDelay",  "LFO Verz\xc3\xb6gerung", "Delay", "lfo", P::Float, 0, 3, 0, 0, nullptr, "s", false },
+        // ---------------- Voice
+        { "synthOn",   "Synth An",         "Synth", "voice", P::Bool, 0, 1, 1, 0, nullptr, "", false },
+        { "voiceMode", "Stimmen-Modus",    "Modus",    "voice", P::Choice, 0, 2, 0, 0, "Poly|Mono|Legato", "", false },
+        { "glide",     "Glide",            "Glide",    "voice", P::Float, 0, 5, 0, 0.5f, nullptr, "s", false },
+        { "velSens",   "Anschlagdynamik",  "Velocity", "voice", P::Float, 0, 1, 0.6f, 0, nullptr, "", false },
+        { "bendRange", "Pitchbend-Bereich","Bend",     "voice", P::Int, 0, 24, 2, 0, nullptr, "st", false },
+        { "wheelTarget","Modrad Ziel",     "Modrad",   "voice", P::Choice, 0, 3, 0, 0, "Filter|Vibrato|FM|Wellenform", "", false },
+        { "wheelAmount","Modrad Menge",    "Modrad %", "voice", P::Float, 0, 1, 0.6f, 0, nullptr, "", false },
+        { "synthChan", "Synth MIDI-Kanal", "Kanal",    "voice", P::Choice, 0, 16, 0, 0, kChan, "", false },
+        { "synthLevel","Synth Lautst\xc3\xa4rke", "Pegel", "voice", P::Float, -48, 6, -6, 0, nullptr, "dB", false },
+        // ---------------- Sampler
+        { "smpOn",     "Sampler An",       "Sampler","smp", P::Bool, 0, 1, 1, 0, nullptr, "", false },
+        { "smpMode",   "Sampler Modus",    "Modus",    "smp", P::Choice, 0, 1, 0, 0, "Klassisch|Granular", "", false },
+        { "smpRoot",   "Sampler Grundton", "Grundton", "smp", P::Int, 0, 127, 60, 0, nullptr, "", false },
+        { "smpTune",   "Sampler Transponierung", "Transp.", "smp", P::Int, -24, 24, 0, 0, nullptr, "st", false },
+        { "smpFine",   "Sampler Fein",     "Fein",     "smp", P::Float, -100, 100, 0, 0, nullptr, "ct", false },
+        { "smpKeytrack","Sampler Key-Tracking","Keytrack","smp", P::Bool, 0, 1, 1, 0, nullptr, "", false },
+        { "smpReverse","Sampler R\xc3\xbc" "ckw\xc3\xa4rts", "R\xc3\xbc" "ckw.", "smp", P::Bool, 0, 1, 0, 0, nullptr, "", false },
+        { "smpLoop",   "Sampler Loop",     "Loop",     "smp", P::Bool, 0, 1, 0, 0, nullptr, "", false },
+        { "smpStart",  "Sampler Start",    "Start",    "smp", P::Float, 0, 1, 0, 0, nullptr, "", false },
+        { "smpEnd",    "Sampler Ende",     "Ende",     "smp", P::Float, 0, 1, 1, 0, nullptr, "", false },
+        { "smpLoopStart","Sampler Loop-Start","Loop A","smp", P::Float, 0, 1, 0.2f, 0, nullptr, "", false },
+        { "smpLoopEnd","Sampler Loop-Ende","Loop B",   "smp", P::Float, 0, 1, 0.8f, 0, nullptr, "", false },
+        { "smpA",      "Sampler Attack",   "Attack",   "smp", P::Float, 0.001f, 10, 0.002f, 0.4f, nullptr, "s", false },
+        { "smpD",      "Sampler Decay",    "Decay",    "smp", P::Float, 0.005f, 15, 0.5f, 0.8f, nullptr, "s", false },
+        { "smpS",      "Sampler Sustain",  "Sustain",  "smp", P::Float, 0, 1, 1, 0, nullptr, "", false },
+        { "smpR",      "Sampler Release",  "Release",  "smp", P::Float, 0.005f, 15, 0.3f, 0.8f, nullptr, "s", false },
+        { "smpVel",    "Sampler Anschlag", "Velocity", "smp", P::Float, 0, 1, 0.6f, 0, nullptr, "", false },
+        { "smpChan",   "Sampler MIDI-Kanal","Kanal",   "smp", P::Choice, 0, 16, 0, 0, kChan, "", false },
+        { "smpKeyLow", "Sampler Tastatur von","Von",   "smp", P::Int, 0, 127, 0, 0, nullptr, "", false },
+        { "smpKeyHigh","Sampler Tastatur bis","Bis",   "smp", P::Int, 0, 127, 127, 0, nullptr, "", false },
+        { "smpPan",    "Sampler Panorama", "Pan",      "smp", P::Float, -1, 1, 0, 0, nullptr, "", false },
+        { "smpLevel",  "Sampler Lautst\xc3\xa4rke", "Pegel", "smp", P::Float, -48, 6, -6, 0, nullptr, "dB", false },
+        { "grainSize", "Grain Gr\xc3\xb6\xc3\x9f" "e", "Gr\xc3\xb6\xc3\x9f" "e", "grain", P::Float, 5, 500, 80, 60, nullptr, "ms", false },
+        { "grainDensity","Grain Dichte",   "Dichte",   "grain", P::Float, 1, 120, 25, 20, nullptr, "/s", false },
+        { "grainPos",  "Grain Position",   "Position", "grain", P::Float, 0, 1, 0, 0, nullptr, "", false },
+        { "grainScan", "Grain Scan-Tempo", "Scan",     "grain", P::Float, -2, 2, 1, 0, nullptr, "x", false },
+        { "grainSpray","Grain Streuung",   "Streuung", "grain", P::Float, 0, 1, 0.05f, 0, nullptr, "", false },
+        { "grainPitch","Grain Tonh\xc3\xb6hen-Zufall", "Pitch-Zuf.", "grain", P::Float, 0, 12, 0, 0, nullptr, "st", false },
+        { "grainWidth","Grain Stereo-Breite","Breite", "grain", P::Float, 0, 1, 0.5f, 0, nullptr, "", false },
+        { "smpCrush",  "Bitcrusher",       "Bits",     "smpfx", P::Float, 0, 1, 0, 0, nullptr, "", false },
+        { "smpDownsample","Downsampling",  "Rate-Red.","smpfx", P::Float, 0, 1, 0, 0, nullptr, "", false },
+        { "smpDrive",  "Sampler Drive",    "Drive",    "smpfx", P::Float, 0, 1, 0, 0, nullptr, "", false },
+        { "smpFltMode","Sampler Filter Typ","Filter",  "smpfx", P::Choice, 0, 2, 0, 0, "Tiefpass|Bandpass|Hochpass", "", false },
+        { "smpCutoff", "Sampler Cutoff",   "Cutoff",   "smpfx", P::Float, 20, 20000, 20000, 800, nullptr, "Hz", false },
+        { "smpReso",   "Sampler Resonanz", "Resonanz", "smpfx", P::Float, 0, 1, 0.1f, 0, nullptr, "", false },
+        // ---------------- FX
+        { "chorusMix", "Chorus Mix",       "Mix",      "fx", P::Float, 0, 1, 0, 0, nullptr, "", false },
+        { "chorusRate","Chorus Rate",      "Rate",     "fx", P::Float, 0.05f, 5, 0.6f, 1, nullptr, "Hz", false },
+        { "chorusDepth","Chorus Tiefe",    "Tiefe",    "fx", P::Float, 0, 1, 0.4f, 0, nullptr, "", false },
+        { "delayMix",  "Delay Mix",        "Mix",      "fx", P::Float, 0, 1, 0, 0, nullptr, "", false },
+        { "delaySync", "Delay Tempo-Sync", "Sync",     "fx", P::Bool, 0, 1, 1, 0, nullptr, "", false },
+        { "delayDiv",  "Delay Notenwert",  "Notenwert","fx", P::Choice, 0, 13, 8, 0, kDivs, "", false },
+        { "delayTime", "Delay Zeit",       "Zeit",     "fx", P::Float, 10, 2000, 350, 300, nullptr, "ms", false },
+        { "delayFb",   "Delay Feedback",   "Feedback", "fx", P::Float, 0, 0.95f, 0.35f, 0, nullptr, "", false },
+        { "delayPing", "Delay Ping-Pong",  "Ping-Pong","fx", P::Bool, 0, 1, 1, 0, nullptr, "", false },
+        { "reverbMix", "Hall Mix",         "Mix",      "fx", P::Float, 0, 1, 0.12f, 0, nullptr, "", false },
+        { "reverbSize","Hall Gr\xc3\xb6\xc3\x9f" "e", "Gr\xc3\xb6\xc3\x9f" "e", "fx", P::Float, 0, 1, 0.6f, 0, nullptr, "", false },
+        { "reverbDamp","Hall D\xc3\xa4mpfung", "D\xc3\xa4mpfung", "fx", P::Float, 0, 1, 0.4f, 0, nullptr, "", false },
+        { "master",    "Master",           "Master",   "fx", P::Float, -48, 6, 0, 0, nullptr, "dB", false },
+    };
+    return d;
+}
+
+const ParamDef* findDef (const juce::String& id)
+{
+    for (auto& d : paramDefs())
+        if (id == d.id) return &d;
+    return nullptr;
+}
+
+juce::StringArray choicesFor (const ParamDef& d)
+{
+    juce::StringArray s;
+    if (d.choices != nullptr)
+        s.addTokens (juce::String::fromUTF8 (d.choices), "|", "");
+    return s;
+}
+
+juce::NormalisableRange<float> rangeFor (const ParamDef& d)
+{
+    if (d.type == PType::Int || d.type == PType::Choice || d.type == PType::Bool)
+        return { d.min, d.max, 1.0f };
+    juce::NormalisableRange<float> r (d.min, d.max);
+    if (d.centre > 0) r.setSkewForCentre (d.centre);
+    return r;
+}
+
+bool isSynthParam (const ParamDef& d)
+{
+    juce::String g (d.group);
+    return g == "osc" || g == "flt" || g == "env" || g == "lfo" || g == "voice";
+}
+bool isSamplerParam (const ParamDef& d)
+{
+    juce::String g (d.group);
+    return g == "smp" || g == "grain" || g == "smpfx";
+}
+
+static juce::String formatValue (const ParamDef& d, float v)
+{
+    juce::String u (d.unit);
+    if (u == "Hz")  return v >= 1000 ? juce::String (v / 1000.0f, 2) + " kHz" : juce::String (juce::roundToInt (v)) + " Hz";
+    if (u == "s")   return v < 1 ? juce::String (juce::roundToInt (v * 1000)) + " ms" : juce::String (v, 2) + " s";
+    if (u == "ms")  return juce::String (juce::roundToInt (v)) + " ms";
+    if (u == "dB")  return juce::String (v, 1) + " dB";
+    if (u == "ct")  return juce::String (juce::roundToInt (v)) + " ct";
+    if (u == "st")  return juce::String (v, d.type == PType::Int ? 0 : 1) + " st";
+    if (u == "x")   return juce::String (v, 2) + "x";
+    if (u == "/s")  return juce::String (v, 1) + "/s";
+    if (d.type == PType::Int) return juce::String (juce::roundToInt (v));
+    if (d.min < 0)  return juce::String (juce::roundToInt (v * 100)) + " %";
+    if (d.max <= 1) return juce::String (juce::roundToInt (v * 100)) + " %";
+    return juce::String (v, 2);
+}
+
+static juce::String noteName (int n) { return juce::MidiMessage::getMidiNoteName (n, true, true, 3); }
+
+juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
+{
+    juce::AudioProcessorValueTreeState::ParameterLayout layout;
+    for (auto& g : groupDefs())
+    {
+        auto group = std::make_unique<juce::AudioProcessorParameterGroup> (g.id, juce::String::fromUTF8 (g.name), " | ");
+        for (auto& d : paramDefs())
+        {
+            if (juce::String (d.group) != g.id) continue;
+            juce::ParameterID pid { d.id, 1 };
+            auto name = juce::String::fromUTF8 (d.name);
+            const ParamDef* dp = &d;
+            switch (d.type)
+            {
+                case PType::Float:
+                    group->addChild (std::make_unique<juce::AudioParameterFloat> (pid, name, rangeFor (d), d.def,
+                        juce::AudioParameterFloatAttributes().withLabel (d.unit)
+                            .withStringFromValueFunction ([dp] (float v, int) { return formatValue (*dp, v); })));
+                    break;
+                case PType::Int:
+                {
+                    bool isNote = juce::String (d.id).startsWith ("smpKey") || juce::String (d.id) == "smpRoot";
+                    group->addChild (std::make_unique<juce::AudioParameterInt> (pid, name, (int) d.min, (int) d.max, (int) d.def,
+                        juce::AudioParameterIntAttributes().withLabel (d.unit)
+                            .withStringFromValueFunction ([isNote, dp] (int v, int) { return isNote ? noteName (v) : formatValue (*dp, (float) v); })));
+                    break;
+                }
+                case PType::Bool:
+                    group->addChild (std::make_unique<juce::AudioParameterBool> (pid, name, d.def > 0.5f));
+                    break;
+                case PType::Choice:
+                    group->addChild (std::make_unique<juce::AudioParameterChoice> (pid, name, choicesFor (d), (int) d.def));
+                    break;
+            }
+        }
+        layout.add (std::move (group));
+    }
+    return layout;
+}
+
+SynthParams makeSynthParams (const ValueGetter& g)
+{
+    SynthParams p;
+    p.on = g ("synthOn") > 0.5f; p.level = g ("synthLevel"); p.channel = (int) g ("synthChan");
+    p.oscAWave = g ("oscAWave"); p.oscBWave = g ("oscBWave");
+    p.oscAOct = (int) g ("oscAOct"); p.oscBOct = (int) g ("oscBOct");
+    p.oscASemi = g ("oscASemi"); p.oscBSemi = g ("oscBSemi");
+    p.oscAFine = g ("oscAFine"); p.oscBFine = g ("oscBFine");
+    p.oscANoise = g ("oscANoise"); p.oscBNoise = g ("oscBNoise");
+    p.oscMix = g ("oscMix"); p.subLevel = g ("subLevel"); p.fmAmount = g ("fmAmount"); p.fmEnv = g ("fmEnv");
+    p.pitchEnv = g ("pitchEnv"); p.waveEnv = g ("waveEnv"); p.mixEnv = g ("mixEnv"); p.drift = g ("drift");
+    p.fltMode = (int) g ("fltMode"); p.cutoff = g ("cutoff"); p.reso = g ("reso");
+    p.fltEnv = g ("fltEnv"); p.fltKey = g ("fltKey"); p.fltDrive = g ("fltDrive");
+    p.ampA = g ("ampA"); p.ampD = g ("ampD"); p.ampS = g ("ampS"); p.ampR = g ("ampR");
+    p.modA = g ("modA"); p.modD = g ("modD"); p.modS = g ("modS"); p.modR = g ("modR");
+    p.lfoWave = (int) g ("lfoWave"); p.lfoRate = g ("lfoRate"); p.lfoSync = g ("lfoSync") > 0.5f; p.lfoDiv = (int) g ("lfoDiv");
+    p.lfoPitch = g ("lfoPitch"); p.lfoFilter = g ("lfoFilter"); p.lfoAmp = g ("lfoAmp"); p.lfoDelay = g ("lfoDelay");
+    p.voiceMode = (int) g ("voiceMode"); p.glide = g ("glide"); p.velSens = g ("velSens"); p.bendRange = g ("bendRange");
+    p.wheelTarget = (int) g ("wheelTarget"); p.wheelAmount = g ("wheelAmount");
+    return p;
+}
+
+SamplerParams makeSamplerParams (const ValueGetter& g)
+{
+    SamplerParams p;
+    p.on = g ("smpOn") > 0.5f; p.level = g ("smpLevel"); p.pan = g ("smpPan");
+    p.channel = (int) g ("smpChan"); p.keyLow = (int) g ("smpKeyLow"); p.keyHigh = (int) g ("smpKeyHigh");
+    p.root = (int) g ("smpRoot"); p.tune = g ("smpTune"); p.fine = g ("smpFine");
+    p.keytrack = g ("smpKeytrack") > 0.5f; p.reverse = g ("smpReverse") > 0.5f; p.loop = g ("smpLoop") > 0.5f;
+    p.start = g ("smpStart"); p.end = g ("smpEnd"); p.loopStart = g ("smpLoopStart"); p.loopEnd = g ("smpLoopEnd");
+    p.mode = (int) g ("smpMode");
+    p.grainSize = g ("grainSize"); p.density = g ("grainDensity"); p.position = g ("grainPos"); p.scan = g ("grainScan");
+    p.spray = g ("grainSpray"); p.grainPitch = g ("grainPitch"); p.grainWidth = g ("grainWidth");
+    p.crush = g ("smpCrush"); p.downsample = g ("smpDownsample"); p.drive = g ("smpDrive");
+    p.fltMode = (int) g ("smpFltMode"); p.cutoff = g ("smpCutoff"); p.reso = g ("smpReso");
+    p.ampA = g ("smpA"); p.ampD = g ("smpD"); p.ampS = g ("smpS"); p.ampR = g ("smpR"); p.velSens = g ("smpVel");
+    return p;
+}
+
+FxParams makeFxParams (const ValueGetter& g)
+{
+    FxParams p;
+    p.chorusMix = g ("chorusMix"); p.chorusRate = g ("chorusRate"); p.chorusDepth = g ("chorusDepth");
+    p.delayMix = g ("delayMix"); p.delayTime = g ("delayTime"); p.delayFeedback = g ("delayFb");
+    p.delaySync = g ("delaySync") > 0.5f; p.delayDiv = (int) g ("delayDiv"); p.pingPong = g ("delayPing") > 0.5f;
+    p.reverbMix = g ("reverbMix"); p.reverbSize = g ("reverbSize"); p.reverbDamp = g ("reverbDamp");
+    p.master = g ("master");
+    return p;
+}
+
+double divisionToBeats (int div)
+{
+    static const double beats[] = { 4.0, 2.0, 3.0, 4.0 / 3.0, 1.0, 1.5, 2.0 / 3.0, 0.5, 0.75, 1.0 / 3.0, 0.25, 0.375, 1.0 / 6.0, 0.125 };
+    return beats[juce::jlimit (0, 13, div)];
+}
+
+juce::StringArray divisionNames() { ParamDef d {}; d.choices = kDivs; return choicesFor (d); }
+} // namespace ef

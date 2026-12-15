@@ -1,0 +1,70 @@
+# Echoform – Synthesizer · Sampler · Klang-Import
+
+Echoform ist ein VST3-Instrument (plus Standalone-App), entwickelt und optimiert für **Cubase**.
+Es besteht aus drei Teilen, die unabhängig voneinander arbeiten:
+
+| Bereich | Was er macht |
+|---|---|
+| **Synth** | Zwei Morph-Oszillatoren (Sinus → Dreieck → Säge → Rechteck → Puls), Rauschen, Sub-Oszillator, FM (B moduliert A), Analog-Drift, Multimode-Filter (TP12/TP24/BP/HP/Notch) mit Drive, Lautstärke- und Modulations-Hüllkurve (Ziele: Tonhöhe, FM, Wellenform, Mischung, Filter), LFO mit Tempo-Sync, Poly/Mono/Legato mit Glide, Modrad- und Aftertouch-Ziel. |
+| **Klang-Import** | Eine Audiodatei hineinziehen: Echoform erkennt Tonhöhe, Hüllkurve, Helligkeit und Geräuschanteil und sucht dann mit einer evolutionären Strategie (CMA-ES) tausende Synth-Patches durch, rendert jeden und vergleicht ihn spektral (Mel-Spektrogramm + Lautheitsverlauf) mit dem Original. Die vier besten, möglichst unterschiedlichen Ergebnisse erscheinen als Varianten mit Ähnlichkeitswert. |
+| **Sampler** | Separater Sampler mit eigener Hüllkurve, eigenem MIDI-Kanal und Tastaturbereich. Modus *Klassisch* (Repitch, Start/Ende, Loop mit Crossfade, Rückwärts) oder *Granular* (Grain-Größe, Dichte, Position, Scan-Tempo = Timestretch unabhängig von der Tonhöhe, Streuung, Pitch-Zufall, Stereo-Breite). Verfremdung: Bitcrusher, Downsampling, Drive, Filter. Grundton wird beim Laden automatisch erkannt. |
+| **Effekte** | Chorus, Delay (Tempo-Sync, Ping-Pong), Hall, Master – gemeinsam für Synth und Sampler. |
+
+Dazu: 12 Werkspresets, eigene Presets (`Dokumente/Echoform/Presets/*.efpreset`), **Mutieren** (Klang zufällig variieren, Stärke einstellbar), **Zufall**, **Zurück** (Undo), skalierbare Oberfläche (50–200 %), Bildschirmtastatur.
+
+## Cubase-spezifisch
+
+* VST3-Kategorie *Instrument | Synth | Sampler* → erscheint in Cubase unter Synth und Sampler.
+* Alle ~100 Parameter sind automatisierbar und in Gruppen sortiert (Synth Oszillatoren, Synth Filter, …, Sampler, Effekte) – so sind sie in der Automationsliste und bei der Quick-Control-Zuweisung schnell zu finden.
+* Werkspresets erscheinen in Cubases Programmliste; `.vstpreset`-Dateien und Projekte speichern den kompletten Zustand **inklusive des geladenen Samples** (als FLAC eingebettet, bis 60 s), Projekte bleiben also portabel.
+* Getrennte MIDI-Kanäle für Synth und Sampler: zwei MIDI-Spuren auf dieselbe Instanz routen.
+* LFO und Delay folgen dem Projekttempo. Notennamen nach Cubase-Konvention (C3 = MIDI 60).
+* Drag & Drop von Audiodateien aus Explorer/Finder oder der MediaBay.
+* Sample-genaues MIDI-Timing, keine Latenz, Tail-Länge für den Hall gemeldet.
+
+## Bauen
+
+Benötigt: CMake ≥ 3.22 und einen C++17-Compiler. JUCE 8 wird automatisch geladen.
+
+**Windows** (Visual Studio 2022 mit „Desktopentwicklung mit C++“):
+
+```
+cmake -B build -G "Visual Studio 17 2022"
+cmake --build build --config Release
+```
+
+Dann `build\Echoform_artefacts\Release\VST3\Echoform.vst3` nach `C:\Program Files\Common Files\VST3\` kopieren.
+
+**macOS** (Xcode-Kommandozeilenwerkzeuge):
+
+```
+cmake -B build -G Xcode
+cmake --build build --config Release
+```
+
+Dann `Echoform.vst3` nach `~/Library/Audio/Plug-Ins/VST3/` kopieren. Da das Plug-in nicht signiert ist, ggf. einmal `xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/Echoform.vst3` ausführen.
+
+In Cubase danach *Studio → VST-PlugIn-Manager → Neu laden*.
+
+**Automatisch über GitHub:** Wird das Projekt in ein GitHub-Repository gelegt, baut `.github/workflows/build.yml` bei jedem Push Windows-, macOS- (Universal) und Linux-Versionen und stellt sie unter *Actions → Artifacts* zum Download bereit.
+
+## Tests
+
+`EchoformTests` (wird mitgebaut) prüft alle Presets, Stimmen-Modi, Filtertypen, Sampler-Modi, Tonhöhenerkennung, den Klang-Import (nachbauen eines bekannten Synth-Klangs und einer gezupften Saite) sowie das Speichern/Laden des Zustands. Mit `ECHOFORM_BENCH=1` laufen zusätzlich alle Qualitätsstufen des Klang-Imports.
+
+## Projektstruktur
+
+```
+Source/Params.*          Parameterdefinitionen (IDs, Gruppen, Bereiche)
+Source/SynthEngine.*     Synth-Stimmen und Stimmenverwaltung
+Source/SamplerEngine.*   Sampler (klassisch + granular)
+Source/Effects.*         Chorus, Delay, Hall, Master
+Source/SoundMatcher.*    Analyse und Patch-Suche (CMA-ES)
+Source/Presets.*         Werkspresets
+Source/PluginProcessor.* Plug-in, Zustand, Preset-/Sample-Verwaltung
+Source/PluginEditor.*    Oberfläche (Seiten Synth, Sampler, Klang-Import, Effekte)
+Source/UiComponents.*    Look & Feel, Regler, Wellenform-/Hüllkurvenanzeigen
+Tests/EngineTests.cpp    Kopflose Tests
+```
+
+Lizenzhinweis: Echoform nutzt JUCE (AGPLv3 bzw. kommerzielle JUCE-Lizenz) und das VST3-SDK von Steinberg. Für eine private Nutzung genügt die AGPL; für einen Verkauf ist eine JUCE-Lizenz nötig.

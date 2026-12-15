@@ -1,0 +1,77 @@
+cmake_minimum_required(VERSION 3.22)
+project(Echoform VERSION 1.0.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(APPLE)
+  set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
+  set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
+endif()
+if(MSVC)
+  add_compile_options(/utf-8)
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
+# JUCE: either -DJUCE_DIR=/path/to/JUCE or fetched automatically
+if(DEFINED JUCE_DIR)
+  add_subdirectory(${JUCE_DIR} JUCE)
+else()
+  include(FetchContent)
+  FetchContent_Declare(JUCE GIT_REPOSITORY https://github.com/juce-framework/JUCE.git GIT_TAG 8.0.4 GIT_SHALLOW TRUE)
+  FetchContent_MakeAvailable(JUCE)
+endif()
+
+option(ECHOFORM_BUILD_TESTS "Build headless engine tests" ON)
+
+juce_add_plugin(Echoform
+  COMPANY_NAME "Echoform Audio"
+  COMPANY_WEBSITE "https://example.invalid"
+  BUNDLE_ID "audio.echoform.synth"
+  PLUGIN_MANUFACTURER_CODE Echf
+  PLUGIN_CODE Ecf1
+  FORMATS VST3 Standalone
+  PRODUCT_NAME "Echoform"
+  IS_SYNTH TRUE
+  NEEDS_MIDI_INPUT TRUE
+  NEEDS_MIDI_OUTPUT FALSE
+  IS_MIDI_EFFECT FALSE
+  EDITOR_WANTS_KEYBOARD_FOCUS FALSE
+  VST3_CATEGORIES Instrument Synth Sampler
+  COPY_PLUGIN_AFTER_BUILD FALSE)
+
+set(ECHOFORM_DSP_SOURCES
+  Source/Params.cpp
+  Source/SynthEngine.cpp
+  Source/SamplerEngine.cpp
+  Source/Effects.cpp
+  Source/SoundMatcher.cpp
+  Source/Presets.cpp)
+
+target_sources(Echoform PRIVATE
+  ${ECHOFORM_DSP_SOURCES}
+  Source/PluginProcessor.cpp
+  Source/PluginEditor.cpp
+  Source/UiComponents.cpp)
+
+set(ECHOFORM_DEFS
+  JUCE_WEB_BROWSER=0
+  JUCE_USE_CURL=0
+  JUCE_VST3_CAN_REPLACE_VST2=0
+  JUCE_DISPLAY_SPLASH_SCREEN=0
+  JUCE_USE_MP3AUDIOFORMAT=1
+  JUCE_USE_FLAC=1
+  JUCE_USE_OGGVORBIS=1)
+
+target_compile_definitions(Echoform PUBLIC ${ECHOFORM_DEFS})
+
+target_link_libraries(Echoform
+  PRIVATE juce::juce_audio_utils juce::juce_dsp
+  PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
+
+if(ECHOFORM_BUILD_TESTS)
+  juce_add_console_app(EchoformTests PRODUCT_NAME "EchoformTests")
+  target_sources(EchoformTests PRIVATE Tests/EngineTests.cpp ${ECHOFORM_DSP_SOURCES} Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/UiComponents.cpp)
+  target_compile_definitions(EchoformTests PRIVATE ${ECHOFORM_DEFS} JucePlugin_Name="Echoform" ECHOFORM_TEST_BUILD=1
+    JucePlugin_IsSynth=1 JucePlugin_WantsMidiInput=1 JucePlugin_ProducesMidiOutput=0 JucePlugin_IsMidiEffect=0)
+  target_link_libraries(EchoformTests PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
+endif()

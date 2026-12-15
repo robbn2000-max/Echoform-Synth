@@ -1,0 +1,112 @@
+#pragma once
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_audio_formats/juce_audio_formats.h>
+#include <juce_audio_utils/juce_audio_utils.h>
+#include "Params.h"
+#include "SynthEngine.h"
+#include "SamplerEngine.h"
+#include "Effects.h"
+#include "SoundMatcher.h"
+#include "Presets.h"
+#include <unordered_map>
+
+class EchoformProcessor : public juce::AudioProcessor, private juce::Timer
+{
+public:
+    EchoformProcessor();
+    ~EchoformProcessor() override;
+
+    void prepareToPlay (double sampleRate, int samplesPerBlock) override;
+    void releaseResources() override {}
+    bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    using AudioProcessor::processBlock;
+
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
+
+    const juce::String getName() const override { return "Echoform"; }
+    bool acceptsMidi() const override { return true; }
+    bool producesMidi() const override { return false; }
+    bool isMidiEffect() const override { return false; }
+    double getTailLengthSeconds() const override { return 6.0; }
+
+    int getNumPrograms() override;
+    int getCurrentProgram() override { return currentProgram; }
+    void setCurrentProgram (int index) override;
+    const juce::String getProgramName (int index) override;
+    void changeProgramName (int, const juce::String&) override {}
+
+    void getStateInformation (juce::MemoryBlock& destData) override;
+    void setStateInformation (const void* data, int sizeInBytes) override;
+
+    // ---------------------------------------------------------------- API for the editor (message thread)
+    juce::AudioProcessorValueTreeState apvts;
+    juce::MidiKeyboardState keyboardState;
+    juce::AudioFormatManager formatManager;
+
+    bool loadSamplerFile (const juce::File& f, juce::String& error);
+    void loadSamplerBuffer (const juce::AudioBuffer<float>& audio, double sr, const juce::String& name, const juce::String& path);
+    ef::SampleData::Ptr getSample() const { return currentSample; }
+    void getSamplerPlayPositions (juce::Array<float>& out) const;
+
+    bool importReference (const juce::File& f, juce::String& error);
+    const ef::SoundAnalysis& getReferenceAnalysis() const { return refAnalysis; }
+    const std::vector<float>& getReferenceMono() const { return refMono; }
+    double getReferenceRate() const { return refRate; }
+    juce::String getReferenceName() const { return refName; }
+    void referenceToSampler();
+    void startMatching (int quality);
+    ef::SoundMatcher& getMatcher() { return matcher; }
+    void applyMatchResult (int index);
+    void previewReference();
+    void stopPreview() { previewPos.store (-1); }
+    bool isPreviewing() const { return previewPos.load() >= 0; }
+
+    void setParamValue (const juce::String& id, float realValue);
+    float getParamValue (const juce::String& id) const;
+    void pushUndoSnapshot();
+    bool undo();
+    void mutate (float amount);
+    void randomize();
+    void resetSynthToDefaults();
+    bool saveUserPreset (const juce::File& f);
+    bool loadUserPreset (const juce::File& f);
+    static juce::File userPresetFolder();
+
+    std::atomic<float> outputLevel { 0.0f };
+    juce::String lastLoadMessage;
+    std::function<void()> onPresetLoaded;
+
+private:
+    void timerCallback() override;
+    ef::ValueGetter getter() const;
+    std::map<juce::String, float> synthValues() const;
+
+    std::unordered_map<std::string, std::atomic<float>*> raw;
+    ef::SynthEngine synth;
+    ef::SamplerEngine sampler;
+    ef::FxChain fx;
+    int currentProgram = 0;
+
+    // sample handover
+    juce::SpinLock sampleLock;
+    ef::SampleData::Ptr pendingSample, currentSample;
+    bool samplePending = false;
+    juce::ReferenceCountedArray<ef::SampleData> keepAlive;
+
+    // reference sound (import)
+    std::vector<float> refMono;
+    double refRate = 44100.0;
+    juce::String refName, refPath;
+    ef::SoundAnalysis refAnalysis;
+    ef::SoundMatcher matcher;
+    std::atomic<int> previewPos { -1 };
+    juce::SpinLock previewLock;
+    std::vector<float> previewBuf;
+    double previewStep = 1.0, previewFrac = 0;
+    std::vector<std::vector<float>> undoStack;
+    juce::Random random;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (EchoformProcessor)
+};
