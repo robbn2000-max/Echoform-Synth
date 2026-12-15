@@ -23,5 +23,7 @@ private:
     EchoformProcessor& proc;
     ef::EfLookAndFeel lnf;
     std::unique_ptr<Content> content;
+    juce::Array<juce::MidiDeviceInfo> knownMidiInputs;
+    int midiScanTicks = 0;
     juce::TooltipWindow tooltips { this, 600 };
 };

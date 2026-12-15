@@ -12,7 +12,7 @@ jobs:
         include:
           - os: windows-latest
             name: Windows
-          - os: macos-latest
+          - os: macos-15
             name: macOS
           - os: ubuntu-24.04
             name: Linux
@@ -37,13 +37,31 @@ jobs:
         if: runner.os == 'Linux'
         run: xvfb-run -a ./build/EchoformTests_artefacts/Release/EchoformTests
 
+      - name: Pack macOS bundles (keep permissions and signature)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p dist
+          codesign --force --deep -s - build/Echoform_artefacts/Release/VST3/Echoform.vst3
+          codesign --force --deep -s - build/Echoform_artefacts/Release/Standalone/Echoform.app
+          ditto -c -k --keepParent build/Echoform_artefacts/Release/VST3/Echoform.vst3 dist/Echoform-VST3-macOS.zip
+          ditto -c -k --keepParent build/Echoform_artefacts/Release/Standalone/Echoform.app dist/Echoform-App-macOS.zip
+
+      - name: Upload macOS
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Echoform-macOS
+          path: dist/*.zip
+
       - name: Upload VST3
+        if: runner.os != 'macOS'
         uses: actions/upload-artifact@v4
         with:
           name: Echoform-VST3-${{ matrix.name }}
           path: build/Echoform_artefacts/Release/VST3/Echoform.vst3
 
       - name: Upload Standalone
+        if: runner.os != 'macOS'
         uses: actions/upload-artifact@v4
         with:
           name: Echoform-Standalone-${{ matrix.name }}

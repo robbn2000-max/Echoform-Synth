@@ -54,6 +54,22 @@ Dann `Echoform.vst3` nach `~/Library/Audio/Plug-Ins/VST3/` kopieren. Da das Plug
 
 In Cubase danach *Studio → VST-PlugIn-Manager → Neu laden*.
 
+### Installation auf dem Mac
+
+Auf der Build-Seite unter *Artifacts* **Echoform-macOS** laden. Darin liegen `Echoform-VST3-macOS.zip` und `Echoform-App-macOS.zip`.
+
+1. Beide ZIPs per Doppelklick entpacken.
+2. `Echoform.vst3` nach `~/Library/Audio/Plug-Ins/VST3/` kopieren (im Finder: Gehe zu → Gehe zum Ordner …). `Echoform.app` in den Programme-Ordner ziehen.
+3. Echoform ist nicht bei Apple notarisiert. macOS blockiert es deshalb beim ersten Start. Einmal im Terminal ausführen:
+   ```
+   xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/Echoform.vst3 /Applications/Echoform.app
+   ```
+4. In Cubase: Studio → VST-Plug-in-Manager → Neu laden.
+
+### Standalone-App
+
+Die App läuft ohne Cubase. Angeschlossene MIDI-Keyboards werden automatisch eingeschaltet. Audio-Ausgang, Puffergröße und MIDI-Geräte stellst du oben links unter **Options → Audio/MIDI Settings** ein. Ohne Keyboard spielst du über die Klaviatur unten. Die Einstellungen und der letzte Klang bleiben beim Beenden erhalten.
+
 **Automatisch über GitHub:** Wird das Projekt in ein GitHub-Repository gelegt, baut `.github/workflows/build.yml` bei jedem Push Windows-, macOS- (Universal) und Linux-Versionen und stellt sie unter *Actions → Artifacts* zum Download bereit.
 
 ## Tests

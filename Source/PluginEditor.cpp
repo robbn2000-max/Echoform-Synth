@@ -1,5 +1,26 @@
 #include "PluginEditor.h"
 #include "SampleLibrary.h"
+#include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
+
+namespace
+{
+    // Standalone: alle MIDI-Eingänge automatisch einschalten (auch später eingesteckte Geräte),
+    // damit ein angeschlossenes Keyboard sofort spielt. Im Plugin (Cubase) ist das ohne Wirkung.
+    void enableStandaloneMidiInputs (juce::Array<juce::MidiDeviceInfo>& known)
+    {
+        auto* holder = juce::StandalonePluginHolder::getInstance();
+        if (holder == nullptr) return;
+        auto devices = juce::MidiInput::getAvailableDevices();
+        for (auto& d : devices)
+            if (! known.contains (d))
+            {
+                holder->deviceManager.setMidiInputDeviceEnabled (d.identifier, true);
+                known.add (d);
+            }
+        for (int i = known.size(); --i >= 0;)
+            if (! devices.contains (known.getReference (i))) known.remove (i);
+    }
+}
 
 using namespace ef;
 
@@ -1071,6 +1092,8 @@ EchoformEditor::EchoformEditor (EchoformProcessor& p) : AudioProcessorEditor (p)
     setResizeLimits (baseW / 2, baseH / 2, baseW * 2, baseH * 2);
     if (auto* c = getConstrainer()) c->setFixedAspectRatio ((double) baseW / baseH);
     setSize ((int) (baseW * scale), (int) (baseH * scale));
+    if (p.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
+        enableStandaloneMidiInputs (knownMidiInputs);
     startTimerHz (25);
 }
 
@@ -1091,7 +1114,15 @@ void EchoformEditor::resized()
     proc.apvts.state.setProperty ("uiScale", scale, nullptr);
 }
 
-void EchoformEditor::timerCallback() { content->poll(); }
+void EchoformEditor::timerCallback()
+{
+    content->poll();
+    if (proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone && ++midiScanTicks >= 50)
+    {
+        midiScanTicks = 0;
+        enableStandaloneMidiInputs (knownMidiInputs);
+    }
+}
 
 bool EchoformEditor::isInterestedInFileDrag (const juce::StringArray& files)
 {
