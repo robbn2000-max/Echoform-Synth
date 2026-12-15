@@ -144,6 +144,7 @@ void ParamControl::updateValueText()
 
 void ParamControl::paint (juce::Graphics& g)
 {
+    if (compact) return;
     g.setColour (Colours::text.withAlpha (0.85f));
     g.setFont (juce::FontOptions (11.5f, juce::Font::bold));
     if (slider != nullptr) g.drawText (T (def.shortName), 0, getHeight() - 30, getWidth(), 14, juce::Justification::centred);
@@ -153,6 +154,13 @@ void ParamControl::paint (juce::Graphics& g)
 void ParamControl::resized()
 {
     auto r = getLocalBounds();
+    if (compact)
+    {
+        if (combo != nullptr) combo->setBounds (r);
+        if (toggle != nullptr) toggle->setBounds (r);
+        if (slider != nullptr) slider->setBounds (r);
+        return;
+    }
     if (slider != nullptr)
     {
         valueLabel.setBounds (r.removeFromBottom (15));

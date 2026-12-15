@@ -43,4 +43,32 @@ const std::vector<FactoryPreset>& factoryPresets()
     };
     return p;
 }
+
+
+const std::vector<FactoryPreset>& bassPresets()
+{
+    static const std::vector<FactoryPreset> p {
+        { "808 Klassik",     { { "bassMode", 1 }, { "bassShape", 0.15f }, { "bassDrop", 4 }, { "bassDropTime", 0.05f }, { "bassDecay", 2.0f },
+                               { "bassDrive", 0.25f }, { "kickOn", 0 } } },
+        { "808 Verzerrt",    { { "bassMode", 1 }, { "bassShape", 0.75f }, { "bassDrop", 7 }, { "bassDropTime", 0.08f }, { "bassDecay", 2.5f },
+                               { "bassDistType", 0 }, { "bassDrive", 0.65f }, { "bassCutoff", 3500 }, { "kickOn", 0 } } },
+        { "Trap Kick + 808", { { "bassMode", 1 }, { "bassShape", 0.3f }, { "bassDrop", 5 }, { "bassDecay", 2.2f }, { "bassDrive", 0.35f },
+                               { "kickOn", 1 }, { "kickTone", 55 }, { "kickPunch", 0.75f }, { "kickDecay", 0.25f }, { "kickClick", 0.45f },
+                               { "bassOffset", 12 }, { "kickDuck", 0.7f } } },
+        { "House Kick + Sub",{ { "bassMode", 0 }, { "bassShape", 0.0f }, { "bassDecay", 0.6f }, { "bassS", 0.6f }, { "bassR", 0.08f }, { "bassDrive", 0.1f },
+                               { "kickOn", 1 }, { "kickTone", 48 }, { "kickPunch", 0.55f }, { "kickDecay", 0.4f }, { "kickDuck", 0.85f } } },
+        { "Reiner Sub",      { { "bassMode", 0 }, { "bassShape", 0.0f }, { "bassA", 0.004f }, { "bassDecay", 1.0f }, { "bassS", 1.0f }, { "bassR", 0.12f },
+                               { "bassDrive", 0.0f }, { "kickOn", 0 } } },
+        { "Reese Dunkel",    { { "bassMode", 2 }, { "reeseDetune", 0.45f }, { "reeseWidth", 0.4f }, { "reeseMove", 0.35f }, { "bassShape", 0.5f },
+                               { "bassCutoff", 700 }, { "bassReso", 0.25f }, { "bassS", 1.0f }, { "bassDecay", 1.0f }, { "bassR", 0.2f },
+                               { "bassDrive", 0.4f }, { "kickOn", 0 }, { "bassGlide", 0.03f } } },
+        { "Reese Breit",     { { "bassMode", 2 }, { "reeseDetune", 0.65f }, { "reeseWidth", 1.0f }, { "reeseMove", 0.6f }, { "bassShape", 0.3f },
+                               { "bassCutoff", 2200 }, { "bassFltEnv", 0.3f }, { "bassS", 1.0f }, { "bassDecay", 1.0f }, { "bassR", 0.25f },
+                               { "bassDistType", 2 }, { "bassDrive", 0.35f }, { "kickOn", 0 } } },
+        { "DnB Reese + Kick",{ { "bassMode", 2 }, { "reeseDetune", 0.5f }, { "reeseWidth", 0.7f }, { "reeseMove", 0.5f }, { "bassCutoff", 1200 },
+                               { "bassS", 1.0f }, { "bassR", 0.15f }, { "bassDrive", 0.5f }, { "kickOn", 1 }, { "kickTone", 52 }, { "kickPunch", 0.8f },
+                               { "kickDecay", 0.22f }, { "kickDuck", 0.9f } } },
+    };
+    return p;
+}
 } // namespace ef

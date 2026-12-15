@@ -4,7 +4,9 @@
 using namespace ef;
 
 EchoformProcessor::EchoformProcessor()
-    : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+    : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)
+                                       .withInput ("Input", juce::AudioChannelSet::stereo(), false)
+                                       .withInput ("Sidechain", juce::AudioChannelSet::stereo(), false)),
       apvts (*this, nullptr, "ECHOFORM", createLayout())
 {
     for (auto& d : paramDefs())
@@ -18,7 +20,13 @@ EchoformProcessor::~EchoformProcessor() { matcher.cancel(); stopTimer(); }
 bool EchoformProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
     const auto out = layouts.getMainOutputChannelSet();
-    return out == juce::AudioChannelSet::stereo() || out == juce::AudioChannelSet::mono();
+    if (out != juce::AudioChannelSet::stereo() && out != juce::AudioChannelSet::mono()) return false;
+    for (int i = 0; i < layouts.inputBuses.size(); ++i)
+    {
+        const auto in = layouts.getChannelSet (true, i);
+        if (! in.isDisabled() && in != juce::AudioChannelSet::stereo() && in != juce::AudioChannelSet::mono()) return false;
+    }
+    return true;
 }
 
 ValueGetter EchoformProcessor::getter() const
@@ -37,6 +45,13 @@ void EchoformProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     sampler.setParams (makeSamplerParams (g));
     synth.prepare (sampleRate);
     sampler.prepare (sampleRate);
+    bass.setParams (makeBassParams (g));
+    bass.prepare (sampleRate);
+    ducker.prepare (sampleRate);
+    const int bs = juce::jmax (512, samplesPerBlock);
+    synthBuf.setSize (2, bs); smpBuf.setSize (2, bs); bassBuf.setSize (2, bs); scBuf.setSize (2, bs);
+    gains.assign ((size_t) bs, 1.0f); triggers.reserve (256);
+    for (auto& ch : noteMap) for (auto& n : ch) n = -1;
     fx.prepare (sampleRate, samplesPerBlock);
     keyboardState.reset();
 }
@@ -45,13 +60,45 @@ void EchoformProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
 {
     juce::ScopedNoDenormals noDenormals;
     const int n = buffer.getNumSamples();
-    buffer.clear();
-    if (buffer.getNumChannels() == 0 || n == 0) return;
+    if (n == 0) return;
+    auto g = getter();
+    const auto scp = makeSidechainParams (g);
 
-    // pick up a newly loaded sample without blocking
+    if (synthBuf.getNumSamples() < n)
+    {
+        // host sent a bigger block than announced: grow (rare)
+        synthBuf.setSize (2, n, false, false, true); smpBuf.setSize (2, n, false, false, true);
+        bassBuf.setSize (2, n, false, false, true); scBuf.setSize (2, n, false, false, true);
+        gains.resize ((size_t) n, 1.0f);
+    }
+
+    // ---- sidechain input (read before the buffer is cleared)
+    bool haveSc = false;
+    if (getBusCount (true) > 1)
+    {
+        auto* bus = getBus (true, 1);
+        if (bus != nullptr && bus->isEnabled())
+        {
+            auto sc = getBusBuffer (buffer, true, 1);
+            if (sc.getNumChannels() > 0)
+            {
+                for (int c = 0; c < 2; ++c) scBuf.copyFrom (c, 0, sc, juce::jmin (c, sc.getNumChannels() - 1), 0, n);
+                haveSc = true;
+            }
+        }
+    }
+    buffer.clear();
+    auto out = getBusBuffer (buffer, false, 0);
+    if (out.getNumChannels() == 0) return;
+
+    // pick up newly loaded samples without blocking
     {
         const juce::SpinLock::ScopedTryLockType l (sampleLock);
-        if (l.isLocked() && samplePending) { sampler.setSample (pendingSample); samplePending = false; }
+        if (l.isLocked())
+        {
+            if (samplePending) { sampler.setSample (pendingSample); samplePending = false; }
+            if (kickPending)   { bass.setKickSample (pendingKick); kickPending = false; }
+        }
     }
 
     keyboardState.processNextMidiBuffer (midi, 0, n, true);
@@ -62,34 +109,97 @@ void EchoformProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
             if (auto b = pos->getBpm()) bpm = *b;
     synth.mod.bpm = bpm;
 
-    auto g = getter();
     synth.setParams (makeSynthParams (g));
     sampler.setParams (makeSamplerParams (g));
+    bass.setParams (makeBassParams (g));
+    const bool scaleOn = g ("scaleOn") > 0.5f;
+    const int scaleRoot = (int) g ("scaleRoot"), scaleType = (int) g ("scaleType"), scaleMode = (int) g ("scaleMode");
+
+    for (auto* b : { &synthBuf, &smpBuf, &bassBuf }) b->clear (0, n);
+    triggers.clear();
+
+    auto renderTo = [&] (int from, int to)
+    {
+        if (to <= from) return;
+        synth.render (synthBuf, from, to - from);
+        sampler.render (smpBuf, from, to - from);
+        bass.render (bassBuf, from, to - from);
+    };
 
     int pos = 0;
     for (const auto meta : midi)
     {
         const int t = juce::jlimit (0, n, meta.samplePosition);
-        if (t > pos) { synth.render (buffer, pos, t - pos); sampler.render (buffer, pos, t - pos); pos = t; }
-        const auto msg = meta.getMessage();
+        renderTo (pos, t); pos = juce::jmax (pos, t);
+        auto msg = meta.getMessage();
+
+        // MIDI trigger notes for the sidechain are consumed here
+        if (scp.source == 2 && msg.getChannel() == scp.midiChannel && (msg.isNoteOnOrOff()))
+        {
+            if (msg.isNoteOn()) triggers.push_back (t);
+            continue;
+        }
+        // scale lock
+        if (scaleOn && msg.isNoteOnOrOff())
+        {
+            const int ch = juce::jlimit (1, 16, msg.getChannel()), note = msg.getNoteNumber();
+            if (msg.isNoteOn())
+            {
+                int mapped = note;
+                if (! scaleContains (scaleRoot, scaleType, note))
+                    mapped = scaleMode == 1 ? scaleSnap (scaleRoot, scaleType, note) : -1;
+                noteMap[ch][note] = mapped;
+                if (mapped < 0) continue;
+                msg.setNoteNumber (mapped);
+            }
+            else
+            {
+                const int mapped = noteMap[ch][note] >= 0 ? noteMap[ch][note] : (scaleContains (scaleRoot, scaleType, note) ? note : -1);
+                noteMap[ch][note] = -1;
+                if (mapped < 0) continue;
+                msg.setNoteNumber (mapped);
+            }
+        }
         synth.handleMidi (msg);
         sampler.handleMidi (msg);
+        bass.handleMidi (msg);
     }
-    if (pos < n) { synth.render (buffer, pos, n - pos); sampler.render (buffer, pos, n - pos); }
+    renderTo (pos, n);
 
-    // preview of the imported reference sound
+    // ---- sidechain ducking
+    const bool duck = (scp.source == 1 && haveSc) || scp.source == 2;
+    if (duck)
+    {
+        if (scp.source == 1) ducker.fromAudio (scBuf.getArrayOfReadPointers(), 2, n, scp, gains.data());
+        else ducker.fromTriggers (triggers, n, scp, gains.data());
+        auto apply = [&] (juce::AudioBuffer<float>& b)
+        {
+            for (int c = 0; c < 2; ++c) { auto* d = b.getWritePointer (c); for (int i = 0; i < n; ++i) d[i] *= gains[(size_t) i]; }
+        };
+        if (scp.target == 0 || scp.target == 1) apply (synthBuf);
+        if (scp.target == 0 || scp.target == 2) apply (smpBuf);
+        if (scp.target == 0 || scp.target == 3) apply (bassBuf);
+        duckDisplay.store (ducker.currentReduction());
+    }
+    else { ducker.reset(); duckDisplay.store (0.0f); }
+
+    juce::AudioBuffer<float> st (synthBuf.getArrayOfWritePointers(), 2, n);
+    st.addFrom (0, 0, smpBuf, 0, 0, n); st.addFrom (1, 0, smpBuf, 1, 0, n);
+    st.addFrom (0, 0, bassBuf, 0, 0, n); st.addFrom (1, 0, bassBuf, 1, 0, n);
+
+    // preview (imported reference or sample-finder file)
     if (previewPos.load() >= 0)
     {
         const juce::SpinLock::ScopedTryLockType l (previewLock);
         if (l.isLocked())
         {
             int p = previewPos.load();
-            const double step = refRate / getSampleRate();
+            const double step = previewRate / getSampleRate();
             for (int i = 0; i < n && p >= 0; ++i)
             {
                 if (p + 1 >= (int) previewBuf.size()) { p = -1; break; }
                 const float s = previewBuf[(size_t) p] + (previewBuf[(size_t) p + 1] - previewBuf[(size_t) p]) * (float) previewFrac;
-                for (int c = 0; c < buffer.getNumChannels(); ++c) buffer.getWritePointer (c)[i] += s * 0.5f;
+                st.getWritePointer (0)[i] += s * 0.5f; st.getWritePointer (1)[i] += s * 0.5f;
                 previewFrac += step;
                 const int adv = (int) previewFrac; previewFrac -= adv; p += adv;
             }
@@ -97,17 +207,22 @@ void EchoformProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         }
     }
 
-    if (buffer.getNumChannels() == 1)
-    {
-        juce::AudioBuffer<float> st (2, n);
-        st.copyFrom (0, 0, buffer, 0, 0, n); st.copyFrom (1, 0, buffer, 0, 0, n);
-        fx.process (st, makeFxParams (g), bpm);
-        buffer.copyFrom (0, 0, st, 0, 0, n); buffer.addFrom (0, 0, st, 1, 0, n); buffer.applyGain (0.5f);
-    }
-    else fx.process (buffer, makeFxParams (g), bpm);
+    fx.process (st, makeFxParams (g), bpm);
 
-    outputLevel.store (std::max (outputLevel.load() * 0.8f, buffer.getMagnitude (0, n)));
+    if (out.getNumChannels() == 1)
+    {
+        out.copyFrom (0, 0, st, 0, 0, n); out.addFrom (0, 0, st, 1, 0, n); out.applyGain (0.5f);
+    }
+    else { out.copyFrom (0, 0, st, 0, 0, n); out.copyFrom (1, 0, st, 1, 0, n); }
+
+    outputLevel.store (std::max (outputLevel.load() * 0.8f, out.getMagnitude (0, n)));
     midi.clear();
+}
+
+bool EchoformProcessor::isSidechainConnected() const
+{
+    auto* b = getBus (true, 1);
+    return b != nullptr && b->isEnabled();
 }
 
 // =================================================================== programs
@@ -132,6 +247,20 @@ void EchoformProcessor::resetSynthToDefaults()
         if ((isSynthParam (d) && juce::String (d.id) != "synthChan" && juce::String (d.id) != "synthOn" && juce::String (d.id) != "synthLevel")
             || juce::String (d.group) == "fx")
             setParamValue (d.id, d.def);
+}
+
+void EchoformProcessor::applyBassPreset (int index)
+{
+    if (! juce::isPositiveAndBelow (index, (int) bassPresets().size())) return;
+    pushUndoSnapshot();
+    for (auto& d : paramDefs())
+    {
+        const juce::String grp (d.group), id (d.id);
+        if ((grp == "bass" || grp == "kick") && id != "bassChan" && id != "bassKeyLow" && id != "bassKeyHigh" && id != "bassLevel" && id != "kickLevel")
+            setParamValue (id, d.def);
+    }
+    for (auto& [id, v] : bassPresets()[(size_t) index].values) setParamValue (id, v);
+    setParamValue ("bassOn", 1.0f);
 }
 
 void EchoformProcessor::setParamValue (const juce::String& id, float realValue)
@@ -261,11 +390,7 @@ bool EchoformProcessor::loadUserPreset (const juce::File& f)
 // =================================================================== sampler loading
 void EchoformProcessor::loadSamplerBuffer (const juce::AudioBuffer<float>& audio, double sr, const juce::String& name, const juce::String& path)
 {
-    SampleData::Ptr s = new SampleData();
-    s->audio.setSize (2, audio.getNumSamples());
-    s->audio.copyFrom (0, 0, audio, 0, 0, audio.getNumSamples());
-    s->audio.copyFrom (1, 0, audio, audio.getNumChannels() > 1 ? 1 : 0, 0, audio.getNumSamples());
-    s->sampleRate = sr; s->name = name; s->path = path;
+    auto s = makeSample (audio, sr, name, path);
 
     // root note detection
     auto mono = prepareMono (s->audio, sr, 2.0);
@@ -303,12 +428,15 @@ void EchoformProcessor::timerCallback()
 {
     // release samples that are no longer used by the audio thread
     for (int i = keepAlive.size(); --i >= 0;)
-        if (keepAlive.getObjectPointerUnchecked (i) != currentSample.get() && keepAlive.getObjectPointerUnchecked (i)->getReferenceCount() == 1)
+    {
+        auto* o = keepAlive.getObjectPointerUnchecked (i);
+        if (o != currentSample.get() && o != kickSample.get() && o->getReferenceCount() == 1)
         {
             const juce::SpinLock::ScopedLockType l (sampleLock);
-            if (! samplePending || pendingSample.get() != keepAlive.getObjectPointerUnchecked (i))
+            if ((! samplePending || pendingSample.get() != o) && (! kickPending || pendingKick.get() != o))
                 keepAlive.remove (i);
         }
+    }
 }
 
 // =================================================================== reference import
@@ -329,7 +457,7 @@ bool EchoformProcessor::importReference (const juce::File& f, juce::String& erro
         previewBuf = refMono;
         previewPos.store (-1);
     }
-    refRate = r->sampleRate; refName = f.getFileNameWithoutExtension(); refPath = f.getFullPathName();
+    refRate = r->sampleRate; previewRate = r->sampleRate; refName = f.getFileNameWithoutExtension(); refPath = f.getFullPathName();
     refAnalysis = analyseSound (refMono, refRate);
     return true;
 }
@@ -350,8 +478,57 @@ void EchoformProcessor::referenceToSampler()
 void EchoformProcessor::previewReference()
 {
     if (refMono.empty()) return;
-    previewFrac = 0;
+    {
+        const juce::SpinLock::ScopedLockType l (previewLock);
+        previewBuf = refMono; previewRate = refRate; previewFrac = 0;
+    }
     previewPos.store (0);
+}
+
+bool EchoformProcessor::previewFile (const juce::File& f)
+{
+    std::unique_ptr<juce::AudioFormatReader> r (formatManager.createReaderFor (f));
+    if (r == nullptr) return false;
+    const int len = (int) std::min (r->lengthInSamples, (juce::int64) (r->sampleRate * 30.0));
+    juce::AudioBuffer<float> buf ((int) juce::jlimit (1u, 2u, r->numChannels), len);
+    r->read (&buf, 0, len, 0, true, buf.getNumChannels() > 1);
+    std::vector<float> mono ((size_t) len);
+    for (int i = 0; i < len; ++i)
+    {
+        float v = 0; for (int c = 0; c < buf.getNumChannels(); ++c) v += buf.getSample (c, i);
+        mono[(size_t) i] = v / (float) buf.getNumChannels() * 1.4f;
+    }
+    previewPos.store (-1);
+    {
+        const juce::SpinLock::ScopedLockType l (previewLock);
+        previewBuf = std::move (mono); previewRate = r->sampleRate; previewFrac = 0;
+    }
+    previewPos.store (0);
+    return true;
+}
+
+bool EchoformProcessor::loadKickFile (const juce::File& f, juce::String& error)
+{
+    std::unique_ptr<juce::AudioFormatReader> r (formatManager.createReaderFor (f));
+    if (r == nullptr) { error = T ("Dateiformat wird nicht unterstützt: ") + f.getFileName(); return false; }
+    const int len = (int) std::min (r->lengthInSamples, (juce::int64) (r->sampleRate * 4.0));
+    juce::AudioBuffer<float> buf ((int) juce::jlimit (1u, 2u, r->numChannels), len);
+    r->read (&buf, 0, len, 0, true, buf.getNumChannels() > 1);
+    auto s = makeSample (buf, r->sampleRate, f.getFileNameWithoutExtension(), f.getFullPathName());
+    { const juce::SpinLock::ScopedLockType l (sampleLock); pendingKick = s; kickPending = true; }
+    kickSample = s; keepAlive.add (s);
+    setParamValue ("kickSource", 1.0f);
+    return true;
+}
+
+SampleData::Ptr EchoformProcessor::makeSample (const juce::AudioBuffer<float>& audio, double sr, const juce::String& name, const juce::String& path)
+{
+    SampleData::Ptr s = new SampleData();
+    s->audio.setSize (2, audio.getNumSamples());
+    s->audio.copyFrom (0, 0, audio, 0, 0, audio.getNumSamples());
+    s->audio.copyFrom (1, 0, audio, audio.getNumChannels() > 1 ? 1 : 0, 0, audio.getNumSamples());
+    s->sampleRate = sr; s->name = name; s->path = path;
+    return s;
 }
 
 void EchoformProcessor::startMatching (int quality)
@@ -377,31 +554,54 @@ void EchoformProcessor::applyMatchResult (int index)
 }
 
 // =================================================================== state (Cubase project / .vstpreset)
+void EchoformProcessor::writeSampleTree (juce::ValueTree& parent, const char* tag, const SampleData* smp)
+{
+    if (smp == nullptr) return;
+    juce::ValueTree s (tag);
+    s.setProperty ("name", smp->name, nullptr);
+    s.setProperty ("path", smp->path, nullptr);
+    s.setProperty ("rate", smp->sampleRate, nullptr);
+    // embed the audio (FLAC) so the project stays self-contained
+    if (smp->audio.getNumSamples() < (int) (smp->sampleRate * 60.0))
+    {
+        juce::MemoryBlock mb;
+        {
+            auto* mos = new juce::MemoryOutputStream (mb, false);
+            juce::FlacAudioFormat flac;
+            std::unique_ptr<juce::AudioFormatWriter> w (flac.createWriterFor (mos, smp->sampleRate, 2, 24, {}, 0));
+            if (w != nullptr) w->writeFromAudioSampleBuffer (smp->audio, 0, smp->audio.getNumSamples());
+            else delete mos;
+        }
+        s.setProperty ("flac", mb, nullptr);
+    }
+    parent.appendChild (s, nullptr);
+}
+
+SampleData::Ptr EchoformProcessor::readSampleTree (const juce::ValueTree& s)
+{
+    if (! s.isValid()) return nullptr;
+    std::unique_ptr<juce::AudioFormatReader> r;
+    if (auto* mb = s["flac"].getBinaryData(); mb != nullptr && mb->getSize() > 0)
+    {
+        juce::FlacAudioFormat flac;
+        r.reset (flac.createReaderFor (new juce::MemoryInputStream (*mb, false), true));
+    }
+    if (r == nullptr && s["path"].toString().isNotEmpty())
+        r.reset (formatManager.createReaderFor (juce::File (s["path"].toString())));
+    if (r == nullptr) return nullptr;
+    const int len = (int) std::min (r->lengthInSamples, (juce::int64) (r->sampleRate * 120.0));
+    juce::AudioBuffer<float> b ((int) juce::jlimit (1u, 2u, r->numChannels), len);
+    r->read (&b, 0, len, 0, true, b.getNumChannels() > 1);
+    return makeSample (b, r->sampleRate, s["name"].toString(), s["path"].toString());
+}
+
 void EchoformProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
     state.removeChild (state.getChildWithName ("SAMPLE"), nullptr);
-    if (currentSample != nullptr)
-    {
-        juce::ValueTree s ("SAMPLE");
-        s.setProperty ("name", currentSample->name, nullptr);
-        s.setProperty ("path", currentSample->path, nullptr);
-        s.setProperty ("rate", currentSample->sampleRate, nullptr);
-        // embed the audio (FLAC) so the project stays self-contained
-        if (currentSample->audio.getNumSamples() < (int) (currentSample->sampleRate * 60.0))
-        {
-            juce::MemoryBlock mb;
-            {
-                auto* mos = new juce::MemoryOutputStream (mb, false);
-                juce::FlacAudioFormat flac;
-                std::unique_ptr<juce::AudioFormatWriter> w (flac.createWriterFor (mos, currentSample->sampleRate, 2, 24, {}, 0));
-                if (w != nullptr) w->writeFromAudioSampleBuffer (currentSample->audio, 0, currentSample->audio.getNumSamples());
-                else delete mos;
-            }
-            s.setProperty ("flac", mb, nullptr);
-        }
-        state.appendChild (s, nullptr);
-    }
+    state.removeChild (state.getChildWithName ("KICK"), nullptr);
+    writeSampleTree (state, "SAMPLE", currentSample.get());
+    writeSampleTree (state, "KICK", kickSample.get());
     if (auto xml = state.createXml()) copyXmlToBinary (*xml, destData);
 }
 
@@ -411,31 +611,23 @@ void EchoformProcessor::setStateInformation (const void* data, int sizeInBytes)
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType())) return;
     auto tree = juce::ValueTree::fromXml (*xml);
     auto s = tree.getChildWithName ("SAMPLE");
+    auto k = tree.getChildWithName ("KICK");
     tree.removeChild (s, nullptr);
+    tree.removeChild (k, nullptr);
     apvts.replaceState (tree);
-    if (s.isValid())
+    if (auto smp = readSampleTree (s))
     {
         const float root = getParamValue ("smpRoot"), fine = getParamValue ("smpFine");
-        bool ok = false;
-        if (auto* mb = s["flac"].getBinaryData(); mb != nullptr && mb->getSize() > 0)
-        {
-            juce::FlacAudioFormat flac;
-            std::unique_ptr<juce::AudioFormatReader> r (flac.createReaderFor (new juce::MemoryInputStream (*mb, false), true));
-            if (r != nullptr)
-            {
-                juce::AudioBuffer<float> b (2, (int) r->lengthInSamples);
-                r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
-                loadSamplerBuffer (b, r->sampleRate, s["name"].toString(), s["path"].toString());
-                ok = true;
-            }
-        }
-        if (! ok && s["path"].toString().isNotEmpty())
-        {
-            juce::String err;
-            ok = loadSamplerFile (juce::File (s["path"].toString()), err);
-        }
-        // keep the stored tuning rather than the re-detected one
-        setParamValue ("smpRoot", root); setParamValue ("smpFine", fine);
+        { const juce::SpinLock::ScopedLockType l (sampleLock); pendingSample = smp; samplePending = true; }
+        auto mono = prepareMono (smp->audio, smp->sampleRate, 2.0);
+        if (! mono.empty()) { auto a = analyseSound (mono, smp->sampleRate); smp->pitched = a.pitched; smp->detectedRoot = a.pitched ? a.midiNote : 60; }
+        currentSample = smp; keepAlive.add (smp);
+        juce::ignoreUnused (root, fine);
+    }
+    if (auto kk = readSampleTree (k))
+    {
+        { const juce::SpinLock::ScopedLockType l (sampleLock); pendingKick = kk; kickPending = true; }
+        kickSample = kk; keepAlive.add (kk);
     }
 }
 

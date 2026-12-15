@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "SampleLibrary.h"
 
 using namespace ef;
 
@@ -76,7 +77,7 @@ public:
           modTargets (T ("Mod-Hüllkurve steuert"), Colours::import, s, { "pitchEnv", "fmEnv", "waveEnv", "mixEnv" }),
           lfo (T ("LFO"), Colours::import, s, { "lfoWave", "lfoRate", "lfoSync", "lfoDiv", "lfoPitch", "lfoFilter", "lfoAmp", "lfoDelay" }),
           voice (T ("Stimme & Spielweise"), Colours::fx, s, { "synthOn", "voiceMode", "glide", "velSens", "bendRange", "wheelTarget", "wheelAmount", "synthChan", "synthLevel" }),
-          tip (T ("Tipp"), T ("Doppelklick setzt einen Regler zurück. Alle Regler sind in Cubase automatisierbar und erscheinen dort gruppiert (Synth, Sampler, Effekte). Mit dem MIDI-Kanal lassen sich Synth und Sampler aus zwei Cubase-Spuren getrennt spielen."), Colours::fx)
+          tip (T ("Tipp"), T ("Doppelklick setzt einen Regler zurück. Alle Regler sind in Cubase automatisierbar und erscheinen dort gruppiert; die Gruppe „Schnellzugriff“ enthält die wichtigsten Regler in Achter-Seiten (z. B. für Komplete Kontrol). Per MIDI-Kanal lassen sich Synth, Bass-Labor und Sampler getrennt spielen."), Colours::fx)
     {
         for (auto* c : std::initializer_list<juce::Component*> { &oscA, &oscB, &mix, &filter, &amp, &modEnv, &modTargets, &lfo, &voice, &tip })
             addAndMakeVisible (c);
@@ -335,32 +336,494 @@ public:
           delay (T ("Delay"), Colours::fx, s, { "delayMix", "delaySync", "delayDiv", "delayTime", "delayFb", "delayPing" }),
           reverb (T ("Hall"), Colours::fx, s, { "reverbMix", "reverbSize", "reverbDamp" }),
           master (T ("Ausgang"), Colours::fx, s, { "master" }),
-          cubase (T ("Echoform in Cubase"), T ("• Instrumentenspur anlegen und 'Echoform' wählen (Kategorie Synth/Sampler).\n• Synth und Sampler teilen sich diese Effekte. Für getrennte Bearbeitung in Cubase: Effekte hier auf 0 stellen und Insert-Effekte der Spur nutzen.\n• Zwei MIDI-Spuren auf dieselbe Instanz routen und Synth bzw. Sampler auf verschiedene MIDI-Kanäle legen (Seiten Synth/Sampler) – so spielst du beide getrennt.\n• Delay und LFO folgen im Sync-Modus dem Projekttempo.\n• Cubase-Presets (.vstpreset) speichern den kompletten Zustand inklusive des geladenen Samples.\n• Quick Controls: Rechtsklick in Cubase auf ein Quick-Control-Feld und beliebigen Echoform-Parameter zuweisen."), Colours::fx)
+          sidechain (T ("Sidechain / Ducking"), Colours::import, s, { "scSource", "scTarget", "scAmount", "scThreshold", "scAttack", "scRelease", "scChan" }),
+          cubase (T ("Echoform in Cubase"), T ("• Instrumentenspur anlegen und 'Echoform' wählen (Kategorie Synth/Sampler).\n• Synth, Bass-Labor und Sampler teilen sich diese Effekte. Für getrennte Bearbeitung in Cubase: Effekte hier auf 0 stellen und Insert-Effekte der Spur nutzen.\n• Sidechain mit Audio: Im Plug-in-Fenster von Cubase oben die Sidechain-Taste aktivieren, in der Kick-Spur bei den Sends/Routing „Echoform – Sidechain“ als Ziel wählen und hier Quelle „Sidechain-Eingang“ einstellen.\n• Sidechain per MIDI: Quelle „MIDI-Trigger“ und eine MIDI-Spur auf den Trigger-Kanal (Standard 16) legen – jede Note dort duckt das Ziel, ohne zu klingen.\n• Zwei MIDI-Spuren auf dieselbe Instanz routen und Synth bzw. Sampler auf verschiedene MIDI-Kanäle legen (Seiten Synth/Sampler) – so spielst du beide getrennt.\n• Delay und LFO folgen im Sync-Modus dem Projekttempo.\n• Cubase-Presets (.vstpreset) speichern den kompletten Zustand inklusive des geladenen Samples.\n• Quick Controls: Rechtsklick in Cubase auf ein Quick-Control-Feld und beliebigen Echoform-Parameter zuweisen."), Colours::fx)
     {
-        for (auto* c : std::initializer_list<juce::Component*> { &chorus, &delay, &reverb, &master, &cubase }) addAndMakeVisible (c);
+        for (auto* c : std::initializer_list<juce::Component*> { &chorus, &delay, &reverb, &master, &sidechain, &cubase }) addAndMakeVisible (c);
     }
     void resized() override
     {
         auto r = getLocalBounds();
         RowLayout::layout (r.removeFromTop (rowH), { { &chorus, sectionWidth (3) }, { &delay, sectionWidth (4, 1) + 10 }, { &reverb, sectionWidth (3) }, { &master, sectionWidth (1) } });
         r.removeFromTop (8);
-        cubase.setBounds (r.removeFromTop (170));
+        RowLayout::layout (r.removeFromTop (rowH), { { &sidechain, sectionWidth (4, 3) }, { nullptr, 300 } });
+        r.removeFromTop (8);
+        cubase.setBounds (r.removeFromTop (230));
     }
-    Section chorus, delay, reverb, master;
+    Section chorus, delay, reverb, master, sidechain;
     InfoPanel cubase;
 };
 
 // =====================================================================================
-class EchoformEditor::Content : public juce::Component
+class ScaleKeyboard : public juce::MidiKeyboardComponent
 {
 public:
-    Content (EchoformProcessor& p)
-        : proc (p), synthPage (p.apvts), samplerPage (p), importPage (p), fxPage (p.apvts),
-          keyboard (p.keyboardState, juce::MidiKeyboardComponent::horizontalKeyboard)
+    ScaleKeyboard (EchoformProcessor& p)
+        : juce::MidiKeyboardComponent (p.keyboardState, horizontalKeyboard), proc (p) {}
+    void checkScale()
     {
-        const char* names[] = { "Synth", "Sampler", "Klang-Import", "Effekte" };
-        const juce::Colour cols[] = { Colours::synth, Colours::sampler, Colours::import, Colours::fx };
-        for (int i = 0; i < 4; ++i)
+        const int sig = (proc.getParamValue ("scaleOn") > 0.5f ? 1000 : 0) + (int) proc.getParamValue ("scaleRoot") * 20 + (int) proc.getParamValue ("scaleType");
+        if (sig != lastSig) { lastSig = sig; repaint(); }
+    }
+    bool playable (int note) const
+    {
+        if (lastSig < 1000) return true;
+        return scaleContains ((int) proc.getParamValue ("scaleRoot"), (int) proc.getParamValue ("scaleType"), note);
+    }
+    bool isRoot (int note) const { return lastSig >= 1000 && note % 12 == (int) proc.getParamValue ("scaleRoot"); }
+    void drawWhiteNote (int note, juce::Graphics& g, juce::Rectangle<float> area, bool down, bool over, juce::Colour line, juce::Colour text) override
+    {
+        const bool ok = playable (note);
+        juce::Colour c = ok ? juce::Colour (0xffdfe3ea) : juce::Colour (0xff6b6f78);
+        if (ok && lastSig >= 1000) c = isRoot (note) ? Colours::synth.withAlpha (0.85f).overlaidWith (juce::Colours::white.withAlpha (0.25f)) : juce::Colour (0xffe9fbf6);
+        if (down) c = Colours::synth;
+        else if (over && ok) c = c.darker (0.08f);
+        g.setColour (c); g.fillRect (area);
+        g.setColour (line); g.fillRect (area.withWidth (1.0f));
+        if (note % 12 == 0)
+        {
+            g.setColour (text); g.setFont (juce::FontOptions (10.0f));
+            g.drawText (getWhiteNoteText (note), area.withTrimmedLeft (2).withTrimmedBottom (2), juce::Justification::bottomLeft);
+        }
+    }
+    void drawBlackNote (int note, juce::Graphics& g, juce::Rectangle<float> area, bool down, bool over, juce::Colour) override
+    {
+        const bool ok = playable (note);
+        juce::Colour c = ok ? juce::Colour (0xff1f2229) : juce::Colour (0xff8d9199);
+        if (ok && lastSig >= 1000) c = isRoot (note) ? Colours::synth.darker (0.4f) : juce::Colour (0xff163d36);
+        if (down) c = Colours::synth;
+        else if (over && ok) c = c.brighter (0.2f);
+        g.setColour (c); g.fillRect (area.reduced (1.0f, 0.0f));
+    }
+    EchoformProcessor& proc;
+    int lastSig = -1;
+};
+
+// =====================================================================================
+class BassPage : public juce::Component
+{
+public:
+    BassPage (EchoformProcessor& p)
+        : proc (p),
+          bassSec (T ("Bass"), Colours::sampler, p.apvts, { "bassOn", "bassMode", "bassOct", "bassShape", "bassGlide", "bassMono" }),
+          drop (T ("808-Pitch-Drop"), Colours::sampler, p.apvts, { "bassDrop", "bassDropTime" }),
+          env (T ("Hüllkurve"), Colours::sampler, p.apvts, { "bassA", "bassDecay", "bassS", "bassR" }),
+          reese (T ("Reese"), Colours::import, p.apvts, { "reeseDetune", "reeseWidth", "reeseMove" }),
+          tone (T ("Filter & Verzerrung"), Colours::sampler, p.apvts, { "bassCutoff", "bassReso", "bassFltEnv", "bassDistType", "bassDrive" }),
+          routing (T ("Routing"), Colours::fx, p.apvts, { "bassChan", "bassKeyLow", "bassKeyHigh", "bassLevel" }),
+          kick (T ("Kick-Layer"), Colours::synth, p.apvts, { "kickOn", "kickSource", "kickTone", "kickPunch", "kickDecay", "kickClick", "kickTune", "kickLevel" }, &kickHeader, 32),
+          glue (T ("Kick ↔ Bass"), Colours::synth, p.apvts, { "bassOffset", "kickDuck" }),
+          info (T ("So geht's"), T ("Sub: reine Tiefbass-Welle. 808: Sub mit Pitch-Drop und langem Ausklang. Reese: vier verstimmte Sägezähne plus Sub. Die Kick startet mit jeder neuen Note; „Ducking“ lässt den Bass der Kick ausweichen, „Versatz“ setzt den Bass später ein. Im Mono-Modus gleiten gebundene Noten wie bei einer 808."), Colours::sampler)
+    {
+        int i = 0;
+        for (auto& pr : bassPresets())
+        {
+            auto* b = presetButtons.add (new juce::TextButton (T (pr.name)));
+            b->onClick = [this, i] { proc.applyBassPreset (i); };
+            addAndMakeVisible (b); ++i;
+        }
+        kickHeader.addAndMakeVisible (loadKick);
+        kickHeader.addAndMakeVisible (kickName);
+        kickName.setColour (juce::Label::textColourId, Colours::dim);
+        kickName.setFont (juce::FontOptions (12.0f));
+        loadKick.onClick = [this]
+        {
+            chooser = std::make_unique<juce::FileChooser> (T ("Kick-Sample laden"), juce::File(), kAudioWildcard);
+            chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc)
+            {
+                juce::String err;
+                if (fc.getResult().existsAsFile() && ! proc.loadKickFile (fc.getResult(), err))
+                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Echoform", err);
+            });
+        };
+        for (auto* c : std::initializer_list<juce::Component*> { &bassSec, &drop, &env, &reese, &tone, &routing, &kick, &glue, &info })
+            addAndMakeVisible (c);
+    }
+    void poll()
+    {
+        auto k = proc.getKickSample();
+        kickName.setText (k != nullptr ? T ("Sample: ") + k->name : T ("kein Kick-Sample (Synth-Kick aktiv)"), juce::dontSendNotification);
+    }
+    void paint (juce::Graphics& g) override
+    {
+        auto r = presetArea.toFloat();
+        g.setColour (Colours::panel); g.fillRoundedRectangle (r, 8.0f);
+        g.setColour (Colours::sampler); g.fillRoundedRectangle (r.withHeight (3.0f).reduced (10, 0), 1.5f);
+        g.setColour (Colours::text); g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+        g.drawText (T ("Bass-Presets"), presetArea.getX() + 12, presetArea.getY() + 8, 200, 18, juce::Justification::left);
+    }
+    void resized() override
+    {
+        auto r = getLocalBounds();
+        presetArea = r.removeFromTop (72);
+        auto pb = presetArea.reduced (10, 8).withTrimmedTop (22);
+        const int w = pb.getWidth() / juce::jmax (1, presetButtons.size());
+        for (auto* b : presetButtons) b->setBounds (pb.removeFromLeft (w).reduced (3, 0));
+        r.removeFromTop (8);
+        RowLayout::layout (r.removeFromTop (rowH), { { &bassSec, sectionWidth (5, 1) }, { &drop, sectionWidth (2) }, { &env, sectionWidth (4) } });
+        r.removeFromTop (8);
+        RowLayout::layout (r.removeFromTop (rowH), { { &reese, sectionWidth (3) }, { &tone, sectionWidth (4, 1) }, { &routing, sectionWidth (3, 1) } });
+        r.removeFromTop (8);
+        RowLayout::layout (r.removeFromTop (rowH + 40), { { &kick, sectionWidth (7, 1) }, { &glue, sectionWidth (2) }, { &info, 240 } });
+        loadKick.setBounds (0, 0, 170, kickHeader.getHeight());
+        kickName.setBounds (180, 0, kickHeader.getWidth() - 180, kickHeader.getHeight());
+    }
+    EchoformProcessor& proc;
+    juce::Component kickHeader;
+    juce::TextButton loadKick { T ("Kick-Sample laden …") };
+    juce::Label kickName;
+    Section bassSec, drop, env, reese, tone, routing, kick, glue;
+    InfoPanel info;
+    juce::OwnedArray<juce::TextButton> presetButtons;
+    juce::Rectangle<int> presetArea;
+    std::unique_ptr<juce::FileChooser> chooser;
+};
+
+// =====================================================================================
+class SampleFinderPage : public juce::Component, public juce::TableListBoxModel, private juce::Timer
+{
+public:
+    enum Cols { cFav = 1, cName, cCat, cType, cBpm, cKey, cLen, cFolder };
+
+    SampleFinderPage (EchoformProcessor& p, std::function<void (int)> showPageFn) : proc (p), showPage (std::move (showPageFn)), wave (Colours::fx)
+    {
+        search.setTextToShowWhenEmpty (T ("Suchen (Name, Ordner, Kategorie, Tonart …)"), Colours::dim);
+        search.setColour (juce::TextEditor::backgroundColourId, Colours::panelHi);
+        search.setColour (juce::TextEditor::outlineColourId, juce::Colours::transparentBlack);
+        search.setColour (juce::TextEditor::textColourId, Colours::text);
+        search.onTextChange = [this] { refilter(); };
+        search.setJustification (juce::Justification::centredLeft);
+        search.setIndents (8, 0);
+        search.setFont (juce::FontOptions (14.0f));
+        typeBox.addItemList ({ T ("Alle Typen"), T ("One-Shots"), T ("Loops") }, 1);
+        typeBox.setSelectedId (1, juce::dontSendNotification);
+        typeBox.onChange = [this] { refilter(); };
+        favOnly.setButtonText (T ("Nur Favoriten"));
+        favOnly.setColour (juce::ToggleButton::tickColourId, Colours::fx);
+        favOnly.onClick = [this] { refilter(); };
+        autoPlay.setButtonText (T ("Auto-Vorhören"));
+        autoPlay.setColour (juce::ToggleButton::tickColourId, Colours::fx);
+        autoPlay.setToggleState (true, juce::dontSendNotification);
+        folderButton.onClick = [this] { folderMenu(); };
+        rescanButton.onClick = [this] { lib->rescan(); };
+        status.setColour (juce::Label::textColourId, Colours::dim);
+        status.setFont (juce::FontOptions (12.0f));
+        status.setJustificationType (juce::Justification::centredRight);
+
+        auto& h = table.getHeader();
+        const int flags = juce::TableHeaderComponent::defaultFlags;
+        h.addColumn (juce::String::fromUTF8 ("\xe2\x98\x85"), cFav, 28, 28, 28, juce::TableHeaderComponent::notResizable | juce::TableHeaderComponent::sortable);
+        h.addColumn ("Name", cName, 300, 80, 900, flags);
+        h.addColumn ("Kategorie", cCat, 120, 60, 200, flags);
+        h.addColumn ("Typ", cType, 70, 40, 100, flags);
+        h.addColumn ("BPM", cBpm, 56, 40, 80, flags);
+        h.addColumn ("Tonart", cKey, 60, 40, 80, flags);
+        h.addColumn (T ("Länge"), cLen, 64, 40, 90, flags);
+        h.addColumn ("Ordner", cFolder, 180, 60, 600, flags);
+        h.setSortColumnId (cName, true);
+        h.setColour (juce::TableHeaderComponent::backgroundColourId, Colours::panelHi);
+        h.setColour (juce::TableHeaderComponent::textColourId, Colours::text);
+        table.setModel (this);
+        table.setColour (juce::ListBox::backgroundColourId, Colours::panel);
+        table.setRowHeight (24);
+        table.setMultipleSelectionEnabled (true);
+
+        playButton.onClick = [this] { if (auto* e = selectedEntry()) proc.previewFile (juce::File (e->path)); };
+        stopButton.onClick = [this] { proc.stopPreview(); };
+        toSampler.onClick = [this] { useSelected (0); };
+        toKick.onClick = [this] { useSelected (1); };
+        toImport.onClick = [this] { useSelected (2); };
+        reveal.onClick = [this] { if (auto* e = selectedEntry()) juce::File (e->path).revealToUser(); };
+        wave.emptyText = T ("Sample auswählen");
+
+        categoryList.setModel (&catModel);
+        categoryList.setRowHeight (26);
+        categoryList.setColour (juce::ListBox::backgroundColourId, Colours::panel);
+        catModel.owner = this;
+
+        for (auto* c : std::initializer_list<juce::Component*> { &search, &typeBox, &favOnly, &folderButton, &rescanButton, &status, &categoryList, &table,
+                                                                   &wave, &playButton, &stopButton, &autoPlay, &toSampler, &toKick, &toImport, &reveal, &hint })
+            addAndMakeVisible (c);
+        hint.setColour (juce::Label::textColourId, Colours::dim);
+        hint.setFont (juce::FontOptions (12.0f));
+        hint.setText (T ("Tipp: Zeilen direkt in eine Cubase-Spur ziehen. Doppelklick lädt in den Sampler."), juce::dontSendNotification);
+        startTimerHz (4);
+        timerCallback();
+        if (lib->getFolders().isEmpty()) status.setText (T ("Noch keine Ordner – oben „Ordner …“ wählen."), juce::dontSendNotification);
+    }
+
+    // ---------------- data
+    void timerCallback() override
+    {
+        if (lib->version() != libVersion) { libVersion = lib->version(); all = lib->snapshot(); refilter(); }
+        status.setText (lib->getFolders().isEmpty() ? T ("Noch keine Ordner – „Ordner …“ wählen.") : lib->statusText(), juce::dontSendNotification);
+    }
+
+    void refilter()
+    {
+        const auto q = search.getText().trim().toLowerCase();
+        juce::StringArray words; words.addTokens (q, " ", "\"");
+        words.removeEmptyStrings();
+        const int type = typeBox.getSelectedId();
+        juce::String selPath; if (auto* e = selectedEntry()) selPath = e->path;
+        shown.clear();
+        catCounts.clear();
+        for (int i = 0; i < (int) all.size(); ++i)
+        {
+            const auto& e = all[(size_t) i];
+            if (type == 2 && e.loop) continue;
+            if (type == 3 && ! e.loop) continue;
+            if (favOnly.getToggleState() && ! e.favourite) continue;
+            bool ok = true;
+            if (! words.isEmpty())
+            {
+                const auto hay = (e.name + " " + e.folder + " " + e.category + " " + e.keyName() + " " + (e.bpm > 0 ? juce::String ((int) e.bpm) + "bpm" : juce::String())).toLowerCase();
+                for (auto& w : words) if (! hay.contains (w)) { ok = false; break; }
+            }
+            if (! ok) continue;
+            catCounts[e.category.isEmpty() ? juce::String ("?") : e.category]++;
+            if (category.isNotEmpty() && e.category != category) continue;
+            shown.push_back (i);
+        }
+        sortShown();
+        table.updateContent();
+        categoryList.updateContent(); categoryList.repaint();
+        table.deselectAllRows();
+        for (int r = 0; r < (int) shown.size(); ++r) if (all[(size_t) shown[(size_t) r]].path == selPath) { table.selectRow (r, false, true); break; }
+        table.repaint();
+    }
+
+    void sortShown()
+    {
+        const int col = table.getHeader().getSortColumnId();
+        const bool fwd = table.getHeader().isSortedForwards();
+        std::stable_sort (shown.begin(), shown.end(), [&] (int ia, int ib)
+        {
+            const auto& a = all[(size_t) ia]; const auto& b = all[(size_t) ib];
+            int c = 0;
+            switch (col)
+            {
+                case cFav:    c = (int) b.favourite - (int) a.favourite; break;
+                case cCat:    c = a.category.compareNatural (b.category); break;
+                case cType:   c = (int) a.loop - (int) b.loop; break;
+                case cBpm:    c = a.bpm < b.bpm ? -1 : (a.bpm > b.bpm ? 1 : 0); break;
+                case cKey:    c = a.key - b.key; break;
+                case cLen:    c = a.duration < b.duration ? -1 : (a.duration > b.duration ? 1 : 0); break;
+                case cFolder: c = a.folder.compareNatural (b.folder); break;
+                default:      c = a.name.compareNatural (b.name); break;
+            }
+            if (c == 0) c = a.name.compareNatural (b.name);
+            return fwd ? c < 0 : c > 0;
+        });
+    }
+
+    const LibEntry* selectedEntry() const
+    {
+        const int r = table.getSelectedRow();
+        return juce::isPositiveAndBelow (r, (int) shown.size()) ? &all[(size_t) shown[(size_t) r]] : nullptr;
+    }
+
+    void useSelected (int how)
+    {
+        auto* e = selectedEntry(); if (e == nullptr) return;
+        juce::File f (e->path); juce::String err; bool ok = true;
+        if (how == 0) { ok = proc.loadSamplerFile (f, err); if (ok) showPage (2); }
+        else if (how == 1) { ok = proc.loadKickFile (f, err); if (ok) showPage (1); }
+        else if (onImport) onImport (f);
+        if (! ok) juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Echoform", err);
+    }
+
+    void folderMenu()
+    {
+        juce::PopupMenu m;
+        m.addItem (1, T ("Ordner hinzufügen …"));
+        m.addItem (2, T ("Ganzen Computer durchsuchen"));
+        auto folders = lib->getFolders();
+        if (! folders.isEmpty())
+        {
+            m.addSeparator();
+            m.addSectionHeader (T ("Ordner entfernen"));
+            for (int i = 0; i < folders.size(); ++i) m.addItem (100 + i, folders[i]);
+        }
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&folderButton), [this, folders] (int r)
+        {
+            if (r == 1)
+            {
+                chooser = std::make_unique<juce::FileChooser> (T ("Sample-Ordner wählen"), juce::File::getSpecialLocation (juce::File::userMusicDirectory));
+                chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [this] (const juce::FileChooser& fc)
+                {
+                    if (fc.getResult().isDirectory()) lib->addFolder (fc.getResult());
+                });
+            }
+            else if (r == 2) lib->addWholeComputer();
+            else if (r >= 100) lib->removeFolder (folders[r - 100]);
+        });
+    }
+
+    // ---------------- TableListBoxModel
+    int getNumRows() override { return (int) shown.size(); }
+    void paintRowBackground (juce::Graphics& g, int row, int, int, bool selected) override
+    {
+        g.fillAll (selected ? Colours::fx.withAlpha (0.35f) : (row % 2 ? Colours::panel : Colours::panel.brighter (0.03f)));
+    }
+    void paintCell (juce::Graphics& g, int row, int col, int w, int h, bool) override
+    {
+        if (! juce::isPositiveAndBelow (row, (int) shown.size())) return;
+        const auto& e = all[(size_t) shown[(size_t) row]];
+        juce::String t;
+        g.setColour (Colours::text);
+        switch (col)
+        {
+            case cFav:    g.setColour (e.favourite ? juce::Colour (0xffffd25a) : Colours::dim.withAlpha (0.4f));
+                          t = juce::String::fromUTF8 (e.favourite ? "\xe2\x98\x85" : "\xe2\x98\x86"); break;
+            case cName:   t = e.name; break;
+            case cCat:    g.setColour (Colours::dim); t = e.category; break;
+            case cType:   g.setColour (Colours::dim); t = e.loop ? "Loop" : "One-Shot"; break;
+            case cBpm:    t = e.bpm > 0 ? juce::String (e.bpm, e.bpm == std::floor (e.bpm) ? 0 : 1) : juce::String(); break;
+            case cKey:    t = e.keyName(); break;
+            case cLen:    g.setColour (Colours::dim); t = e.duration > 0 ? juce::String (e.duration, 2) + " s" : juce::String ("…"); break;
+            case cFolder: g.setColour (Colours::dim); t = e.folder; break;
+            default: break;
+        }
+        g.setFont (juce::FontOptions (13.0f));
+        g.drawText (t, 4, 0, w - 8, h, col == cFav ? juce::Justification::centred : juce::Justification::centredLeft, true);
+    }
+    void cellClicked (int row, int col, const juce::MouseEvent&) override
+    {
+        if (col == cFav && juce::isPositiveAndBelow (row, (int) shown.size()))
+        {
+            auto& e = all[(size_t) shown[(size_t) row]];
+            e.favourite = ! e.favourite;
+            lib->setFavourite (e.path, e.favourite);
+            table.repaintRow (row);
+        }
+    }
+    void cellDoubleClicked (int, int, const juce::MouseEvent&) override { useSelected (0); }
+    void selectedRowsChanged (int) override
+    {
+        auto* e = selectedEntry();
+        if (e == nullptr) { wave.setAudio (nullptr, {}); return; }
+        std::unique_ptr<juce::AudioFormatReader> r (proc.formatManager.createReaderFor (juce::File (e->path)));
+        if (r != nullptr)
+        {
+            const int len = (int) std::min<juce::int64> (r->lengthInSamples, (juce::int64) (r->sampleRate * 30));
+            previewAudio.setSize ((int) juce::jlimit (1u, 2u, r->numChannels), len);
+            r->read (&previewAudio, 0, len, 0, true, previewAudio.getNumChannels() > 1);
+            juce::String cap = e->name + "   " + e->category + (e->bpm > 0 ? "   " + juce::String (e->bpm, 1) + " BPM" : juce::String())
+                             + (e->key >= 0 ? T ("   Tonart ") + e->keyName() : juce::String());
+            wave.setAudio (&previewAudio, cap);
+        }
+        if (autoPlay.getToggleState()) proc.previewFile (juce::File (e->path));
+    }
+    void sortOrderChanged (int, bool) override { sortShown(); table.updateContent(); table.repaint(); }
+    juce::var getDragSourceDescription (const juce::SparseSet<int>&) override { return "echoform-samples"; }
+    juce::StringArray selectedFiles() const
+    {
+        juce::StringArray f;
+        for (int i = 0; i < table.getNumSelectedRows(); ++i)
+        {
+            const int r = table.getSelectedRow (i);
+            if (juce::isPositiveAndBelow (r, (int) shown.size())) f.add (all[(size_t) shown[(size_t) r]].path);
+        }
+        return f;
+    }
+
+    // ---------------- category list
+    struct CatModel : public juce::ListBoxModel
+    {
+        SampleFinderPage* owner = nullptr;
+        int getNumRows() override { return SampleLibrary::categories().size() + 1; }
+        void paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool) override
+        {
+            const juce::String name = row == 0 ? T ("Alle") : SampleLibrary::categories()[row - 1];
+            const bool sel = row == 0 ? owner->category.isEmpty() : owner->category == name;
+            if (sel) { g.setColour (Colours::fx.withAlpha (0.35f)); g.fillRoundedRectangle (2, 1, (float) w - 4, (float) h - 2, 4); }
+            g.setColour (Colours::text); g.setFont (juce::FontOptions (13.0f));
+            g.drawText (name, 10, 0, w - 60, h, juce::Justification::centredLeft);
+            int count = 0;
+            if (row == 0) for (auto& [k, v] : owner->catCounts) count += v;
+            else if (auto it = owner->catCounts.find (name); it != owner->catCounts.end()) count = it->second;
+            g.setColour (Colours::dim); g.setFont (juce::FontOptions (11.0f));
+            g.drawText (juce::String (count), w - 54, 0, 46, h, juce::Justification::centredRight);
+        }
+        void listBoxItemClicked (int row, const juce::MouseEvent&) override
+        {
+            owner->category = row == 0 ? juce::String() : SampleLibrary::categories()[row - 1];
+            owner->refilter();
+        }
+    };
+
+    void resized() override
+    {
+        auto r = getLocalBounds();
+        auto top = r.removeFromTop (34);
+        search.setBounds (top.removeFromLeft (360)); top.removeFromLeft (8);
+        typeBox.setBounds (top.removeFromLeft (130)); top.removeFromLeft (8);
+        favOnly.setBounds (top.removeFromLeft (130)); top.removeFromLeft (8);
+        folderButton.setBounds (top.removeFromLeft (120)); top.removeFromLeft (8);
+        rescanButton.setBounds (top.removeFromLeft (110)); top.removeFromLeft (8);
+        status.setBounds (top);
+        r.removeFromTop (8);
+        auto bottom = r.removeFromBottom (150);
+        categoryList.setBounds (r.removeFromLeft (190)); r.removeFromLeft (8);
+        table.setBounds (r);
+        bottom.removeFromTop (8);
+        auto buttons = bottom.removeFromRight (380);
+        wave.setBounds (bottom.withTrimmedRight (8));
+        auto row1 = buttons.removeFromTop (34);
+        playButton.setBounds (row1.removeFromLeft (110)); row1.removeFromLeft (6);
+        stopButton.setBounds (row1.removeFromLeft (80)); row1.removeFromLeft (6);
+        autoPlay.setBounds (row1);
+        buttons.removeFromTop (6);
+        auto row2 = buttons.removeFromTop (34);
+        toSampler.setBounds (row2.removeFromLeft (185)); row2.removeFromLeft (10);
+        toKick.setBounds (row2);
+        buttons.removeFromTop (6);
+        auto row3 = buttons.removeFromTop (34);
+        toImport.setBounds (row3.removeFromLeft (185)); row3.removeFromLeft (10);
+        reveal.setBounds (row3);
+        hint.setBounds (buttons.withTrimmedTop (4));
+    }
+
+    EchoformProcessor& proc;
+    std::function<void (int)> showPage;
+    std::function<void (const juce::File&)> onImport;
+    juce::SharedResourcePointer<SampleLibrary> lib;
+    std::vector<LibEntry> all;
+    std::vector<int> shown;
+    std::map<juce::String, int> catCounts;
+    juce::String category;
+    int libVersion = -1;
+    juce::TextEditor search;
+    juce::ComboBox typeBox;
+    juce::ToggleButton favOnly, autoPlay;
+    juce::TextButton folderButton { T ("Ordner …") }, rescanButton { T ("Neu scannen") };
+    juce::Label status, hint;
+    CatModel catModel;
+    juce::ListBox categoryList;
+    juce::TableListBox table;
+    WaveformView wave;
+    juce::AudioBuffer<float> previewAudio;
+    juce::TextButton playButton { T ("Anhören") }, stopButton { T ("Stopp") }, toSampler { T ("In den Sampler") },
+                     toKick { T ("Als Kick (Bass-Labor)") }, toImport { T ("Nachbauen (Klang-Import)") }, reveal { T ("Im Ordner zeigen") };
+    std::unique_ptr<juce::FileChooser> chooser;
+};
+
+// =====================================================================================
+class EchoformEditor::Content : public juce::Component, public juce::DragAndDropContainer
+{
+public:
+    enum Page { pSynth, pBass, pSampler, pImport, pFinder, pFx };
+    Content (EchoformProcessor& p)
+        : proc (p), synthPage (p.apvts), bassPage (p), samplerPage (p), importPage (p),
+          finderPage (p, [this] (int i) { showPage (i); }), fxPage (p.apvts),
+          keyboard (p),
+          scaleOn (p.apvts, *findDef ("scaleOn"), Colours::synth), scaleRoot (p.apvts, *findDef ("scaleRoot"), Colours::synth),
+          scaleType (p.apvts, *findDef ("scaleType"), Colours::synth), scaleMode (p.apvts, *findDef ("scaleMode"), Colours::synth)
+    {
+        const char* names[] = { "Synth", "Bass-Labor", "Sampler", "Klang-Import", "Sample-Finder", "Effekte" };
+        const juce::Colour cols[] = { Colours::synth, Colours::sampler, Colours::sampler, Colours::import, Colours::fx, Colours::fx };
+        for (int i = 0; i < 6; ++i)
         {
             auto* b = tabs.add (new juce::TextButton (T (names[i])));
             b->setRadioGroupId (77);
@@ -369,9 +832,11 @@ public:
             b->onClick = [this, i] { showPage (i); };
             addAndMakeVisible (b);
         }
-        pages = { &synthPage, &samplerPage, &importPage, &fxPage };
+        pages = { &synthPage, &bassPage, &samplerPage, &importPage, &finderPage, &fxPage };
         for (auto* pg : pages) addChildComponent (pg);
-        importPage.onSentToSampler = [this] { showPage (1); };
+        importPage.onSentToSampler = [this] { showPage (pSampler); };
+        finderPage.onImport = [this] (const juce::File& f) { showPage (pImport); importPage.load (f); };
+        for (auto* c : std::initializer_list<juce::Component*> { &scaleOn, &scaleRoot, &scaleType, &scaleMode }) addAndMakeVisible (c);
 
         // ---- header
         title.setText ("ECHOFORM", juce::dontSendNotification);
@@ -404,6 +869,7 @@ public:
         proc.onPresetLoaded = [this] { syncPresetBox(); };
         showPage (0);
         syncPresetBox();
+        keyboard.checkScale();
     }
     ~Content() override { proc.onPresetLoaded = nullptr; }
 
@@ -474,8 +940,11 @@ public:
     {
         g.fillAll (Colours::bg);
         g.setColour (Colours::panel); g.fillRect (0, 0, getWidth(), 56);
-        const juce::Colour cols[] = { Colours::synth, Colours::sampler, Colours::import, Colours::fx };
+        const juce::Colour cols[] = { Colours::synth, Colours::sampler, Colours::sampler, Colours::import, Colours::fx, Colours::fx };
         g.setColour (cols[current]); g.fillRect (0, 55, getWidth(), 2);
+        g.setColour (Colours::panel); g.fillRect (scaleStrip);
+        g.setColour (Colours::dim); g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+        g.drawText (T ("Klaviatur"), scaleStrip.getX() + 12, scaleStrip.getY(), 80, scaleStrip.getHeight(), juce::Justification::centredLeft);
         g.setColour (Colours::dim); g.setFont (juce::FontOptions (11.0f));
         g.drawText (T ("Synth · Sampler · Klang-Import"), 16, 36, 220, 14, juce::Justification::left);
     }
@@ -499,6 +968,16 @@ public:
         keyboard.setBounds (r.removeFromBottom (76));
         keyboard.setLowestVisibleKey (24);
         keyboard.setKeyWidth ((float) keyboard.getWidth() / 49.0f);
+        scaleStrip = r.removeFromBottom (34);
+        {
+            // compact one-line controls (labels hidden by height)
+            auto sr = scaleStrip.reduced (8, 3).withTrimmedLeft (80);
+            for (auto* c : { &scaleOn, &scaleRoot, &scaleType, &scaleMode }) c->compact = true;
+            scaleOn.setBounds (sr.removeFromLeft (110)); sr.removeFromLeft (8);
+            scaleRoot.setBounds (sr.removeFromLeft (80)); sr.removeFromLeft (8);
+            scaleType.setBounds (sr.removeFromLeft (170)); sr.removeFromLeft (8);
+            scaleMode.setBounds (sr.removeFromLeft (200));
+        }
         r.removeFromBottom (6);
         auto tabRow = r.removeFromTop (40).reduced (8, 6);
         for (auto* b : tabs) { b->setBounds (tabRow.removeFromLeft (150)); tabRow.removeFromLeft (6); }
@@ -509,12 +988,21 @@ public:
     void poll()
     {
         meter.setLevel (proc.outputLevel.load());
-        if (current == 1) samplerPage.poll();
+        keyboard.checkScale();
+        if (current == pSampler) samplerPage.poll();
+        if (current == pBass) bassPage.poll();
         importPage.poll();
     }
 
     EchoformProcessor& proc;
-    SynthPage synthPage; SamplerPage samplerPage; ImportPage importPage; FxPage fxPage;
+    bool shouldDropFilesWhenDraggedExternally (const juce::DragAndDropTarget::SourceDetails& d, juce::StringArray& files, bool& canMove) override
+    {
+        if (d.description != "echoform-samples") return false;
+        files = finderPage.selectedFiles(); canMove = false;
+        return ! files.isEmpty();
+    }
+
+    SynthPage synthPage; BassPage bassPage; SamplerPage samplerPage; ImportPage importPage; SampleFinderPage finderPage; FxPage fxPage;
     std::vector<juce::Component*> pages;
     juce::OwnedArray<juce::TextButton> tabs;
     int current = 0;
@@ -524,7 +1012,9 @@ public:
     juce::Slider mutateAmount;
     juce::TextButton mutateButton { T ("Mutieren") }, randomButton { T ("Zufall") }, undoButton { T ("Zurück") };
     LevelMeter meter;
-    juce::MidiKeyboardComponent keyboard;
+    ScaleKeyboard keyboard;
+    ParamControl scaleOn, scaleRoot, scaleType, scaleMode;
+    juce::Rectangle<int> scaleStrip;
     juce::Array<juce::File> userFiles;
     std::unique_ptr<juce::FileChooser> chooser;
 };
@@ -574,6 +1064,7 @@ bool EchoformEditor::isInterestedInFileDrag (const juce::StringArray& files)
 void EchoformEditor::filesDropped (const juce::StringArray& files, int, int)
 {
     juce::File f (files[0]);
-    if (content->current == 1) content->samplerPage.load (f);
-    else { content->showPage (2); content->importPage.load (f); }
+    if (content->current == Content::pSampler) content->samplerPage.load (f);
+    else if (content->current == Content::pBass) { juce::String err; proc.loadKickFile (f, err); }
+    else { content->showPage (Content::pImport); content->importPage.load (f); }
 }

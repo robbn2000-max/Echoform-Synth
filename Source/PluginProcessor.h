@@ -8,6 +8,8 @@
 #include "Effects.h"
 #include "SoundMatcher.h"
 #include "Presets.h"
+#include "BassEngine.h"
+#include "Sidechain.h"
 #include <unordered_map>
 
 class EchoformProcessor : public juce::AudioProcessor, private juce::Timer
@@ -60,6 +62,11 @@ public:
     ef::SoundMatcher& getMatcher() { return matcher; }
     void applyMatchResult (int index);
     void previewReference();
+    bool previewFile (const juce::File& f);
+    bool loadKickFile (const juce::File& f, juce::String& error);
+    ef::SampleData::Ptr getKickSample() const { return kickSample; }
+    float getDuckReduction() const { return duckDisplay.load(); }
+    bool isSidechainConnected() const;
     void stopPreview() { previewPos.store (-1); }
     bool isPreviewing() const { return previewPos.load() >= 0; }
 
@@ -70,6 +77,7 @@ public:
     void mutate (float amount);
     void randomize();
     void resetSynthToDefaults();
+    void applyBassPreset (int index);
     bool saveUserPreset (const juce::File& f);
     bool loadUserPreset (const juce::File& f);
     static juce::File userPresetFolder();
@@ -84,6 +92,18 @@ private:
     std::map<juce::String, float> synthValues() const;
 
     std::unordered_map<std::string, std::atomic<float>*> raw;
+    ef::BassEngine bass;
+    ef::Ducker ducker;
+    juce::AudioBuffer<float> synthBuf, smpBuf, bassBuf, scBuf;
+    std::vector<float> gains;
+    std::vector<int> triggers;
+    int noteMap[17][128];
+    std::atomic<float> duckDisplay { 0.0f };
+    ef::SampleData::Ptr kickSample, pendingKick;
+    bool kickPending = false;
+    static ef::SampleData::Ptr makeSample (const juce::AudioBuffer<float>& audio, double sr, const juce::String& name, const juce::String& path);
+    static void writeSampleTree (juce::ValueTree& parent, const char* tag, const ef::SampleData* s);
+    ef::SampleData::Ptr readSampleTree (const juce::ValueTree& t);
     ef::SynthEngine synth;
     ef::SamplerEngine sampler;
     ef::FxChain fx;
@@ -104,7 +124,7 @@ private:
     std::atomic<int> previewPos { -1 };
     juce::SpinLock previewLock;
     std::vector<float> previewBuf;
-    double previewStep = 1.0, previewFrac = 0;
+    double previewStep = 1.0, previewFrac = 0, previewRate = 44100.0;
     std::vector<std::vector<float>> undoStack;
     juce::Random random;
 

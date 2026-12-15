@@ -42,6 +42,7 @@ public:
     void paint (juce::Graphics&) override;
     const ParamDef& def;
     bool isWide() const { return def.type == PType::Choice; }
+    bool compact = false;   // no label, control fills the bounds
 
 private:
     void updateValueText();

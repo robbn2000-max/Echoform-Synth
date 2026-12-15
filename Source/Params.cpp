@@ -17,6 +17,10 @@ const std::vector<GroupDef>& groupDefs()
         { "smp",     "Sampler" },
         { "grain",   "Sampler Granular" },
         { "smpfx",   "Sampler Verfremdung" },
+        { "bass",    "Bass-Labor" },
+        { "kick",    "Bass-Labor Kick" },
+        { "sc",      "Sidechain" },
+        { "scale",   "Tonart" },
         { "fx",      "Effekte" },
     };
     return g;
@@ -116,6 +120,54 @@ const std::vector<ParamDef>& paramDefs()
         { "smpFltMode","Sampler Filter Typ","Filter",  "smpfx", P::Choice, 0, 2, 0, 0, "Tiefpass|Bandpass|Hochpass", "", false },
         { "smpCutoff", "Sampler Cutoff",   "Cutoff",   "smpfx", P::Float, 20, 20000, 20000, 800, nullptr, "Hz", false },
         { "smpReso",   "Sampler Resonanz", "Resonanz", "smpfx", P::Float, 0, 1, 0.1f, 0, nullptr, "", false },
+        // ---------------- Bass lab
+        { "bassOn",     "Bass An",              "Bass",      "bass", P::Bool, 0, 1, 0, 0, nullptr, "", false },
+        { "bassMode",   "Bass Modus",           "Modus",     "bass", P::Choice, 0, 2, 1, 0, "Sub|808|Reese", "", false },
+        { "bassOct",    "Bass Oktave",          "Oktave",    "bass", P::Int, -2, 2, 0, 0, nullptr, "", false },
+        { "bassShape",  "Bass Wellenform",      "Form",      "bass", P::Float, 0, 1, 0.1f, 0, nullptr, "", false },
+        { "bassDrop",   "808 Pitch-Drop",       "Drop",      "bass", P::Float, 0, 24, 5, 0, nullptr, "st", false },
+        { "bassDropTime","808 Drop-Zeit",       "Drop-Zeit", "bass", P::Float, 0.005f, 0.6f, 0.06f, 0.08f, nullptr, "s", false },
+        { "bassA",      "Bass Attack",          "Attack",    "bass", P::Float, 0.001f, 2, 0.002f, 0.05f, nullptr, "s", false },
+        { "bassDecay",  "Bass Decay",           "Decay",     "bass", P::Float, 0.05f, 10, 1.6f, 1.0f, nullptr, "s", false },
+        { "bassS",      "Bass Sustain",         "Sustain",   "bass", P::Float, 0, 1, 0.0f, 0, nullptr, "", false },
+        { "bassR",      "Bass Release",         "Release",   "bass", P::Float, 0.005f, 4, 0.15f, 0.3f, nullptr, "s", false },
+        { "reeseDetune","Reese Verstimmung",    "Detune",    "bass", P::Float, 0, 1, 0.35f, 0, nullptr, "", false },
+        { "reeseWidth", "Reese Stereo-Breite",  "Breite",    "bass", P::Float, 0, 1, 0.5f, 0, nullptr, "", false },
+        { "reeseMove",  "Reese Bewegung",       "Bewegung",  "bass", P::Float, 0, 1, 0.3f, 0, nullptr, "", false },
+        { "bassCutoff", "Bass Cutoff",          "Cutoff",    "bass", P::Float, 20, 20000, 2500, 600, nullptr, "Hz", false },
+        { "bassReso",   "Bass Resonanz",        "Resonanz",  "bass", P::Float, 0, 1, 0.15f, 0, nullptr, "", false },
+        { "bassFltEnv", "Bass Filter-H\xc3\xbcllkurve", "Filt-Env", "bass", P::Float, -1, 1, 0.0f, 0, nullptr, "", false },
+        { "bassDistType","Bass Verzerrung Typ", "Verzerrung","bass", P::Choice, 0, 3, 0, 0, "Warm|Hart|Fold|Bitcrush", "", false },
+        { "bassDrive",  "Bass Verzerrung",      "Drive",     "bass", P::Float, 0, 1, 0.2f, 0, nullptr, "", false },
+        { "bassGlide",  "Bass Glide",           "Glide",     "bass", P::Float, 0, 1, 0.05f, 0.15f, nullptr, "s", false },
+        { "bassMono",   "Bass Mono/Legato",     "Mono",      "bass", P::Bool, 0, 1, 1, 0, nullptr, "", false },
+        { "bassChan",   "Bass MIDI-Kanal",      "Kanal",     "bass", P::Choice, 0, 16, 0, 0, kChan, "", false },
+        { "bassKeyLow", "Bass Tastatur von",    "Von",       "bass", P::Int, 0, 127, 0, 0, nullptr, "", false },
+        { "bassKeyHigh","Bass Tastatur bis",    "Bis",       "bass", P::Int, 0, 127, 127, 0, nullptr, "", false },
+        { "bassLevel",  "Bass Lautst\xc3\xa4rke", "Pegel",  "bass", P::Float, -48, 6, -6, 0, nullptr, "dB", false },
+        { "kickOn",     "Kick An",              "Kick",      "kick", P::Bool, 0, 1, 1, 0, nullptr, "", false },
+        { "kickSource", "Kick Quelle",          "Quelle",    "kick", P::Choice, 0, 1, 0, 0, "Synth-Kick|Sample", "", false },
+        { "kickTone",   "Kick Grundton",        "Ton",       "kick", P::Float, 30, 120, 50, 0, nullptr, "Hz", false },
+        { "kickPunch",  "Kick Punch",           "Punch",     "kick", P::Float, 0, 1, 0.6f, 0, nullptr, "", false },
+        { "kickDecay",  "Kick Decay",           "Decay",     "kick", P::Float, 0.05f, 1.5f, 0.35f, 0.3f, nullptr, "s", false },
+        { "kickClick",  "Kick Klick",           "Klick",     "kick", P::Float, 0, 1, 0.3f, 0, nullptr, "", false },
+        { "kickTune",   "Kick-Sample Tuning",   "Tuning",    "kick", P::Int, -24, 24, 0, 0, nullptr, "st", false },
+        { "kickLevel",  "Kick Lautst\xc3\xa4rke", "Pegel", "kick", P::Float, -48, 6, -3, 0, nullptr, "dB", false },
+        { "bassOffset", "Bass-Einsatz nach Kick","Versatz",  "kick", P::Float, 0, 120, 0, 0, nullptr, "ms", false },
+        { "kickDuck",   "Bass weicht der Kick", "Ducking",   "kick", P::Float, 0, 1, 0.5f, 0, nullptr, "", false },
+        // ---------------- Sidechain
+        { "scSource",   "Sidechain Quelle",     "Quelle",    "sc", P::Choice, 0, 2, 0, 0, "Aus|Sidechain-Eingang|MIDI-Trigger", "", false },
+        { "scTarget",   "Sidechain Ziel",       "Ziel",      "sc", P::Choice, 0, 3, 0, 0, "Alles|Synth|Sampler|Bass-Labor", "", false },
+        { "scAmount",   "Sidechain Tiefe",      "Tiefe",     "sc", P::Float, 0, 1, 0.7f, 0, nullptr, "", false },
+        { "scThreshold","Sidechain Schwelle",   "Schwelle",  "sc", P::Float, -60, 0, -24, 0, nullptr, "dB", false },
+        { "scAttack",   "Sidechain Attack",     "Attack",    "sc", P::Float, 0.1f, 50, 2, 5, nullptr, "ms", false },
+        { "scRelease",  "Sidechain Release",    "Release",   "sc", P::Float, 10, 1000, 180, 150, nullptr, "ms", false },
+        { "scChan",     "Sidechain MIDI-Kanal", "Trigger-Kanal","sc", P::Choice, 0, 15, 15, 0, "1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16", "", false },
+        // ---------------- Scale lock
+        { "scaleOn",   "Tonart-Sperre",        "Tonart",    "scale", P::Bool, 0, 1, 0, 0, nullptr, "", false },
+        { "scaleRoot", "Tonart Grundton",      "Grundton",  "scale", P::Choice, 0, 11, 0, 0, "C|C#|D|D#|E|F|F#|G|G#|A|A#|H", "", false },
+        { "scaleType", "Tonart Skala",         "Skala",     "scale", P::Choice, 0, 10, 1, 0, "Dur|Moll|Harmonisch Moll|Melodisch Moll|Dorisch|Phrygisch|Lydisch|Mixolydisch|Pentatonik Dur|Pentatonik Moll|Blues", "", false },
+        { "scaleMode", "Tonart fremde T\xc3\xb6ne", "Fremde T\xc3\xb6ne", "scale", P::Choice, 0, 1, 0, 0, "Stumm|Auf Tonart einrasten", "", false },
         // ---------------- FX
         { "chorusMix", "Chorus Mix",       "Mix",      "fx", P::Float, 0, 1, 0, 0, nullptr, "", false },
         { "chorusRate","Chorus Rate",      "Rate",     "fx", P::Float, 0.05f, 5, 0.6f, 1, nullptr, "Hz", false },
@@ -132,6 +184,18 @@ const std::vector<ParamDef>& paramDefs()
         { "master",    "Master",           "Master",   "fx", P::Float, -48, 6, 0, 0, nullptr, "dB", false },
     };
     return d;
+}
+
+const std::vector<const char*>& quickAccessIds()
+{
+    static const std::vector<const char*> q {
+        "cutoff", "reso", "fltEnv", "fltDrive", "oscAWave", "oscMix", "fmAmount", "synthLevel",       // Klang
+        "ampA", "ampD", "ampS", "ampR", "modD", "pitchEnv", "lfoRate", "lfoPitch",                   // Huellkurven
+        "bassMode", "bassDecay", "bassDrop", "bassDrive", "bassCutoff", "reeseDetune", "kickPunch", "bassLevel", // Bass
+        "smpMode", "grainPos", "grainScan", "grainSize", "smpCrush", "smpCutoff", "smpR", "smpLevel", // Sampler
+        "chorusMix", "delayMix", "delayFb", "reverbMix", "reverbSize", "scAmount", "scRelease", "master" // Effekte
+    };
+    return q;
 }
 
 const ParamDef* findDef (const juce::String& id)
@@ -191,12 +255,25 @@ static juce::String noteName (int n) { return juce::MidiMessage::getMidiNoteName
 juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
 {
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
-    for (auto& g : groupDefs())
+    // Quick-access pages first: hosts and controllers such as Komplete Kontrol map
+    // parameters in this order, eight per page.
+    const auto& quick = quickAccessIds();
+    for (int pass = 0; pass <= (int) groupDefs().size(); ++pass)
     {
+        const bool isQuick = pass == 0;
+        const GroupDef g = isQuick ? GroupDef { "quick", "Schnellzugriff" } : groupDefs()[(size_t) pass - 1];
         auto group = std::make_unique<juce::AudioProcessorParameterGroup> (g.id, juce::String::fromUTF8 (g.name), " | ");
-        for (auto& d : paramDefs())
+        std::vector<const ParamDef*> list;
+        if (isQuick) { for (auto* id : quick) list.push_back (findDef (id)); }
+        else for (auto& d : paramDefs())
         {
             if (juce::String (d.group) != g.id) continue;
+            if (std::find_if (quick.begin(), quick.end(), [&d] (const char* q) { return juce::String (q) == d.id; }) != quick.end()) continue;
+            list.push_back (&d);
+        }
+        for (auto* dptr : list)
+        {
+            const ParamDef& d = *dptr;
             juce::ParameterID pid { d.id, 1 };
             auto name = juce::String::fromUTF8 (d.name);
             const ParamDef* dp = &d;
@@ -276,6 +353,58 @@ FxParams makeFxParams (const ValueGetter& g)
     p.reverbMix = g ("reverbMix"); p.reverbSize = g ("reverbSize"); p.reverbDamp = g ("reverbDamp");
     p.master = g ("master");
     return p;
+}
+
+BassParams makeBassParams (const ValueGetter& g)
+{
+    BassParams p;
+    p.on = g ("bassOn") > 0.5f; p.mode = (int) g ("bassMode"); p.oct = (int) g ("bassOct"); p.shape = g ("bassShape");
+    p.drop = g ("bassDrop"); p.dropTime = g ("bassDropTime"); p.a = g ("bassA"); p.decay = g ("bassDecay"); p.s = g ("bassS"); p.r = g ("bassR");
+    p.detune = g ("reeseDetune"); p.width = g ("reeseWidth"); p.move = g ("reeseMove");
+    p.cutoff = g ("bassCutoff"); p.reso = g ("bassReso"); p.fltEnv = g ("bassFltEnv"); p.distType = (int) g ("bassDistType"); p.drive = g ("bassDrive");
+    p.glide = g ("bassGlide"); p.mono = g ("bassMono") > 0.5f; p.channel = (int) g ("bassChan");
+    p.keyLow = (int) g ("bassKeyLow"); p.keyHigh = (int) g ("bassKeyHigh"); p.level = g ("bassLevel");
+    p.kickOn = g ("kickOn") > 0.5f; p.kickSource = (int) g ("kickSource"); p.kickTone = g ("kickTone"); p.kickPunch = g ("kickPunch");
+    p.kickDecay = g ("kickDecay"); p.kickClick = g ("kickClick"); p.kickTune = (int) g ("kickTune"); p.kickLevel = g ("kickLevel");
+    p.offsetMs = g ("bassOffset"); p.duck = g ("kickDuck");
+    return p;
+}
+
+SidechainParams makeSidechainParams (const ValueGetter& g)
+{
+    SidechainParams p;
+    p.source = (int) g ("scSource"); p.target = (int) g ("scTarget"); p.midiChannel = (int) g ("scChan") + 1;
+    p.amount = g ("scAmount"); p.threshold = g ("scThreshold"); p.attackMs = g ("scAttack"); p.releaseMs = g ("scRelease");
+    return p;
+}
+
+bool scaleContains (int root, int type, int note)
+{
+    static const int masks[] = {
+        0b101010110101, // major (bit i = semitone i, read from LSB)
+        0b010110101101, // natural minor
+        0b100110101101, // harmonic minor
+        0b101010101101, // melodic minor
+        0b011010101101, // dorian
+        0b010110101011, // phrygian
+        0b101011010101, // lydian
+        0b011010110101, // mixolydian
+        0b001010010101, // major pentatonic
+        0b010010101001, // minor pentatonic
+        0b010011101001, // blues
+    };
+    const int pc = ((note - root) % 12 + 12) % 12;
+    return (masks[juce::jlimit (0, 10, type)] >> pc) & 1;
+}
+
+int scaleSnap (int root, int type, int note)
+{
+    for (int d = 0; d < 7; ++d)
+    {
+        if (note - d >= 0 && scaleContains (root, type, note - d)) return note - d;
+        if (note + d <= 127 && scaleContains (root, type, note + d)) return note + d;
+    }
+    return note;
 }
 
 double divisionToBeats (int div)

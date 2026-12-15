@@ -27,6 +27,7 @@ struct GroupDef { const char* id; const char* name; };
 const std::vector<ParamDef>& paramDefs();
 const std::vector<GroupDef>& groupDefs();
 const ParamDef* findDef (const juce::String& id);
+const std::vector<const char*>& quickAccessIds();
 juce::NormalisableRange<float> rangeFor (const ParamDef& d);
 juce::StringArray choicesFor (const ParamDef& d);
 juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
@@ -87,6 +88,28 @@ struct FxParams
 };
 
 FxParams makeFxParams (const ValueGetter& get);
+
+// ---------------------------------------------------------------- bass lab
+struct BassParams
+{
+    bool on = false; int mode = 1, oct = 0; float shape = 0.1f, drop = 5, dropTime = 0.06f;
+    float a = 0.002f, decay = 1.6f, s = 0, r = 0.15f;
+    float detune = 0.35f, width = 0.5f, move = 0.3f;
+    float cutoff = 2500, reso = 0.15f, fltEnv = 0; int distType = 0; float drive = 0.2f;
+    float glide = 0.05f; bool mono = true; int channel = 0, keyLow = 0, keyHigh = 127; float level = -6;
+    bool kickOn = true; int kickSource = 0; float kickTone = 50, kickPunch = 0.6f, kickDecay = 0.35f, kickClick = 0.3f;
+    int kickTune = 0; float kickLevel = -3, offsetMs = 0, duck = 0.5f;
+};
+BassParams makeBassParams (const ValueGetter& get);
+
+struct SidechainParams
+{
+    int source = 0, target = 0, midiChannel = 16; float amount = 0.7f, threshold = -24, attackMs = 2, releaseMs = 180;
+};
+SidechainParams makeSidechainParams (const ValueGetter& get);
+
+bool scaleContains (int root, int type, int note);
+int scaleSnap (int root, int type, int note);   // nearest note inside the scale (prefers below)
 
 double divisionToBeats (int div);
 juce::StringArray divisionNames();

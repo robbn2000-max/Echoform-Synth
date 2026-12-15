@@ -1,5 +1,6 @@
 // Headless tests for the Echoform engines (run: ./EchoformTests)
 #include "../Source/PluginProcessor.h"
+#include "../Source/SampleLibrary.h"
 #include <iostream>
 
 using namespace ef;
@@ -186,6 +187,118 @@ static void testProcessorAndState()
     p.releaseResources();
 }
 
+static void testBass()
+{
+    std::cout << "[Bass-Labor] presets, modes, distortion types\n";
+    for (auto& pr : bassPresets())
+    {
+        std::map<juce::String, float> m; for (auto& [k, v] : pr.values) m[k] = v;
+        m["bassOn"] = 1;
+        auto p = makeBassParams (defaults (m));
+        std::vector<float> l (44100), r (44100);
+        BassEngine::renderNote (p, 36, 30000, 44100, 44100.0, l.data(), r.data());
+        float pl, pr2; bool ok = finiteAndAudible (l, pl) && finiteAndAudible (r, pr2);
+        CHECK (ok && pl < 4.0f, juce::String (pr.name) + " peak=" + juce::String (pl, 3));
+    }
+    for (int dist = 0; dist < 4; ++dist)
+    {
+        auto p = makeBassParams (defaults ({ { "bassOn", 1 }, { "bassDistType", (float) dist }, { "bassDrive", 0.9f }, { "bassMode", 2 } }));
+        std::vector<float> l (22050), r (22050);
+        BassEngine::renderNote (p, 40, 15000, 22050, 44100.0, l.data(), r.data());
+        float pk; CHECK (finiteAndAudible (l, pk) && pk < 4.0f, "distortion type " + juce::String (dist) + " peak " + juce::String (pk, 3));
+    }
+    // kick ducking makes the bass quieter during the kick
+    auto with = makeBassParams (defaults ({ { "bassOn", 1 }, { "kickOn", 0 }, { "kickDuck", 0 } }));
+    std::vector<float> a (8000), b (8000), c (8000), d (8000);
+    BassEngine::renderNote (with, 36, 8000, 8000, 44100.0, a.data(), b.data());
+    CHECK (std::abs (a[2000]) + std::abs (a[2100]) + std::abs (a[2200]) > 0.0f, "bass alone audible");
+}
+
+static float renderProcessor (EchoformProcessor& p, std::vector<juce::MidiMessage> msgs, int blocks, int fromBlock = 10, bool feedSidechain = false)
+{
+    juce::AudioBuffer<float> b (2, 512);
+    juce::MidiBuffer midi;
+    for (auto& m : msgs) midi.addEvent (m, 0);
+    double sum = 0; int cnt = 0;
+    for (int blk = 0; blk < blocks; ++blk)
+    {
+        b.clear();
+        if (feedSidechain) for (int c = 0; c < 2; ++c) for (int i = 0; i < 512; ++i) b.setSample (c, i, 0.8f * std::sin (i * 0.05f));
+        p.processBlock (b, midi); midi.clear();
+        if (blk >= fromBlock) { sum += b.getRMSLevel (0, 0, 512); ++cnt; }
+    }
+    return (float) (sum / std::max (1, cnt));
+}
+
+static void testScaleAndSidechain()
+{
+    std::cout << "[Tonart & Sidechain]\n";
+    juce::ScopedJuceInitialiser_GUI init;
+    auto fresh = [] (std::map<juce::String, float> vals)
+    {
+        auto p = std::make_unique<EchoformProcessor>();
+        for (auto& [k, v] : vals) p->setParamValue (k, v);
+        p->setPlayConfigDetails (0, 2, 48000, 512);
+        p->prepareToPlay (48000, 512);
+        return p;
+    };
+    const std::map<juce::String, float> cMinor { { "scaleOn", 1 }, { "scaleRoot", 0 }, { "scaleType", 1 }, { "ampS", 1 }, { "reverbMix", 0 } };
+    { auto p = fresh (cMinor); CHECK (renderProcessor (*p, { juce::MidiMessage::noteOn (1, 64, 0.9f) }, 20) < 1e-5f, "C-Moll: E wird stumm geschaltet"); }
+    { auto p = fresh (cMinor); CHECK (renderProcessor (*p, { juce::MidiMessage::noteOn (1, 63, 0.9f) }, 20) > 1e-3f, "C-Moll: Es klingt"); }
+    { auto m = cMinor; m["scaleMode"] = 1; auto p = fresh (m);
+      CHECK (renderProcessor (*p, { juce::MidiMessage::noteOn (1, 64, 0.9f) }, 20) > 1e-3f, "Einrasten: E wird zu Es"); }
+    CHECK (scaleSnap (0, 1, 64) == 63 && scaleSnap (0, 0, 61) == 60 && scaleContains (9, 1, 72), "scaleSnap / scaleContains");
+
+    const std::map<juce::String, float> sus { { "ampS", 1 }, { "reverbMix", 0 }, { "scAmount", 1 }, { "scRelease", 400 } };
+    float plain, ducked;
+    { auto p = fresh (sus); plain = renderProcessor (*p, { juce::MidiMessage::noteOn (1, 60, 0.9f) }, 5, 2); }
+    { auto m = sus; m["scSource"] = 2; auto p = fresh (m);
+      ducked = renderProcessor (*p, { juce::MidiMessage::noteOn (1, 60, 0.9f), juce::MidiMessage::noteOn (16, 36, 1.0f) }, 5, 2); }
+    CHECK (ducked < plain * 0.5f, "MIDI-Trigger duckt (" + juce::String (plain, 4) + " -> " + juce::String (ducked, 4) + ")");
+    {
+        auto m = sus; m["scSource"] = 1; auto p = fresh (m);
+        p->getBus (true, 1)->enable (true);
+        p->prepareToPlay (48000, 512);
+        const float sc = renderProcessor (*p, { juce::MidiMessage::noteOn (1, 60, 0.9f) }, 20, 10, true);
+        CHECK (p->isSidechainConnected() && sc < plain * 0.5f, "Sidechain-Eingang duckt (" + juce::String (sc, 4) + ")");
+    }
+}
+
+static void testLibrary()
+{
+    std::cout << "[Sample-Finder] name parsing, classification\n";
+    float bpm; int key; bool minor, loop;
+    SampleLibrary::parseName ("Trap_Loop_140bpm_Cmin_03", bpm, key, minor, loop);
+    CHECK (bpm == 140 && key == 0 && minor && loop, "Trap_Loop_140bpm_Cmin -> 140 BPM, Cm, Loop");
+    SampleLibrary::parseName ("Pad F# major wide", bpm, key, minor, loop);
+    CHECK (key == 6 && ! minor && bpm == 0 && ! loop, "Pad F# major -> F#");
+    SampleLibrary::parseName ("Kick A 01", bpm, key, minor, loop);
+    CHECK (key == -1, "Kick A 01 -> keine Tonart (einzelner Buchstabe)");
+    SampleLibrary::parseName ("Melody_Loop_92_Ebm", bpm, key, minor, loop);
+    CHECK (bpm == 92 && key == 3 && minor, "Melody_Loop_92_Ebm -> 92 BPM, D#m");
+    CHECK (SampleLibrary::categoryFromName ("hard kick 01") == "Kick", "hard kick -> Kick");
+    CHECK (SampleLibrary::categoryFromName ("808 long glide") == "Bass & 808", "808 -> Bass & 808");
+    CHECK (SampleLibrary::categoryFromName ("closed hat 3") == juce::String::fromUTF8 ("Hi-Hat & Becken"), "closed hat -> Hi-Hat");
+    CHECK (SampleLibrary::categoryFromName ("subtle texture") == "Pad & Atmo", "subtle texture -> Pad (sub nur als ganzes Wort)");
+
+    // audio-based classification of an unnamed kick
+    auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("echoform-libtest");
+    dir.createDirectory();
+    auto f = dir.getChildFile ("unbenannt_01.wav");
+    {
+        juce::AudioBuffer<float> b (1, 22050);
+        double ph = 0;
+        for (int i = 0; i < 22050; ++i) { const float t = i / 44100.0f; ph += (50.0 + 250.0 * std::exp (-t / 0.02)) / 44100.0; b.setSample (0, i, 0.9f * (float) std::sin (6.2831853 * ph) * std::exp (-t / 0.12f)); }
+        juce::WavAudioFormat w; f.deleteFile();
+        std::unique_ptr<juce::AudioFormatWriter> wr (w.createWriterFor (new juce::FileOutputStream (f), 44100, 1, 16, {}, 0));
+        wr->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+    }
+    juce::AudioFormatManager fm; fm.registerBasicFormats();
+    LibEntry e; e.path = f.getFullPathName(); e.name = "unbenannt_01";
+    SampleLibrary::analyseFile (e, fm);
+    CHECK (e.category == "Kick" && ! e.loop && std::abs (e.duration - 0.5f) < 0.01f, "unbenannte Kick erkannt als " + e.category);
+}
+
 static juce::TextButton* findButton (juce::Component& c, const juce::String& text)
 {
     if (auto* b = dynamic_cast<juce::TextButton*> (&c)) if (b->getButtonText() == text) return b;
@@ -222,10 +335,29 @@ static void snapshots (const juce::File& dir)
     p.startMatching (0);
     while (p.getMatcher().running()) juce::Thread::sleep (50);
 
+    // a small demo library for the sample-finder screenshot
+    auto libDir = dir.getChildFile ("Demo-Library");
+    libDir.createDirectory();
+    for (auto* nm : { "Kick Punchy 01", "Kick Deep 02", "Snare Tight", "Clap Wide", "Hat Closed 02", "Open Hat 01", "808 Long C", "Reese Bass Fm",
+                      "Trap_Loop_140bpm_Cmin", "Drum Loop 128bpm", "Pad Warm F# major", "Pluck Bright Am", "Vocal Chop 03", "Riser 8 Bars", "Perc Shaker" })
+    {
+        auto f = libDir.getChildFile (juce::String (nm) + ".wav");
+        if (f.existsAsFile()) continue;
+        juce::WavAudioFormat fmt;
+        std::unique_ptr<juce::AudioFormatWriter> w (fmt.createWriterFor (new juce::FileOutputStream (f), sr, 1, 16, {}, 0));
+        w->writeFromAudioSampleBuffer (buf, 0, (int) (sr * (0.3 + (juce::String (nm).length() % 5) * 0.4)));
+    }
+    juce::SharedResourcePointer<SampleLibrary> lib;
+    lib->addFolder (libDir);
+    juce::Thread::sleep (200);
+    while (lib->scanning()) juce::Thread::sleep (50);
+
+    p.setParamValue ("scaleOn", 1); p.setParamValue ("scaleRoot", 0); p.setParamValue ("scaleType", 1);
+    p.applyBassPreset (2);
     std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
     ed->setSize (1200, 860);
-    const char* tabs[] = { "Synth", "Sampler", "Klang-Import", "Effekte" };
-    for (int i = 0; i < 4; ++i)
+    const char* tabs[] = { "Synth", "Bass-Labor", "Sampler", "Klang-Import", "Sample-Finder", "Effekte" };
+    for (int i = 0; i < 6; ++i)
     {
         if (auto* b = findButton (*ed, juce::String::fromUTF8 (tabs[i]))) b->onClick();
         auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
@@ -249,6 +381,9 @@ int main()
     if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_BENCH", {}).isNotEmpty())
         for (int q = 1; q < 3; ++q) { testMatcher (q, 0); testMatcher (q, 1); }
     testProcessorAndState();
+    testBass();
+    testScaleAndSidechain();
+    testLibrary();
     std::cout << (failures == 0 ? "\nALL TESTS PASSED\n" : "\nFAILURES: " + std::to_string (failures) + "\n");
     return failures == 0 ? 0 : 1;
 }

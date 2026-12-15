@@ -1,0 +1,60 @@
+#pragma once
+#include <juce_audio_basics/juce_audio_basics.h>
+#include "Params.h"
+#include "DspCommon.h"
+#include "SamplerEngine.h"
+
+namespace ef
+{
+class BassVoice
+{
+public:
+    void prepare (double sampleRate) { sr = sampleRate; }
+    void start (int note, float vel, float fromPitch, const BassParams& p, uint32_t seed);
+    void glideTo (int n) { note = n; targetPitch = (float) n; }
+    void release() { amp.noteOff(); held = false; }
+    void kill() { amp.reset(); active = false; kickActive = false; }
+    bool isActive() const { return active; }
+    void render (float* l, float* r, int n, const BassParams& p, const SampleData* kickSample, float* kickOutL, float* kickOutR);
+
+    int note = 36; bool held = false, sustained = false; uint64_t age = 0; float currentPitch = 36;
+
+private:
+    double sr = 44100.0;
+    bool active = false, kickActive = false;
+    float targetPitch = 36, velocity = 1;
+    double ph[4] {}, subPh = 0, kickPh = 0, kickPos = 0;
+    int t = 0, kickT = 0, delaySamples = 0;
+    float movePh = 0, crushHold = 0; int crushCount = 0;
+    Adsr amp;
+    Svf fl, fr;
+    FastRandom rng;
+};
+
+class BassEngine
+{
+public:
+    static constexpr int maxVoices = 8;
+    void prepare (double sampleRate);
+    void setParams (const BassParams& p) { params = p; }
+    void setKickSample (SampleData::Ptr s) { for (auto& v : voices) v.kill(); kickSample = std::move (s); }
+    void handleMidi (const juce::MidiMessage& m);
+    void render (juce::AudioBuffer<float>& buffer, int start, int num);
+    void allNotesOff();
+    int activeVoiceCount() const;
+
+    // Offline render of one note (for tests)
+    static void renderNote (const BassParams& p, int note, int hold, int total, double sr, float* l, float* r);
+
+private:
+    BassParams params;
+    BassVoice voices[maxVoices];
+    SampleData::Ptr kickSample;
+    std::vector<int> held;
+    double sr = 44100.0;
+    uint64_t ageCounter = 0; uint32_t seed = 11;
+    float lastPitch = -1; bool sustainPedal = false;
+    juce::AudioBuffer<float> scratch;
+    juce::SmoothedValue<float> gain, kickGain;
+};
+} // namespace ef
