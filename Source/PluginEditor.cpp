@@ -57,13 +57,11 @@ public:
         auto r = getLocalBounds().toFloat();
         Theme::metalPanel (g, r, Colours::panel);
         Theme::labelPlate (g, { 16.0f, 6.0f, r.getWidth() - 40.0f, 19.0f }, title, accent);
-        // the text sits on a paper note fixed to the plate
-        auto note = r.reduced (10).withTrimmedTop (22).withTrimmedBottom (4);
-        g.setColour (Colours::ink.withAlpha (0.5f)); g.fillRect (note.translated (2, 2));
-        g.setColour (juce::Colour (0xffe4dbbd)); g.fillRect (note);
-        g.setColour (juce::Colour (0xffcfc5a3)); g.fillRect (note.withTop (note.getBottom() - 3));
-        g.setColour (juce::Colour (0xff2b3331)); g.setFont (juce::FontOptions (12.5f));
-        g.drawFittedText (body, note.toNearestInt().reduced (8, 6), juce::Justification::topLeft, 14, 1.0f);
+        // the text runs on a small terminal screen built into the console
+        auto glass = Theme::crt (g, r.reduced (6).withTrimmedTop (22).withTrimmedBottom (0));
+        g.setColour (juce::Colour (0xffd9f3ee)); g.setFont (juce::FontOptions (12.5f));
+        g.drawFittedText (body, glass.toNearestInt().reduced (9, 6), juce::Justification::topLeft, 14, 1.0f);
+        Theme::crtOverlay (g, glass);
     }
     juce::String title, body; juce::Colour accent;
 };
@@ -71,23 +69,47 @@ public:
 class LevelMeter : public juce::Component
 {
 public:
-    void setLevel (float l) { const float v = juce::jlimit (0.0f, 1.2f, l); if (std::abs (v - level) > 0.005f) { level = v; repaint(); } }
+    void setLevel (float l)
+    {
+        const float db = juce::Decibels::gainToDecibels (juce::jlimit (0.0f, 1.2f, l), -60.0f);
+        const float target = juce::jlimit (0.0f, 1.0f, (db + 40.0f) / 43.0f);
+        needle += (target - needle) * (target > needle ? 0.6f : 0.25f);   // ballistics
+        peak = db > -0.5f ? 8 : std::max (0, peak - 1);
+        if (std::abs (needle - shown) > 0.003f || peak != shownPeak) { shown = needle; shownPeak = peak; repaint(); }
+    }
     void paint (juce::Graphics& g) override
     {
         auto r = getLocalBounds().toFloat();
-        g.setColour (Colours::ink); g.fillRoundedRectangle (r, 2);
-        const float db = juce::Decibels::gainToDecibels (level, -60.0f);
-        const float lit = juce::jlimit (0.0f, 1.0f, (db + 60.0f) / 63.0f);
-        const int n = 14; const float sw = (r.getWidth() - 2) / n;
-        for (int i = 0; i < n; ++i)
+        g.setColour (Colours::ink); g.fillRoundedRectangle (r, 4);
+        auto bez = r.reduced (1.4f);
+        g.setColour (juce::Colour (0xff2a2c36)); g.fillRoundedRectangle (bez, 3);
+        auto face = bez.reduced (3.0f).withTrimmedRight (12);
+        juce::ColourGradient gr (Colours::amber.brighter (0.25f), face.getCentreX(), face.getBottom(), Colours::amber.darker (0.35f), face.getX(), face.getY(), true);
+        g.setGradientFill (gr); g.fillRoundedRectangle (face, 2);
+        const juce::Point<float> pivot (face.getCentreX(), face.getBottom() + face.getHeight() * 0.55f);
+        const float rad = face.getHeight() * 1.25f, a0 = -0.75f, a1 = 0.75f;
+        juce::Path arc; arc.addCentredArc (pivot.x, pivot.y, rad, rad, 0, a0, a1, true);
+        g.setColour (Colours::ink.withAlpha (0.8f)); g.strokePath (arc, juce::PathStrokeType (1.0f));
+        juce::Path red; red.addCentredArc (pivot.x, pivot.y, rad, rad, 0, a0 + (a1 - a0) * 40.0f / 43.0f, a1, true);
+        g.setColour (juce::Colour (0xffc8382e)); g.strokePath (red, juce::PathStrokeType (3.0f));
+        for (int i = 0; i <= 8; ++i)
         {
-            const bool on = (float) i / n < lit;
-            const auto c = i >= n - 2 ? Colours::sampler : (i >= n - 5 ? Colours::synth : Colours::phosphor);
-            g.setColour (on ? c : c.darker (0.9f).withSaturation (0.25f));
-            g.fillRect (r.getX() + 1 + i * sw + 0.8f, r.getY() + 1.5f, sw - 1.6f, r.getHeight() - 3);
+            const float a = a0 + (a1 - a0) * i / 8.0f;
+            g.setColour (Colours::ink.withAlpha (0.85f));
+            g.drawLine ({ pivot.getPointOnCircumference (rad, a), pivot.getPointOnCircumference (rad + (i % 2 ? 3.0f : 5.0f), a) }, 1.0f);
         }
+        g.setColour (Colours::ink.withAlpha (0.8f)); g.setFont (juce::FontOptions (8.0f, juce::Font::bold));
+        g.drawText ("VU", face.withTrimmedTop (face.getHeight() * 0.5f).toNearestInt(), juce::Justification::centred);
+        {
+            juce::Graphics::ScopedSaveState ss (g);
+            g.reduceClipRegion (face.toNearestInt());
+            const float a = a0 + (a1 - a0) * shown;
+            g.setColour (Colours::ink); g.drawLine ({ pivot, pivot.getPointOnCircumference (rad + 4.0f, a) }, 1.4f);
+        }
+        g.setColour (juce::Colours::white.withAlpha (0.12f)); g.fillRect (face.withHeight (face.getHeight() * 0.35f));   // glass
+        Theme::led (g, { bez.getRight() - 6.5f, bez.getCentreY() }, 3.0f, juce::Colour (0xffff4a3a), shownPeak > 0);
     }
-    float level = 0;
+    float needle = 0, shown = 0; int peak = 0, shownPeak = 0;
 };
 } // namespace
 
@@ -269,7 +291,7 @@ public:
         playMatch.onClick = [this] { auditionSynth(); };
         analysis.setJustificationType (juce::Justification::topLeft);
         analysis.setFont (juce::FontOptions (14.0f));
-        analysis.setColour (juce::Label::textColourId, Colours::text);
+        analysis.setColour (juce::Label::textColourId, juce::Colour (0xffd9f3ee));
         progressBar.setPercentageDisplay (false);
         for (int i = 0; i < 4; ++i)
         {
@@ -386,7 +408,8 @@ public:
         listenButton.setBounds (row.removeFromLeft (170)); row.removeFromLeft (8);
         toSampler.setBounds (row.removeFromLeft (200));
         left.removeFromTop (12);
-        analysis.setBounds (left.removeFromTop (128));
+        analysisScreen = left.removeFromTop (128);
+        analysis.setBounds (analysisScreen.reduced (16, 12));
         exportMidi.setBounds (left.removeFromTop (30).removeFromLeft (260));
         help.setBounds (left.withTrimmedTop (8));
 
@@ -400,7 +423,16 @@ public:
         r.removeFromTop (6);
         playMatch.setBounds (r.removeFromTop (36));
     }
-    void paint (juce::Graphics& g) override { juce::ignoreUnused (g); }
+    void paint (juce::Graphics& g) override
+    {
+        analysisGlass = Theme::crt (g, analysisScreen.toFloat());
+    }
+    void paintOverChildren (juce::Graphics& g) override
+    {
+        if (! analysisGlass.isEmpty()) Theme::crtOverlay (g, analysisGlass);
+    }
+    juce::Rectangle<int> analysisScreen;
+    juce::Rectangle<float> analysisGlass;
 
     std::function<void()> onSentToSampler;
     EchoformProcessor& proc;
@@ -544,10 +576,8 @@ public:
     void paint (juce::Graphics& g) override
     {
         auto r = presetArea.toFloat();
-        g.setColour (Colours::panel); g.fillRoundedRectangle (r, 8.0f);
-        g.setColour (Colours::sampler); g.fillRoundedRectangle (r.withHeight (3.0f).reduced (10, 0), 1.5f);
-        g.setColour (Colours::text); g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
-        g.drawText (T ("Bass-Presets"), presetArea.getX() + 12, presetArea.getY() + 8, 200, 18, juce::Justification::left);
+        Theme::metalPanel (g, r, Colours::panel, false);
+        Theme::labelPlate (g, { r.getX() + 16.0f, r.getY() + 6.0f, r.getWidth() - 40.0f, 19.0f }, T ("Bass-Presets"), Colours::sampler);
     }
     void resized() override
     {
@@ -597,13 +627,15 @@ public:
         typeBox.onChange = [this] { refilter(); };
         favOnly.setButtonText (T ("Nur Favoriten"));
         favOnly.setColour (juce::ToggleButton::tickColourId, Colours::fx);
+        favOnly.setColour (juce::ToggleButton::textColourId, Colours::cream);
         favOnly.onClick = [this] { refilter(); };
         autoPlay.setButtonText (T ("Auto-Vorhören"));
         autoPlay.setColour (juce::ToggleButton::tickColourId, Colours::fx);
+        autoPlay.setColour (juce::ToggleButton::textColourId, Colours::cream);
         autoPlay.setToggleState (true, juce::dontSendNotification);
         folderButton.onClick = [this] { folderMenu(); };
         rescanButton.onClick = [this] { lib->rescan(); };
-        status.setColour (juce::Label::textColourId, Colours::dim);
+        status.setColour (juce::Label::textColourId, Colours::cream.withAlpha (0.8f));
         status.setFont (juce::FontOptions (12.0f));
         status.setJustificationType (juce::Justification::centredRight);
 
@@ -641,7 +673,7 @@ public:
         for (auto* c : std::initializer_list<juce::Component*> { &search, &typeBox, &favOnly, &folderButton, &rescanButton, &status, &categoryList, &table,
                                                                    &wave, &playButton, &stopButton, &autoPlay, &toSampler, &toKick, &toImport, &reveal, &hint })
             addAndMakeVisible (c);
-        hint.setColour (juce::Label::textColourId, Colours::dim);
+        hint.setColour (juce::Label::textColourId, Colours::cream.withAlpha (0.8f));
         hint.setFont (juce::FontOptions (12.0f));
         hint.setText (T ("Tipp: Zeilen direkt in eine Cubase-Spur ziehen. Doppelklick lädt in den Sampler."), juce::dontSendNotification);
         startTimerHz (4);
@@ -1032,52 +1064,46 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        // lab wall: painted teal with panel seams
+        // station wall: petrol bulkhead plates with seams and recessed bands
         g.fillAll (Colours::bg);
-        g.setColour (Colours::bg.brighter (0.05f));
-        for (int x = 0; x < getWidth(); x += 240) g.fillRect (x + 120, 56, 120, getHeight());
-        g.setColour (Colours::ink.withAlpha (0.35f));
-        for (int x = 0; x < getWidth(); x += 240) g.fillRect (x, 56, 1, getHeight());
+        for (int x = 0; x < getWidth(); x += 240)
+        {
+            g.setColour (Colours::wallLo.withAlpha (0.55f)); g.fillRect (x + 150, 56, 90, getHeight());
+            g.setColour (Colours::ink.withAlpha (0.45f)); g.fillRect (x, 56, 1, getHeight());
+            g.setColour (Colours::bg.brighter (0.18f)); g.fillRect (x + 1, 56, 1, getHeight());
+        }
+        for (int y = 160; y < getHeight(); y += 260)
+        {
+            g.setColour (Colours::ink.withAlpha (0.35f)); g.fillRect (0, y, getWidth(), 1);
+            g.setColour (Colours::bg.brighter (0.15f)); g.fillRect (0, y + 1, getWidth(), 1);
+        }
 
-        // header plate
+        // header console: night-blue strip with 80s tri-stripes in the colour of the open page
         const juce::Colour cols[] = { Colours::synth, Colours::sampler, Colours::sampler, Colours::import, Colours::fx, Colours::fx };
         auto hdr = juce::Rectangle<float> (0, 0, (float) getWidth(), 56);
-        g.setColour (Colours::shadow); g.fillRect (hdr);
-        g.setColour (Colours::shadow.brighter (0.12f)); g.fillRect (hdr.withHeight (22));
-        g.setColour (Colours::ink); g.fillRect (hdr.withTop (53));
-        // hazard stripe under the header in the colour of the open page
-        {
-            juce::Graphics::ScopedSaveState ss (g);
-            auto stripe = hdr.withTop (53).withHeight (4);
-            g.reduceClipRegion (stripe.toNearestInt());
-            g.setColour (cols[current]); g.fillRect (stripe);
-            g.setColour (Colours::ink);
-            for (float x = -10; x < hdr.getWidth(); x += 16)
-            {
-                juce::Path d; d.addQuadrilateral (x, stripe.getBottom(), x + 6, stripe.getBottom(), x + 10, stripe.getY(), x + 4, stripe.getY());
-                g.fillPath (d);
-            }
-        }
-        Theme::rivet (g, { 6, 6 }, 2.4f); Theme::rivet (g, { 6, 46 }, 2.4f);
-        Theme::rivet (g, { hdr.getRight() - 6, 6 }, 2.4f); Theme::rivet (g, { hdr.getRight() - 6, 46 }, 2.4f);
+        juce::ColourGradient hg (Colours::shadow.brighter (0.15f), 0, 0, Colours::shadow.darker (0.2f), 0, 50, false);
+        g.setGradientFill (hg); g.fillRect (hdr);
+        g.setColour (Colours::ink); g.fillRect (hdr.withTop (50));
+        Theme::stripes (g, { 0.0f, 50.0f, hdr.getWidth(), 7.0f }, { cols[current], Colours::amber, Colours::import });
+        Theme::rivet (g, { 7, 8 }, 2.6f); Theme::rivet (g, { 7, 42 }, 2.6f);
+        Theme::rivet (g, { hdr.getRight() - 7, 8 }, 2.6f); Theme::rivet (g, { hdr.getRight() - 7, 42 }, 2.6f);
 
-        // logo: thick cel-style lettering with ink outline and a hard drop shadow
+        // logo: chunky italic lettering with a neon offset and ink outline
         {
             juce::GlyphArrangement ga;
-            ga.addLineOfText (juce::Font (juce::FontOptions (40.0f, juce::Font::bold)).withHorizontalScale (1.12f), "CELL", 18.0f, 40.0f);
+            ga.addLineOfText (juce::Font (juce::FontOptions (38.0f, juce::Font::bold)).withHorizontalScale (1.12f), "CELL", 18.0f, 38.0f);
             juce::Path logo; ga.createPath (logo);
-            const auto skew = juce::AffineTransform::shear (-0.16f, 0.0f).translated (6.0f, 0.0f);
-            logo.applyTransform (skew);
-            g.setColour (Colours::ink); g.fillPath (logo, juce::AffineTransform::translation (3.5f, 3.0f));
-            g.setColour (Colours::synth); g.fillPath (logo, juce::AffineTransform::translation (2.0f, 1.8f));
+            logo.applyTransform (juce::AffineTransform::shear (-0.18f, 0.0f).translated (6.0f, 0.0f));
+            g.setColour (Colours::import); g.fillPath (logo, juce::AffineTransform::translation (4.0f, 3.0f));
+            g.setColour (cols[current]); g.fillPath (logo, juce::AffineTransform::translation (2.0f, 1.5f));
             g.setColour (Colours::cream); g.fillPath (logo);
-            g.setColour (Colours::ink); g.strokePath (logo, juce::PathStrokeType (1.6f));
-            g.setColour (Colours::dim); g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
-            g.drawText (T ("BIO-SYNTH-LABOR"), 22, 41, 120, 11, juce::Justification::left);
+            g.setColour (Colours::ink); g.strokePath (logo, juce::PathStrokeType (1.4f));
+            g.setColour (Colours::phosphor.withAlpha (0.85f)); g.setFont (juce::FontOptions (9.0f, juce::Font::bold));
+            g.drawText (T ("BIO-SYNTH-LABOR"), 22, 39, 120, 10, juce::Justification::left);
         }
-        // microscope monitor with living cells
+        // little beige monitor with living cells
         {
-            auto mon = juce::Rectangle<float> (140, 6, 72, 42);
+            auto mon = juce::Rectangle<float> (140, 5, 70, 42);
             auto glass = Theme::crt (g, mon);
             Theme::cells (g, glass, Colours::phosphor, 3, 6);
             Theme::crtOverlay (g, glass);
@@ -1085,11 +1111,12 @@ public:
 
         // keyboard shelf
         Theme::metalPanel (g, scaleStrip.toFloat().expanded (0, 1), Colours::panel, false);
-        g.setColour (Colours::cream); g.setFont (juce::FontOptions (11.5f, juce::Font::bold));
+        g.setColour (Colours::text); g.setFont (juce::FontOptions (11.5f, juce::Font::bold));
         g.drawText (T ("KLAVIATUR"), scaleStrip.getX() + 14, scaleStrip.getY(), 80, scaleStrip.getHeight(), juce::Justification::centredLeft);
+        Theme::vents (g, { (float) scaleStrip.getRight() - 200, (float) scaleStrip.getY() + 10, 50.0f, 14.0f }, 7);
         // coiled cable from the shelf into the keyboard
         Theme::coiledCable (g, { (float) scaleStrip.getRight() - 40, (float) scaleStrip.getY() + 6 },
-                               { (float) scaleStrip.getRight() - 140, (float) scaleStrip.getCentreY() + 2 }, Colours::sampler.darker (0.2f), 4.0f);
+                               { (float) scaleStrip.getRight() - 140, (float) scaleStrip.getCentreY() + 2 }, Colours::synth.darker (0.15f), 4.0f);
     }
 
     void resized() override
@@ -1106,7 +1133,7 @@ public:
         mutateButton.setBounds (header.removeFromLeft (100)); header.removeFromLeft (8);
         randomButton.setBounds (header.removeFromLeft (80)); header.removeFromLeft (8);
         undoButton.setBounds (header.removeFromLeft (90));
-        meter.setBounds (header.removeFromRight (110).withSizeKeepingCentre (110, 10));
+        meter.setBounds (header.removeFromRight (84).withSizeKeepingCentre (84, 40));
 
         keyboard.setBounds (r.removeFromBottom (76));
         keyboard.setLowestVisibleKey (24);
