@@ -41,6 +41,8 @@ namespace Theme
     juce::String upper (const juce::String&);   // upper case incl. German umlauts
     void rivet (juce::Graphics&, juce::Point<float> c, float radius);       // phillips screw
     void vents (juce::Graphics&, juce::Rectangle<float> r, int slots);
+    void grain (juce::Graphics&, juce::Rectangle<float> r, float alpha);       // painted-cel paper grain
+    juce::Font mono (float size);                                               // LCD / terminal font
     void lcdWindow (juce::Graphics&, juce::Rectangle<float> r);
     void led (juce::Graphics&, juce::Point<float> c, float radius, juce::Colour col, bool on);
     void stripes (juce::Graphics&, juce::Rectangle<float> r, std::initializer_list<juce::Colour> cols);
@@ -65,8 +67,9 @@ public:
                            juce::Slider::SliderStyle, juce::Slider&) override;
     void drawToggleButton (juce::Graphics&, juce::ToggleButton&, bool over, bool down) override;
     void drawComboBox (juce::Graphics&, int w, int h, bool down, int bx, int by, int bw, int bh, juce::ComboBox&) override;
-    juce::Font getComboBoxFont (juce::ComboBox&) override { return juce::Font (juce::FontOptions (13.0f)); }
-    juce::Font getTextButtonFont (juce::TextButton&, int) override { return juce::Font (juce::FontOptions (12.5f, juce::Font::bold)); }
+    juce::Typeface::Ptr getTypefaceForFont (const juce::Font&) override;
+    juce::Font getComboBoxFont (juce::ComboBox&) override { return juce::Font (juce::FontOptions (14.0f)); }
+    juce::Font getTextButtonFont (juce::TextButton&, int) override { return juce::Font (juce::FontOptions (13.5f, juce::Font::bold)); }
     void drawProgressBar (juce::Graphics&, juce::ProgressBar&, int w, int h, double progress, const juce::String& text) override;
 };
 

@@ -104,3 +104,6 @@ Tests/EngineTests.cpp    Kopflose Tests
 ```
 
 Lizenzhinweis: Echoform nutzt JUCE (AGPLv3 bzw. kommerzielle JUCE-Lizenz) und das VST3-SDK von Steinberg. Für eine private Nutzung genügt die AGPL; für einen Verkauf ist eine JUCE-Lizenz nötig.
+
+## Schriften
+Die Oberfläche nutzt Chakra Petch und Share Tech Mono (beide SIL Open Font License, siehe `Resources/Fonts/`).

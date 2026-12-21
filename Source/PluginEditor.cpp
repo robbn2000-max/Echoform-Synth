@@ -1064,18 +1064,41 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        // station wall: petrol bulkhead plates with seams and recessed bands
-        g.fillAll (Colours::bg);
-        for (int x = 0; x < getWidth(); x += 240)
+        // station wall: petrol bulkhead plates with bevels, bolts and a light falling from above
         {
-            g.setColour (Colours::wallLo.withAlpha (0.55f)); g.fillRect (x + 150, 56, 90, getHeight());
-            g.setColour (Colours::ink.withAlpha (0.45f)); g.fillRect (x, 56, 1, getHeight());
-            g.setColour (Colours::bg.brighter (0.18f)); g.fillRect (x + 1, 56, 1, getHeight());
-        }
-        for (int y = 160; y < getHeight(); y += 260)
-        {
-            g.setColour (Colours::ink.withAlpha (0.35f)); g.fillRect (0, y, getWidth(), 1);
-            g.setColour (Colours::bg.brighter (0.15f)); g.fillRect (0, y + 1, getWidth(), 1);
+            juce::ColourGradient wg (Colours::bg.brighter (0.22f), 0, 56, Colours::wallLo.darker (0.15f), 0, (float) getHeight(), false);
+            g.setGradientFill (wg); g.fillAll();
+            const int pw = 240, ph = 250;
+            juce::Random rnd (7);
+            for (int y = 56; y < getHeight(); y += ph)
+                for (int x = 0; x < getWidth(); x += pw)
+                {
+                    auto pl = juce::Rectangle<float> ((float) x + 2, (float) y + 2, (float) pw - 4, (float) ph - 4);
+                    g.setColour (Colours::ink.withAlpha (0.55f)); g.drawRect (pl.expanded (1.5f), 1.5f);   // seam
+                    g.setColour (juce::Colours::white.withAlpha (0.13f));
+                    g.fillRect (pl.withHeight (2.0f)); g.fillRect (pl.withWidth (2.0f));
+                    g.setColour (juce::Colour (0xff1a2240).withAlpha (0.35f));
+                    g.fillRect (pl.withTop (pl.getBottom() - 3.0f)); g.fillRect (pl.withLeft (pl.getRight() - 3.0f));
+                    // recessed inner panel on some plates
+                    if (rnd.nextFloat() < 0.5f)
+                    {
+                        auto in = pl.reduced (26, 30);
+                        g.setColour (juce::Colour (0xff1a2240).withAlpha (0.18f)); g.fillRect (in);
+                        g.setColour (juce::Colour (0xff1a2240).withAlpha (0.35f)); g.fillRect (in.withHeight (2.0f)); g.fillRect (in.withWidth (2.0f));
+                        g.setColour (juce::Colours::white.withAlpha (0.10f)); g.fillRect (in.withTop (in.getBottom() - 2.0f)); g.fillRect (in.withLeft (in.getRight() - 2.0f));
+                    }
+                    for (auto c : { pl.getTopLeft().translated (9, 9), pl.getTopRight().translated (-9, 9), pl.getBottomLeft().translated (9, -9), pl.getBottomRight().translated (-9, -9) })
+                    {
+                        g.setColour (Colours::ink.withAlpha (0.5f)); g.fillEllipse (juce::Rectangle<float> (7, 7).withCentre (c.translated (0.8f, 1.0f)));
+                        g.setColour (Colours::bg.brighter (0.35f)); g.fillEllipse (juce::Rectangle<float> (6, 6).withCentre (c));
+                        g.setColour (Colours::bg.darker (0.3f)); g.fillEllipse (juce::Rectangle<float> (3, 3).withCentre (c.translated (0.6f, 0.6f)));
+                    }
+                }
+            // pool of light from the ceiling and a cool shadow towards the floor
+            juce::ColourGradient lg (juce::Colour (0xffbfe8ff).withAlpha (0.16f), getWidth() * 0.5f, 40.0f,
+                                     juce::Colours::transparentWhite, getWidth() * 0.5f, getHeight() * 0.75f, true);
+            g.setGradientFill (lg); g.fillRect (getLocalBounds().withTrimmedTop (56));
+            Theme::grain (g, getLocalBounds().toFloat(), 0.07f);
         }
 
         // header console: night-blue strip with 80s tri-stripes in the colour of the open page
@@ -1083,6 +1106,9 @@ public:
         auto hdr = juce::Rectangle<float> (0, 0, (float) getWidth(), 56);
         juce::ColourGradient hg (Colours::shadow.brighter (0.15f), 0, 0, Colours::shadow.darker (0.2f), 0, 50, false);
         g.setGradientFill (hg); g.fillRect (hdr);
+        g.setColour (juce::Colours::white.withAlpha (0.12f)); g.fillRect (hdr.withHeight (1.5f));
+        g.setColour (juce::Colour (0xff5a6aa8).withAlpha (0.25f)); g.fillRect (hdr.withHeight (16.0f).withY (2.0f));
+        Theme::grain (g, hdr, 0.08f);
         g.setColour (Colours::ink); g.fillRect (hdr.withTop (50));
         Theme::stripes (g, { 0.0f, 50.0f, hdr.getWidth(), 7.0f }, { cols[current], Colours::amber, Colours::import });
         Theme::rivet (g, { 7, 8 }, 2.6f); Theme::rivet (g, { 7, 42 }, 2.6f);
@@ -1091,7 +1117,7 @@ public:
         // logo: chunky italic lettering with a neon offset and ink outline
         {
             juce::GlyphArrangement ga;
-            ga.addLineOfText (juce::Font (juce::FontOptions (38.0f, juce::Font::bold)).withHorizontalScale (1.12f), "CELL", 18.0f, 38.0f);
+            ga.addLineOfText (juce::Font (juce::FontOptions (43.0f, juce::Font::bold)).withHorizontalScale (1.08f).withExtraKerningFactor (0.04f), "CELL", 14.0f, 37.0f);
             juce::Path logo; ga.createPath (logo);
             logo.applyTransform (juce::AffineTransform::shear (-0.18f, 0.0f).translated (6.0f, 0.0f));
             g.setColour (Colours::import); g.fillPath (logo, juce::AffineTransform::translation (4.0f, 3.0f));
@@ -1099,11 +1125,11 @@ public:
             g.setColour (Colours::cream); g.fillPath (logo);
             g.setColour (Colours::ink); g.strokePath (logo, juce::PathStrokeType (1.4f));
             g.setColour (Colours::phosphor.withAlpha (0.85f)); g.setFont (juce::FontOptions (9.0f, juce::Font::bold));
-            g.drawText (T ("BIO-SYNTH-LABOR"), 22, 39, 120, 10, juce::Justification::left);
+            g.drawText (T ("BIO-SYNTH-LABOR"), 20, 40, 130, 10, juce::Justification::left);
         }
         // little beige monitor with living cells
         {
-            auto mon = juce::Rectangle<float> (140, 5, 70, 42);
+            auto mon = juce::Rectangle<float> (152, 5, 66, 42);
             auto glass = Theme::crt (g, mon);
             Theme::cells (g, glass, Colours::phosphor, 3, 6);
             Theme::crtOverlay (g, glass);
@@ -1117,6 +1143,17 @@ public:
         // coiled cable from the shelf into the keyboard
         Theme::coiledCable (g, { (float) scaleStrip.getRight() - 40, (float) scaleStrip.getY() + 6 },
                                { (float) scaleStrip.getRight() - 140, (float) scaleStrip.getCentreY() + 2 }, Colours::synth.darker (0.15f), 4.0f);
+    }
+
+    void paintOverChildren (juce::Graphics& g) override
+    {
+        // lens vignette and a faint warm/cool screen glow, like a painted background cel
+        const auto b = getLocalBounds().toFloat();
+        juce::ColourGradient v (juce::Colours::transparentBlack, b.getCentreX(), b.getCentreY() * 0.9f,
+                                juce::Colour (0xff0c1024).withAlpha (0.30f), 0.0f, 0.0f, true);
+        g.setGradientFill (v); g.fillRect (b);
+        juce::ColourGradient pk (Colours::synth.withAlpha (0.06f), 0.0f, b.getBottom(), juce::Colours::transparentBlack, b.getWidth() * 0.4f, b.getBottom() - 300.0f, true);
+        g.setGradientFill (pk); g.fillRect (b);
     }
 
     void resized() override

@@ -67,8 +67,16 @@ set(ECHOFORM_DEFS
 
 target_compile_definitions(Echoform PUBLIC ${ECHOFORM_DEFS})
 
+# UI fonts (SIL Open Font License, see Resources/Fonts/OFL-*.txt)
+juce_add_binary_data(EchoformFonts NAMESPACE CellFonts SOURCES
+  Resources/Fonts/ChakraPetch-Medium.ttf
+  Resources/Fonts/ChakraPetch-SemiBold.ttf
+  Resources/Fonts/ChakraPetch-Bold.ttf
+  Resources/Fonts/ShareTechMono-Regular.ttf)
+set_target_properties(EchoformFonts PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 target_link_libraries(Echoform
-  PRIVATE juce::juce_audio_utils juce::juce_dsp
+  PRIVATE juce::juce_audio_utils juce::juce_dsp EchoformFonts
   PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
 
 if(ECHOFORM_BUILD_TESTS)
@@ -76,5 +84,5 @@ if(ECHOFORM_BUILD_TESTS)
   target_sources(EchoformTests PRIVATE Tests/EngineTests.cpp ${ECHOFORM_DSP_SOURCES} Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/UiComponents.cpp)
   target_compile_definitions(EchoformTests PRIVATE ${ECHOFORM_DEFS} JucePlugin_Name="CELL" ECHOFORM_TEST_BUILD=1
     JucePlugin_IsSynth=1 JucePlugin_WantsMidiInput=1 JucePlugin_ProducesMidiOutput=0 JucePlugin_IsMidiEffect=0)
-  target_link_libraries(EchoformTests PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
+  target_link_libraries(EchoformTests PRIVATE EchoformFonts juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
 endif()
