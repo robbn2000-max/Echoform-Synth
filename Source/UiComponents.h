@@ -12,11 +12,11 @@ namespace Colours
 {
     // 80s anime tech palette: cream console plastic on a petrol wall, night-blue CRTs,
     // neon pink / cyan traces, green LCD readouts, amber VU lamps
-    const juce::Colour bg      { 0xff2c5560 };   // petrol wall
-    const juce::Colour wallLo  { 0xff1f3f4a };
-    const juce::Colour panel   { 0xffe2d6bb };   // console plastic (beige)
-    const juce::Colour panelHi { 0xfff0e7d2 };
-    const juce::Colour panelLo { 0xffc2b393 };
+    const juce::Colour bg      { 0xff4a6a72 };   // petrol wall
+    const juce::Colour wallLo  { 0xff3a5860 };
+    const juce::Colour panel   { 0xffd8cdb2 };   // console plastic (beige)
+    const juce::Colour panelHi { 0xffe6dcc6 };
+    const juce::Colour panelLo { 0xffb2a588 };
     const juce::Colour shadow  { 0xff18203a };   // night blue
     const juce::Colour ink     { 0xff1d1f2b };
     const juce::Colour slot    { 0xff162048 };   // display window
@@ -42,7 +42,8 @@ namespace Theme
     void rivet (juce::Graphics&, juce::Point<float> c, float radius);       // phillips screw
     void vents (juce::Graphics&, juce::Rectangle<float> r, int slots);
     void grain (juce::Graphics&, juce::Rectangle<float> r, float alpha);       // painted-cel paper grain
-    juce::Font mono (float size);                                               // LCD / terminal font
+    juce::Font mono (float size);
+    const juce::Colour ambient { 0xff4d6f78 };                                  // petrol light bounced from the wall                                               // LCD / terminal font
     void lcdWindow (juce::Graphics&, juce::Rectangle<float> r);
     void led (juce::Graphics&, juce::Point<float> c, float radius, juce::Colour col, bool on);
     void stripes (juce::Graphics&, juce::Rectangle<float> r, std::initializer_list<juce::Colour> cols);

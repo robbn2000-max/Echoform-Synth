@@ -1074,10 +1074,10 @@ public:
                 for (int x = 0; x < getWidth(); x += pw)
                 {
                     auto pl = juce::Rectangle<float> ((float) x + 2, (float) y + 2, (float) pw - 4, (float) ph - 4);
-                    g.setColour (Colours::ink.withAlpha (0.55f)); g.drawRect (pl.expanded (1.5f), 1.5f);   // seam
-                    g.setColour (juce::Colours::white.withAlpha (0.13f));
+                    g.setColour (Colours::ink.withAlpha (0.28f)); g.drawRect (pl.expanded (1.5f), 1.5f);   // seam
+                    g.setColour (juce::Colours::white.withAlpha (0.10f));
                     g.fillRect (pl.withHeight (2.0f)); g.fillRect (pl.withWidth (2.0f));
-                    g.setColour (juce::Colour (0xff1a2240).withAlpha (0.35f));
+                    g.setColour (juce::Colour (0xff1a2240).withAlpha (0.2f));
                     g.fillRect (pl.withTop (pl.getBottom() - 3.0f)); g.fillRect (pl.withLeft (pl.getRight() - 3.0f));
                     // recessed inner panel on some plates
                     if (rnd.nextFloat() < 0.5f)
@@ -1095,7 +1095,7 @@ public:
                     }
                 }
             // pool of light from the ceiling and a cool shadow towards the floor
-            juce::ColourGradient lg (juce::Colour (0xffbfe8ff).withAlpha (0.16f), getWidth() * 0.5f, 40.0f,
+            juce::ColourGradient lg (juce::Colour (0xfff2e8d2).withAlpha (0.14f), getWidth() * 0.5f, 40.0f,
                                      juce::Colours::transparentWhite, getWidth() * 0.5f, getHeight() * 0.75f, true);
             g.setGradientFill (lg); g.fillRect (getLocalBounds().withTrimmedTop (56));
             Theme::grain (g, getLocalBounds().toFloat(), 0.07f);
@@ -1104,7 +1104,7 @@ public:
         // header console: night-blue strip with 80s tri-stripes in the colour of the open page
         const juce::Colour cols[] = { Colours::synth, Colours::sampler, Colours::sampler, Colours::import, Colours::fx, Colours::fx };
         auto hdr = juce::Rectangle<float> (0, 0, (float) getWidth(), 56);
-        juce::ColourGradient hg (Colours::shadow.brighter (0.15f), 0, 0, Colours::shadow.darker (0.2f), 0, 50, false);
+        juce::ColourGradient hg (Colours::shadow.interpolatedWith (Theme::ambient, 0.35f).brighter (0.1f), 0, 0, Colours::shadow.interpolatedWith (Theme::ambient, 0.2f).darker (0.15f), 0, 50, false);
         g.setGradientFill (hg); g.fillRect (hdr);
         g.setColour (juce::Colours::white.withAlpha (0.12f)); g.fillRect (hdr.withHeight (1.5f));
         g.setColour (juce::Colour (0xff5a6aa8).withAlpha (0.25f)); g.fillRect (hdr.withHeight (16.0f).withY (2.0f));
@@ -1147,8 +1147,12 @@ public:
 
     void paintOverChildren (juce::Graphics& g) override
     {
-        // lens vignette and a faint warm/cool screen glow, like a painted background cel
+        // one light, one grain, one atmosphere over wall and consoles alike, so the whole scene reads as a single painting
         const auto b = getLocalBounds().toFloat();
+        juce::ColourGradient room (juce::Colour (0xfffff4dc).withAlpha (0.05f), 0.0f, 56.0f, Theme::ambient.darker (0.5f).withAlpha (0.16f), 0.0f, b.getBottom(), false);
+        g.setGradientFill (room); g.fillRect (b.withTrimmedTop (56));
+        g.setColour (Theme::ambient.withAlpha (0.07f)); g.fillRect (b.withTrimmedTop (56));
+        Theme::grain (g, b, 0.035f);
         juce::ColourGradient v (juce::Colours::transparentBlack, b.getCentreX(), b.getCentreY() * 0.9f,
                                 juce::Colour (0xff0c1024).withAlpha (0.30f), 0.0f, 0.0f, true);
         g.setGradientFill (v); g.fillRect (b);

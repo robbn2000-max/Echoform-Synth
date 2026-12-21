@@ -97,12 +97,12 @@ void metalPanel (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour base,
 {
     r = r.reduced (1.0f);
     const float cr = 7.0f;
-    const auto shade = base.interpolatedWith (juce::Colour (0xff6f6a8e), 0.38f);     // cool cel shadow
+    const auto shade = base.interpolatedWith (ambient, 0.42f);                        // shadows pick up the petrol of the room
     const auto light = base.interpolatedWith (juce::Colour (0xfffff8ea), 0.55f);
     // soft + hard drop shadow on the wall
-    g.setColour (juce::Colours::black.withAlpha (0.16f)); g.fillRoundedRectangle (r.translated (5.0f, 7.0f).expanded (1.5f), cr + 2);
-    g.setColour (juce::Colours::black.withAlpha (0.30f)); g.fillRoundedRectangle (r.translated (2.5f, 3.5f), cr);
-    g.setColour (Colours::ink); g.fillRoundedRectangle (r, cr);
+    g.setColour (Colours::wallLo.darker (0.5f).withAlpha (0.18f)); g.fillRoundedRectangle (r.translated (4.0f, 6.0f).expanded (1.5f), cr + 2);
+    g.setColour (Colours::wallLo.darker (0.5f).withAlpha (0.30f)); g.fillRoundedRectangle (r.translated (2.0f, 3.0f), cr);
+    g.setColour (Colours::ink.interpolatedWith (ambient, 0.35f)); g.fillRoundedRectangle (r, cr);
     // raised rim
     auto rim = r.reduced (1.4f);
     juce::ColourGradient rg (light, rim.getX(), rim.getY(), shade, rim.getRight(), rim.getBottom(), false);
@@ -130,7 +130,7 @@ void metalPanel (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour base,
         g.fillPath (cel);
         // ambient grime towards the bottom
         juce::ColourGradient grime (juce::Colours::transparentBlack, 0, face.getY() + face.getHeight() * 0.55f,
-                                    juce::Colour (0xff4a3f36).withAlpha (0.12f), 0, face.getBottom(), false);
+                                    ambient.darker (0.4f).withAlpha (0.14f), 0, face.getBottom(), false);
         g.setGradientFill (grime); g.fillRect (face);
         // painted specular strokes in the top-left corner
         g.setColour (juce::Colours::white.withAlpha (0.28f));
@@ -140,7 +140,7 @@ void metalPanel (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour base,
         g.fillPath (sp);
         g.setColour (juce::Colours::white.withAlpha (0.6f));
         g.fillRect (face.withHeight (1.2f).withTrimmedRight (10.0f).withTrimmedLeft (4.0f));
-        grain (g, face, 0.075f);
+        grain (g, face, 0.05f);
     }
     if (screws && r.getWidth() > 40 && r.getHeight() > 40)
     {
