@@ -668,7 +668,8 @@ public:
             toBrowser.setEnabled (false); toBrowser.setButtonText (T ("Einen Moment …"));
             juce::SharedResourcePointer<PresetLibrary> lib;
             auto base = EchoformProcessor::defaultState(); auto list = lib->all();
-            juce::Thread::launch ([base, list, safe = juce::Component::SafePointer<FxPage> (this)]
+            juce::Component::SafePointer<FxPage> safe (this);
+            juce::Thread::launch ([base, list, safe]
             {
                 const int n = HostPresets::write (base, list, HostPresets::folder());
                 juce::MessageManager::callAsync ([n, safe] { if (safe != nullptr) { safe->toBrowser.setEnabled (true); safe->toBrowser.setButtonText (juce::String (n) + T (" Sounds liegen im Cubase-Browser")); } });

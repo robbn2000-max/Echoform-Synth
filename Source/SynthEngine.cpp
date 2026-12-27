@@ -254,35 +254,39 @@ void SynthVoice::render (float* outL, float* outR, int n, const SynthParams& p, 
         phaseSub += incSub; if (phaseSub >= 1.0) phaseSub -= 1.0;
         const float sA = incA * osInv, sB = incB * osInv;
         float xL = 0, xR = 0;
+        const Wavetable* const tabB = (p.oscBType == 1 && p.tableB != nullptr) ? p.tableB : analog;
+        const Wavetable* const tabA = (p.oscAType == 1 && p.tableA != nullptr) ? p.tableA : analog;
+        const auto rowA = tabA->row (curWaveA, levelA), rowB = tabB->row (waveB, levelB);
+        // an oscillator B that is neither heard nor used for FM is not computed (its phase runs on)
+        const bool needB = curMix > 0.0f || mixR.v > 0.0f || fmIdx > 0.0f || fmR.v > 0.0f;
         for (int o = 0; o < os; ++o)
         {
             // oscillator B
-            const float tb = p.oscBWarpMode > 0 ? warpPhase ((float) phaseB, p.oscBWarpMode, warpB) : (float) phaseB;
-            const Wavetable* const tabB = (p.oscBType == 1 && p.tableB != nullptr) ? p.tableB : analog;
-            float b = tabB->lookup (tb, waveB, levelB);
-            if (p.oscBWarpMode == 1)
+            float b = 0.0f;
+            if (needB) b = Wavetable::read (rowB, p.oscBWarpMode > 0 ? warpPhase ((float) phaseB, p.oscBWarpMode, warpB) : (float) phaseB);
+            if (needB && p.oscBWarpMode == 1)
             {
                 const float tp = (float) phaseB, dt = std::min (0.5f, sB);
                 if (tp < dt || tp > 1.0f - dt)
-                    b += 0.5f * (tabB->lookup (0.0f, waveB, levelB) - tabB->lookup (warpPhase (0.99999f, 1, warpB), waveB, levelB)) * polyBlep (tp, dt);
+                    b += 0.5f * (Wavetable::read (rowB, 0.0f) - Wavetable::read (rowB, warpPhase (0.99999f, 1, warpB))) * polyBlep (tp, dt);
             }
             if (noiseB > 1e-5f) b = b * (1.0f - noiseB) + nzB;
             phaseB += sB; if (phaseB >= 1.0) phaseB -= 1.0;
 
             // oscillator A (phase modulated by B), optionally as a unison stack
-            const Wavetable* const tabA = (p.oscAType == 1 && p.tableA != nullptr) ? p.tableA : analog;
+            const float push = fmIdx * b;
             auto oscA = [&] (double ph, float inc)
             {
-                const float t0 = (float) ph + fmIdx * b;
-                const float ta = t0 - std::floor (t0);
-                float v = tabA->lookup (p.oscAWarpMode > 0 ? warpPhase (ta, p.oscAWarpMode, warpA) : ta, curWaveA, levelA);
+                float ta = (float) ph;
+                if (push != 0.0f) { ta += push; ta -= std::floor (ta); }
+                float v = Wavetable::read (rowA, p.oscAWarpMode > 0 ? warpPhase (ta, p.oscAWarpMode, warpA) : ta);
                 if (p.oscAWarpMode == 1)
                 {
                     // hard sync: the wave restarts mid-cycle at every wrap; a band-limited step smooths that jump
                     const float dt = std::min (0.5f, inc * (1.0f + fmIdx));
                     if (ta < dt || ta > 1.0f - dt)
                     {
-                        const float jump = tabA->lookup (0.0f, curWaveA, levelA) - tabA->lookup (warpPhase (0.99999f, 1, warpA), curWaveA, levelA);
+                        const float jump = Wavetable::read (rowA, 0.0f) - Wavetable::read (rowA, warpPhase (0.99999f, 1, warpA));
                         v += 0.5f * jump * polyBlep (ta, dt);
                     }
                 }

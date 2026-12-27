@@ -27,18 +27,23 @@ public:
         if (h <= 1.0f) return 0;
         return std::min (levels - 1, (int) std::ceil (std::log2 (h)));
     }
-    inline float lookup (float phase, float position, int level) const
+    // the two neighbouring frames for a position: the same for every voice of a unison stack, so found once per sample
+    struct Row { const float* a; const float* b; float mix; };
+    inline Row row (float position, int level) const
     {
         const float fp = std::clamp (position, 0.0f, 1.0f) * (float) (frames - 1);
-        const int f0 = (int) fp; const int f1 = std::min (frames - 1, f0 + 1); const float ff = fp - (float) f0;
+        const int f0 = (int) fp; const int f1 = std::min (frames - 1, f0 + 1);
+        return { &data[(size_t) ((f0 * levels + level) * stride)], &data[(size_t) ((f1 * levels + level) * stride)], fp - (float) f0 };
+    }
+    static inline float read (const Row& r, float phase)
+    {
         const float x = phase * (float) size;
         const int i = std::min (size - 1, (int) x); const float fr = x - (float) i;
-        const float* a = &data[(size_t) ((f0 * levels + level) * stride)];
-        const float* b = &data[(size_t) ((f1 * levels + level) * stride)];
-        const float va = a[i] + (a[i + 1] - a[i]) * fr;
-        const float vb = b[i] + (b[i + 1] - b[i]) * fr;
-        return va + (vb - va) * ff;
+        const float va = r.a[i] + (r.a[i + 1] - r.a[i]) * fr;
+        const float vb = r.b[i] + (r.b[i + 1] - r.b[i]) * fr;
+        return va + (vb - va) * r.mix;
     }
+    inline float lookup (float phase, float position, int level) const { return read (row (position, level), phase); }
 
 private:
     int frames = 1;
