@@ -886,7 +886,7 @@ int main()
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_PRESETAUDIT", {}); d.isNotEmpty()) { presetAudit (d == "1" ? juce::File() : juce::File (d)); return 0; }
     if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_LEAK", {}).isNotEmpty()) { leakTest(); return 0; }
     if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_UIIDLE", {}).isNotEmpty()) { uiIdleTest(); return 0; }
-    if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_ONLY", {}) == "midi") { juce::ScopedJuceInitialiser_GUI i; testChannelSwitchNoteOff(); return failures; }
+    if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_ONLY", {}) == "midi") { juce::ScopedJuceInitialiser_GUI i; testChannelSwitchNoteOff(); testBassOffsetShortNote(); return failures; }
     if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_ZIPPER", {}).isNotEmpty()) { sweep::zipperTest(); return 0; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_TAILSTATE", {}); d.isNotEmpty()) { tailStateTest (juce::File (d)); return 0; }
     if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_PARAMS", {}).isNotEmpty()) { testEveryParam(); std::cout << (failures == 0 ? "\nALL TESTS PASSED\n" : "\nFAILURES\n"); return failures; }
@@ -901,6 +901,7 @@ int main()
     testSynthModes();
     testSampler();
     testChannelSwitchNoteOff();
+    testBassOffsetShortNote();
     testAnalysis();
     testMatcher (0, 0);
     testMatcher (0, 1);

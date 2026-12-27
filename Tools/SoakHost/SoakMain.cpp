@@ -485,19 +485,32 @@ struct Soak
             if (q->getName (64) == "Delay Feedback" && q->getValue() > 0.6f) q->setValueNotifyingHost (0.6f);
         i.sendPanic = true;
         pump (22000);
-        i.tailSq = 0; i.tailN = 0; i.measureTail = true;
-        pump (1000);
-        i.measureTail = false;
-        const double rms = i.tailN > 0 ? std::sqrt (i.tailSq / (double) i.tailN) : 0.0;
-        const double db = 20.0 * std::log10 (rms + 1.0e-12);
+        // a long echo or reverb tail can still be audible after 22 s but keeps getting quieter; a stuck note does not
+        auto measure = [&]
+        {
+            i.tailSq = 0; i.tailN = 0; i.measureTail = true;
+            pump (1000);
+            i.measureTail = false;
+            const double rms = i.tailN > 0 ? std::sqrt (i.tailSq / (double) i.tailN) : 0.0;
+            return 20.0 * std::log10 (rms + 1.0e-12);
+        };
+        double db = measure();
         ++tailChecks;
-        if (db > -60.0)
+        bool stuck = db > -60.0;
+        if (stuck && db < -40.0)
+        {
+            pump (4000);
+            const double later = measure();
+            stuck = later > -60.0 && db - later < 3.0;
+            db = later;
+        }
+        if (stuck)
         {
             ++tailFails;
             juce::MemoryBlock mb; i.plugin->getStateInformation (mb);
             auto f = outDir.getChildFile ("haengt-" + juce::String (tailFails) + ".state");
             f.replaceWithData (mb.getData(), mb.getSize());
-            log.problem ("Instanz " + juce::String (i.id) + ": Klang hört nach Note-Off nicht auf (" + juce::String (db, 1) + " dBFS nach 22 s), State in " + f.getFileName());
+            log.problem ("Instanz " + juce::String (i.id) + ": Klang hört nach Note-Off nicht auf (" + juce::String (db, 1) + " dBFS nach über 22 s), State in " + f.getFileName());
         }
         i.midiPaused = false; i.autoPaused = false;
     }

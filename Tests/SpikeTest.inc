@@ -149,6 +149,36 @@ static void testChannelSwitchNoteOff()
     }
 }
 
+// Kurze Note bei "Bass-Einsatz nach Kick" > 0: die Taste wird losgelassen, bevor der Bass einsetzt. Die Note muss trotzdem enden
+// (vorher klang der Bass endlos weiter, auch "Alle Noten aus" half nicht).
+static void testBassOffsetShortNote()
+{
+    std::cout << "[MIDI] Kurze Note mit Bass-Versatz\n";
+    for (int offset : { 12, 82, 120 })
+        for (int lenSamples : { 1, 200, 3000, 6000 })
+        {
+            EchoformProcessor p;
+            for (auto& [k, v] : std::vector<std::pair<const char*, float>> { { "synthOn", 0 }, { "bassOn", 1 }, { "kickOn", 1 }, { "bassOffset", (float) offset },
+                     { "bassS", 1 }, { "bassR", 0.2f }, { "reverbMix", 0 }, { "delayMix", 0 } })
+                p.setParamValue (k, v);
+            p.setPlayConfigDetails (0, 2, 48000, 64); p.prepareToPlay (48000, 64);
+            juce::AudioBuffer<float> b (2, 64); juce::MidiBuffer m;
+            double tail = 0, body = 0;
+            for (int k = 0; k < 3000; ++k)      // 4 s
+            {
+                m.clear(); b.clear();
+                const int on = 0, off = lenSamples;
+                if (on / 64 == k) m.addEvent (juce::MidiMessage::noteOn (1, 36, 0.9f), on % 64);
+                if (off / 64 == k) m.addEvent (juce::MidiMessage::noteOff (1, 36), off % 64);
+                p.processBlock (b, m);
+                if (k < 300) body = std::max (body, (double) b.getMagnitude (0, 64));
+                if (k > 2700) tail = std::max (tail, (double) b.getMagnitude (0, 64));
+            }
+            CHECK (tail < 1.0e-4, "Bass-Versatz " + juce::String (offset) + " ms, Note " + juce::String (lenSamples) + " Samples: Note endet (Rest " + juce::String (tail, 6) + ")");
+            CHECK (body > 1.0e-3, "Bass-Versatz " + juce::String (offset) + " ms, Note " + juce::String (lenSamples) + " Samples: Note ist hörbar");
+        }
+}
+
 // ECHOFORM_PRESETAUDIT=<dir>: jeder Werks-Sound (Synth- und Bass-Presets) wird auf drei Tönen gespielt und vermessen:
 // Lautheit, Spitze/Clipper, Gleichanteil, Knacks beim Anschlag und Loslassen, Ausklang, Anteil über 16 kHz.
 // Mit Verzeichnis werden die Renderings als WAV abgelegt.

@@ -9,7 +9,7 @@ void BassVoice::start (int n, float vel, float fromPitch, const BassParams& p, u
     if (! active) { for (auto& x : ph) x = 0; subPh = 0; fl.reset(); fr.reset(); rng.seed (seed); distPrevL = distPrevR = 0; }
     // randomise reese phases a little for a fresh beat pattern per note
     for (int i = 0; i < 4; ++i) ph[i] = rng.next01();
-    t = 0; kickT = 0; kickPh = 0; kickPos = 0; smpPos = 0;
+    t = 0; kickT = 0; releaseAt = -1; kickPh = 0; kickPos = 0; smpPos = 0;
     if (! active) layerPh = 0;
     kickActive = p.kickOn;
     delaySamples = (int) (p.offsetMs * 0.001 * sr);
@@ -117,6 +117,7 @@ void BassVoice::render (float* outL, float* outR, int n, const BassParams& p, co
 
         // ---------------- bass body
         if (t == delaySamples) amp.noteOn();
+        if (releaseAt >= 0 && t > delaySamples && t >= releaseAt) { amp.noteOff(); releaseAt = -1; }
         if (t < delaySamples) continue;
         const int bt = t - delaySamples;
 

@@ -20,7 +20,9 @@ public:
     void prepare (double sampleRate) { sr = sampleRate; }
     void start (int note, float vel, float fromPitch, const BassParams& p, uint32_t seed);
     void glideTo (int n) { note = n; targetPitch = (float) n; }
-    void release() { amp.noteOff(); held = false; }
+    // A key let go before the offset has run out must still end the note: the envelope only starts after the offset,
+    // so the release is kept and applied once the body has played for the same time the key was held.
+    void release() { held = false; if (t <= delaySamples) { if (releaseAt < 0) releaseAt = t + delaySamples; } else amp.noteOff(); }
     void kill() { amp.reset(); active = false; kickActive = false; }
     bool isActive() const { return active; }
     void render (float* l, float* r, int n, const BassParams& p, const SampleData* kickSample, float* kickOutL, float* kickOutR, float bendSemis = 0,
@@ -33,7 +35,7 @@ private:
     bool active = false, kickActive = false;
     float targetPitch = 36, velocity = 1;
     double ph[4] {}, subPh = 0, kickPh = 0, kickPos = 0, layerPh = 0, smpPos = 0;
-    int t = 0, kickT = 0, delaySamples = 0;
+    int t = 0, kickT = 0, delaySamples = 0, releaseAt = -1;
     float movePh = 0, crushHold = 0; int crushCount = 0;
     float distPrevL = 0, distPrevR = 0;      // last shaper input per side (antiderivative anti-aliasing)
     Adsr amp;
