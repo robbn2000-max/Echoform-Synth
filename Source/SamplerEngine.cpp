@@ -21,7 +21,7 @@ void SamplerVoice::start (int n, float vel, const SamplerParams& p, const Sample
     const int len = s.audio.getNumSamples();
     int s0, s1, l0, l1; regionFor (p, len, s0, s1, l0, l1);
     pos = p.reverse ? (double) s1 - 1 : (double) s0;
-    scanOffset = 0; untilNextGrain = 0; holdCounter = 0;
+    scanOffset = 0; untilNextGrain = 0; holdCounter = 0; crushSm = -1.0f;
     loopA = l0; loopB = l1; loopLatched = true;
     for (auto& g : grains) g.on = false;
     fl.reset(); fr.reset();
@@ -70,8 +70,8 @@ void SamplerVoice::render (float* outL, float* outR, int n, const SamplerParams&
     fl.set (p.cutoff, p.reso, fsr); fr.set (p.cutoff, p.reso, fsr);
     const bool useFilter = ! (p.fltMode == 0 && p.cutoff > 19000.0f);
     const int holdLen = 1 + (int) (p.downsample * p.downsample * 40.0f);
-    const float bits = 16.0f - p.crush * 14.0f;
-    const float q = std::exp2 (bits - 1.0f);
+    if (crushSm < 0.0f) crushSm = p.crush;
+    const float crushCoef = 1.0f - std::exp (-1.0f / (0.02f * (float) sr));   // 20 ms glide: no steps when Bits is automated
     const float driveGain = 1.0f + p.drive * 12.0f;
     const float driveNorm = 1.0f / fastTanh (driveGain);
 
@@ -166,7 +166,12 @@ void SamplerVoice::render (float* outL, float* outR, int n, const SamplerParams&
             if (holdCounter-- <= 0) { holdCounter = holdLen - 1; holdL = L; holdR = R; }
             L = holdL; R = holdR;
         }
-        if (p.crush > 0.001f) { L = std::round (L * q) / q; R = std::round (R * q) / q; }
+        crushSm += (p.crush - crushSm) * crushCoef;
+        if (crushSm > 0.001f)
+        {
+            const float q = std::exp2 (15.0f - crushSm * 14.0f);
+            L = std::round (L * q) / q; R = std::round (R * q) / q;
+        }
         if (p.drive > 0.0005f)
         {
             const float wet = std::min (1.0f, p.drive / 0.05f);   // fade in so the first notch of drive does not jump

@@ -159,7 +159,7 @@ const std::vector<ParamDef>& paramDefs()
         { "bassDistType","Bass Verzerrung Typ", "Verzerrung","bass", P::Choice, 0, 3, 0, 0, "Warm|Hart|Fold|Bitcrush", "", false },
         { "bassDrive",  "Bass Verzerrung",      "Drive",     "bass", P::Float, 0, 1, 0.2f, 0, nullptr, "", false },
         { "bassGlide",  "Bass Glide",           "Glide",     "bass", P::Float, 0, 1, 0.05f, 0.15f, nullptr, "s", false },
-        { "bassGlideMode","Bass Glide-Modus",   "Glide-Modus","bass", P::Choice, 0, 1, 0, 0, "Nur gebundene Noten|Immer", "", false },
+        { "bassGlideMode","Bass Glide-Modus",   "Glide-Modus","bass", P::Choice, 0, 1, 0, 0, "Nur Legato|Immer", "", false },
         { "bassBend",   "Bass Pitchbend-Bereich","Bend",     "bass", P::Int, 0, 24, 12, 0, nullptr, "st", false },
         { "bassMono",   "Bass Mono/Legato",     "Mono",      "bass", P::Bool, 0, 1, 1, 0, nullptr, "", false },
         { "bassChan",   "Bass MIDI-Kanal",      "Kanal",     "bass", P::Choice, 0, 16, 0, 0, kChan, "", false },
