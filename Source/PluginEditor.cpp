@@ -453,29 +453,206 @@ public:
     bool autoApply = true, wasRunning = false;
 };
 
+
+// =====================================================================================
+// Output monitor: oscilloscope (mid signal, triggered on a rising zero crossing so a held note stands still),
+// stereo field (goniometer) and readouts for peak and phase correlation. Paints only while sound comes out.
+class OutputMonitor : public juce::Component, private juce::Timer
+{
+public:
+    explicit OutputMonitor (EchoformProcessor& p) : proc (p) {}
+    void visibilityChanged() override { if (isShowing()) startTimerHz (30); else stopTimer(); }
+    void parentHierarchyChanged() override { visibilityChanged(); }
+    void timerCallback() override
+    {
+        if (! isShowing()) { stopTimer(); return; }
+        const int w = proc.scopeWrite.load (std::memory_order_acquire);
+        if (w == lastWrite && silent) return;               // nothing new and nothing on screen: no repaint at all
+        lastWrite = w;
+        constexpr int N = EchoformProcessor::scopeSize;
+        float peak = 0.0f; double lr = 0, ll = 0, rr = 0;
+        for (int i = 0; i < N; ++i)
+        {
+            const int k = (w + i) & (N - 1);
+            L[(size_t) i] = proc.scopeL[(size_t) k].load (std::memory_order_relaxed);
+            R[(size_t) i] = proc.scopeR[(size_t) k].load (std::memory_order_relaxed);
+            peak = std::max ({ peak, std::abs (L[(size_t) i]), std::abs (R[(size_t) i]) });
+            lr += L[(size_t) i] * R[(size_t) i]; ll += L[(size_t) i] * L[(size_t) i]; rr += R[(size_t) i] * R[(size_t) i];
+        }
+        const bool nowSilent = peak < 1.0e-4f;
+        if (nowSilent && silent) return;
+        silent = nowSilent;
+        peakHold = peak > peakHold ? peak : peakHold * 0.94f;
+        corr = (ll > 1e-9 && rr > 1e-9) ? (float) (lr / std::sqrt (ll * rr)) : 1.0f;
+        repaint();
+    }
+    void paint (juce::Graphics& g) override
+    {
+        auto r = getLocalBounds().toFloat();
+        Theme::metalPanel (g, *this, r, Colours::panel);
+        Theme::labelPlate (g, { 16.0f, 6.0f, r.getWidth() - 40.0f, 19.0f }, T ("Ausgangs-Monitor"), Colours::fx);
+        auto body = r.reduced (8).withTrimmedTop (24);
+        juce::Rectangle<float> goni, read;
+        bool stacked = false;
+        if (body.getHeight() > body.getWidth() * 0.7f)   // tall: scope on top; stereo field and readouts side by side below
+        {
+            auto low = body.removeFromBottom (std::min (body.getWidth() * 0.55f, body.getHeight() * 0.55f));
+            body.removeFromBottom (8);
+            goni = low.removeFromLeft (low.getHeight()).reduced (2);
+            low.removeFromLeft (10);
+            read = low; stacked = true;
+        }
+        else
+        {
+            read = body.removeFromBottom (34);
+            goni = body.removeFromRight (body.getHeight()).reduced (2);
+            body.removeFromRight (8);
+        }
+        const juce::Colour phos (0xff8ff0d8);
+
+        // ---- oscilloscope
+        {
+            auto glass = Theme::crt (g, body);
+            grid (g, glass, 8, 4);
+            if (! silent)
+            {
+                constexpr int N = EchoformProcessor::scopeSize, span = 1024;
+                int start = N - span;                       // newest window by default
+                for (int i = N - span - 1; i > N - 2 * span; --i)   // look back for a rising zero crossing
+                {
+                    const float a = L[(size_t) i - 1] + R[(size_t) i - 1], b = L[(size_t) i] + R[(size_t) i];
+                    if (a < 0.0f && b >= 0.0f) { start = i; break; }
+                }
+                const float gain = 1.0f / std::max (0.25f, peakHold);   // auto range, gentle so quiet sounds are still visible
+                juce::Path path;
+                const auto c = glass.reduced (4);
+                for (int x = 0; x < (int) c.getWidth(); ++x)
+                {
+                    const int i = start + x * span / juce::jmax (1, (int) c.getWidth());
+                    const float v = juce::jlimit (-1.0f, 1.0f, 0.5f * (L[(size_t) i] + R[(size_t) i]) * gain);
+                    const float y = c.getCentreY() - v * c.getHeight() * 0.46f;
+                    if (x == 0) path.startNewSubPath (c.getX(), y); else path.lineTo (c.getX() + (float) x, y);
+                }
+                g.setColour (phos.withAlpha (0.25f)); g.strokePath (path, juce::PathStrokeType (4.0f));   // phosphor bloom
+                g.setColour (phos); g.strokePath (path, juce::PathStrokeType (1.4f));
+            }
+            Theme::crtOverlay (g, glass);
+        }
+        // ---- stereo field: mono content stands upright, wide content spreads sideways, out of phase lies flat
+        {
+            auto glass = Theme::crt (g, goni);
+            auto c = glass.reduced (6);
+            g.setColour (phos.withAlpha (0.18f));
+            g.drawLine (c.getCentreX(), c.getY(), c.getCentreX(), c.getBottom(), 1.0f);
+            g.drawLine (c.getX(), c.getCentreY(), c.getRight(), c.getCentreY(), 1.0f);
+            g.drawLine (c.getX(), c.getY(), c.getRight(), c.getBottom(), 0.6f);
+            g.drawLine (c.getRight(), c.getY(), c.getX(), c.getBottom(), 0.6f);
+            g.setFont (juce::FontOptions (9.0f)); g.setColour (phos.withAlpha (0.45f));
+            g.drawText ("L", c.withSize (12, 12).toNearestInt(), juce::Justification::centred);
+            g.drawText ("R", c.withLeft (c.getRight() - 12).withHeight (12).toNearestInt(), juce::Justification::centred);
+            if (! silent)
+            {
+                const float gain = 0.7f / std::max (0.2f, peakHold);
+                constexpr int N = EchoformProcessor::scopeSize;
+                juce::Path trace;
+                for (int i = N - 1024; i < N; ++i)
+                {
+                    const float m = (L[(size_t) i] + R[(size_t) i]) * 0.7071f * gain, sd = (L[(size_t) i] - R[(size_t) i]) * 0.7071f * gain;
+                    const float x = c.getCentreX() - juce::jlimit (-1.0f, 1.0f, sd) * c.getWidth() * 0.5f;
+                    const float y = c.getCentreY() - juce::jlimit (-1.0f, 1.0f, m) * c.getHeight() * 0.5f;
+                    if (i == N - 1024) trace.startNewSubPath (x, y); else trace.lineTo (x, y);
+                }
+                g.setColour (phos.withAlpha (0.18f)); g.strokePath (trace, juce::PathStrokeType (3.0f));
+                g.setColour (phos.withAlpha (0.8f)); g.strokePath (trace, juce::PathStrokeType (0.9f));
+            }
+            Theme::crtOverlay (g, glass);
+        }
+        // ---- readouts
+        {
+            auto lcd = read.reduced (0, 4);
+            const float db = juce::Decibels::gainToDecibels (peakHold, -90.0f);
+            const auto peakText = silent ? juce::String ("Spitze  --") : T ("Spitze  ") + juce::String (db, 1) + " dB";
+            const auto corrText = silent ? juce::String ("Phase  --") : T ("Phase  ") + (corr >= 0 ? "+" : "") + juce::String (corr, 2);
+            juce::Rectangle<float> a, b;
+            if (stacked)
+            {
+                lcd = lcd.withHeight (std::min (lcd.getHeight(), 150.0f)).withY (lcd.getCentreY() - std::min (lcd.getHeight(), 150.0f) * 0.5f);
+                a = lcd.removeFromTop (30); lcd.removeFromTop (10);
+                b = lcd.removeFromTop (30); lcd.removeFromTop (14);
+                // phase bar: -1 (out of phase, vanishes in mono) .. +1 (mono)
+                auto bar = lcd.removeFromTop (16);
+                Theme::lcdWindow (g, bar);
+                auto in = bar.reduced (4, 4);
+                g.setColour (Colours::lcdInk.withAlpha (0.35f)); g.drawVerticalLine ((int) in.getCentreX(), in.getY() - 2, in.getBottom() + 2);
+                if (! silent)
+                {
+                    const float x = in.getCentreX() + juce::jlimit (-1.0f, 1.0f, corr) * in.getWidth() * 0.5f;
+                    g.setColour (corr < 0.0f ? juce::Colour (0xffa3271c) : Colours::lcdInk);
+                    g.fillRect (juce::Rectangle<float> (std::min (x, in.getCentreX()), in.getY(), std::abs (x - in.getCentreX()) + 1.0f, in.getHeight()));
+                }
+                g.setColour (Colours::ink.withAlpha (0.7f)); g.setFont (juce::FontOptions (9.0f, juce::Font::bold));
+                auto lab = lcd.removeFromTop (14);
+                g.drawText ("-1", lab.toNearestInt(), juce::Justification::left);
+                g.drawText ("0", lab.toNearestInt(), juce::Justification::centred);
+                g.drawText ("+1", lab.toNearestInt(), juce::Justification::right);
+            }
+            else
+            {
+                a = lcd.removeFromLeft (lcd.getWidth() * 0.5f).reduced (4, 0); b = lcd.reduced (4, 0);
+            }
+            readout (g, a, peakText, db > -0.3f && ! silent ? juce::Colour (0xffa3271c) : Colours::lcdInk);
+            readout (g, b, corrText, corr < 0.0f && ! silent ? juce::Colour (0xffa3271c) : Colours::lcdInk);
+        }
+    }
+private:
+    static void grid (juce::Graphics& g, juce::Rectangle<float> c, int nx, int ny)
+    {
+        g.setColour (juce::Colour (0xff8ff0d8).withAlpha (0.08f));
+        for (int i = 1; i < nx; ++i) g.drawVerticalLine ((int) (c.getX() + c.getWidth() * i / nx), c.getY(), c.getBottom());
+        for (int i = 1; i < ny; ++i) g.drawHorizontalLine ((int) (c.getY() + c.getHeight() * i / ny), c.getX(), c.getRight());
+        g.setColour (juce::Colour (0xff8ff0d8).withAlpha (0.16f));
+        g.drawHorizontalLine ((int) c.getCentreY(), c.getX(), c.getRight());
+    }
+    static void readout (juce::Graphics& g, juce::Rectangle<float> r, const juce::String& t, juce::Colour c)
+    {
+        Theme::lcdWindow (g, r);
+        g.setColour (c); g.setFont (Theme::mono (14.0f));
+        g.drawText (t, r.toNearestInt(), juce::Justification::centred);
+    }
+    EchoformProcessor& proc;
+    std::array<float, EchoformProcessor::scopeSize> L {}, R {};
+    int lastWrite = -1; bool silent = true;
+    float peakHold = 0.0f, corr = 1.0f;
+};
 // =====================================================================================
 class FxPage : public juce::Component
 {
 public:
-    FxPage (juce::AudioProcessorValueTreeState& s)
-        : chorus (T ("Chorus"), Colours::fx, s, { "chorusMix", "chorusRate", "chorusDepth" }),
+    FxPage (EchoformProcessor& p, juce::AudioProcessorValueTreeState& s)
+        : monitor (p), chorus (T ("Chorus"), Colours::fx, s, { "chorusMix", "chorusRate", "chorusDepth" }),
           delay (T ("Delay"), Colours::fx, s, { "delayMix", "delaySync", "delayDiv", "delayTime", "delayFb", "delayPing" }),
           reverb (T ("Hall"), Colours::fx, s, { "reverbMix", "reverbSize", "reverbDamp" }),
           master (T ("Ausgang"), Colours::fx, s, { "fxWidth", "master" }),
           sidechain (T ("Sidechain / Ducking"), Colours::import, s, { "scSource", "scTarget", "scAmount", "scThreshold", "scAttack", "scRelease", "scChan" }),
           cubase (T ("CELL in Cubase"), T ("• Instrumentenspur anlegen und 'CELL' wählen (Kategorie Synth/Sampler).\n• Synth, Bass-Labor und Sampler teilen sich diese Effekte. Für getrennte Bearbeitung in Cubase: Effekte hier auf 0 stellen und Insert-Effekte der Spur nutzen.\n• Sidechain mit Audio: Im Plug-in-Fenster von Cubase oben die Sidechain-Taste aktivieren, in der Kick-Spur bei den Sends/Routing „CELL – Sidechain“ als Ziel wählen und hier Quelle „Sidechain-Eingang“ einstellen.\n• Sidechain per MIDI: Quelle „MIDI-Trigger“ und eine MIDI-Spur auf den Trigger-Kanal (Standard 16) legen – jede Note dort duckt das Ziel, ohne zu klingen.\n• Zwei MIDI-Spuren auf dieselbe Instanz routen und Synth bzw. Sampler auf verschiedene MIDI-Kanäle legen (Seiten Synth/Sampler) – so spielst du beide getrennt.\n• Delay und LFO folgen im Sync-Modus dem Projekttempo.\n• Cubase-Presets (.vstpreset) speichern den kompletten Zustand inklusive des geladenen Samples.\n• Quick Controls: Rechtsklick in Cubase auf ein Quick-Control-Feld und beliebigen CELL-Parameter zuweisen."), Colours::fx)
     {
-        for (auto* c : std::initializer_list<juce::Component*> { &chorus, &delay, &reverb, &master, &sidechain, &cubase }) addAndMakeVisible (c);
+        for (auto* c : std::initializer_list<juce::Component*> { &chorus, &delay, &reverb, &master, &sidechain, &cubase, &monitor }) addAndMakeVisible (c);
     }
     void resized() override
     {
         auto r = getLocalBounds();
         RowLayout::layout (r.removeFromTop (rowH), { { &chorus, sectionWidth (3) }, { &delay, sectionWidth (5, 1) }, { &reverb, sectionWidth (3) }, { &master, sectionWidth (2) } });
         r.removeFromTop (8);
-        RowLayout::layout (r.removeFromTop (rowH), { { &sidechain, sectionWidth (4, 3) }, { nullptr, 300 } });
-        r.removeFromTop (8);
-        cubase.setBounds (r.removeFromTop (230));
+        // left: sidechain above the Cubase notes; right: the output monitor over both rows
+        auto low = r.withTrimmedBottom (4);
+        auto left = low.removeFromLeft (sectionWidth (4, 3));
+        low.removeFromLeft (8);
+        monitor.setBounds (low);
+        sidechain.setBounds (left.removeFromTop (rowH));
+        left.removeFromTop (8);
+        cubase.setBounds (left);
     }
+    OutputMonitor monitor;
     Section chorus, delay, reverb, master, sidechain;
     InfoPanel cubase;
 };
@@ -1291,7 +1468,7 @@ public:
     enum Page { pLibrary, pSynth, pBass, pSampler, pImport, pFinder, pFx };
     Content (EchoformProcessor& p)
         : proc (p), libraryPage (p), synthPage (p), bassPage (p), samplerPage (p), importPage (p),
-          finderPage (p, [this] (int i) { showPage (i); }), fxPage (p.apvts),
+          finderPage (p, [this] (int i) { showPage (i); }), fxPage (p, p.apvts),
           keyboard (p),
           scaleOn (p.apvts, *findDef ("scaleOn"), Colours::synth), scaleRoot (p.apvts, *findDef ("scaleRoot"), Colours::synth),
           scaleType (p.apvts, *findDef ("scaleType"), Colours::synth), scaleMode (p.apvts, *findDef ("scaleMode"), Colours::synth)

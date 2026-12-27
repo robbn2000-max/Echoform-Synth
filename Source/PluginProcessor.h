@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_audio_utils/juce_audio_utils.h>
@@ -104,6 +105,11 @@ public:
     static juce::File userPresetFolder();
 
     std::atomic<float> outputLevel { 0.0f };
+    // last output samples for the monitor screen on the effects page (written by the audio thread, read by the UI;
+    // a torn read only shows as one odd dot, never as a glitch in the sound)
+    static constexpr int scopeSize = 2048;
+    std::array<std::atomic<float>, scopeSize> scopeL {}, scopeR {};
+    std::atomic<int> scopeWrite { 0 };
     // A whole new sound arrives: fade out, swap every parameter in silence, start clean. Otherwise the tail of the
     // old sound would be bent through all half-loaded settings in between.
     struct SwapGuard

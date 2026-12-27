@@ -233,6 +233,17 @@ void EchoformProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     else { out.copyFrom (0, 0, st, 0, 0, n); out.copyFrom (1, 0, st, 1, 0, n); }
 
     outputLevel.store (std::max (outputLevel.load() * 0.8f, out.getMagnitude (0, n)));
+    {
+        const float* l = st.getReadPointer (0); const float* r = st.getReadPointer (1);
+        int w = scopeWrite.load (std::memory_order_relaxed);
+        for (int i = 0; i < n; ++i)
+        {
+            scopeL[(size_t) w].store (l[i], std::memory_order_relaxed);
+            scopeR[(size_t) w].store (r[i], std::memory_order_relaxed);
+            w = (w + 1) & (scopeSize - 1);
+        }
+        scopeWrite.store (w, std::memory_order_release);
+    }
     midi.clear();
 }
 

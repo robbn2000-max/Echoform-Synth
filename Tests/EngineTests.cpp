@@ -376,9 +376,18 @@ static juce::TextButton* findButton (juce::Component& c, const juce::String& tex
     return nullptr;
 }
 
+#if JUCE_LINUX
+ #include <dlfcn.h>
+static int ignoreXErrors (void*, void*) { return 0; }   // xvfb without a window manager lacks some atoms
+#endif
+
 static void snapshots (const juce::File& dir)
 {
     juce::ScopedJuceInitialiser_GUI init;
+   #if JUCE_LINUX
+    if (auto* x = dlopen ("libX11.so.6", RTLD_NOW | RTLD_GLOBAL))
+        if (auto* fn = reinterpret_cast<void* (*) (int (*) (void*, void*))> (dlsym (x, "XSetErrorHandler"))) fn (ignoreXErrors);
+   #endif
     dir.createDirectory();
     EchoformProcessor p;
     p.setPlayConfigDetails (0, 2, 44100, 512);
@@ -432,6 +441,20 @@ static void snapshots (const juce::File& dir)
     for (int i = 0; i < juce::numElementsInArray (tabs); ++i)
     {
         if (auto* b = findButton (*ed, juce::String::fromUTF8 (tabs[i]))) b->onClick();
+        if (juce::String::fromUTF8 (tabs[i]) == "Effekte")
+        {
+            // play a chord so the output monitor has something to show; it only runs while on screen
+            ed->addToDesktop (0); ed->setVisible (true);
+            juce::AudioBuffer<float> io (2, 512); juce::MidiBuffer mb;
+            p.setParamValue ("fxWidth", 0.4f);
+            for (int b = 0; b < 40; ++b)
+            {
+                mb.clear();
+                if (b == 0) for (int nn : { 48, 55, 60, 64 }) mb.addEvent (juce::MidiMessage::noteOn (1, nn, (juce::uint8) 100), 0);
+                io.clear(); p.processBlock (io, mb);
+            }
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
+        }
         auto* edc = dynamic_cast<EchoformEditor*> (ed.get());
         if (edc != nullptr) if (auto* crt = edc->getCrtScreen()) crt->showAnimationFrame (0, 1.0f);   // still picture
         auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
@@ -623,10 +646,6 @@ static ParamControl* findControl (juce::Component& c, const juce::String& id)
     return nullptr;
 }
 
-#if JUCE_LINUX
- #include <dlfcn.h>
-static int ignoreXErrors (void*, void*) { return 0; }   // headless X server without a window manager lacks some atoms
-#endif
 
 static void testCrtMouse()
 {
