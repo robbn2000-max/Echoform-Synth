@@ -43,6 +43,7 @@ jobs:
           mkdir -p dist
           codesign --force --deep -s - build/Echoform_artefacts/Release/VST3/CELL.vst3
           codesign --force --deep -s - build/Echoform_artefacts/Release/Standalone/CELL.app
+          lipo -info build/Echoform_artefacts/Release/VST3/CELL.vst3/Contents/MacOS/CELL
           ditto -c -k --keepParent build/Echoform_artefacts/Release/VST3/CELL.vst3 dist/CELL-VST3-macOS.zip
           ditto -c -k --keepParent build/Echoform_artefacts/Release/Standalone/CELL.app dist/CELL-App-macOS.zip
 
