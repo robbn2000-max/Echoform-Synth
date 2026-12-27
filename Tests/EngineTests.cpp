@@ -464,6 +464,7 @@ static void snapshots (const juce::File& dir)
 #include "LibraryCheck.inc"
 #include "LibraryQa.inc"
 #include "BankBuilder.inc"
+#include "LayoutTest.inc"
 
 static void testKeyMapping()
 {
@@ -725,6 +726,7 @@ int main()
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_HOLDTEST", {}); d.isNotEmpty()) { holdTest (juce::File (d)); return 0; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_ANALYSE", {}); d.isNotEmpty()) { juce::ScopedJuceInitialiser_GUI ini; double sr = 44100; auto m = readMono (juce::File (d), sr); juce::AudioBuffer<float> b (1, (int) m.size()); b.copyFrom (0, 0, m.data(), (int) m.size()); auto x = prepareMono (b, sr, 3.0); auto a = analyseSound (x, sr); std::cout << a.describe() << "\nconf " << a.pitchConfidence << " f0 " << a.f0 << "\n"; return 0; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_PACKTEST", {}); d.isNotEmpty()) { packTest (juce::File (d)); return 0; }
+    if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_LAYOUT", {}).isNotEmpty()) { juce::ScopedJuceInitialiser_GUI ini; layouttest::testControlsVisible(); return failures > 0 ? 1 : 0; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_SNAPSHOTS", {}); d.isNotEmpty()) { snapshots (juce::File (d)); return 0; }
     testSynthPresets();
     testSynthModes();
@@ -743,6 +745,7 @@ int main()
     testKeyMapping();
     testLoopAndPreset();
     libcheck::testPresetLibrary();
+    layouttest::testControlsVisible();
     libcheck::testBlockBoundaries();
     libcheck::testSoundChange();
     testStereo();

@@ -65,6 +65,11 @@ private:
         inline void push (float x) { hist[pos] = hist[pos + taps] = x; if (++pos == taps) pos = 0; }
         float read() const;
     };
+    // Knob values themselves glide for a few milliseconds, so that automation, MIDI controllers and the wheel do
+    // not step from block to block. At a note start they are exact, a static sound is not changed.
+    struct Soft { float v = 0; float to (float target, float coef, bool snap) { v = snap ? target : v + (target - v) * coef; return v; } };
+    Soft kWaveA, kWaveB, kFm, kMix, kVib, kWheel, kBend, kFineA, kFineB, kWarpA, kWarpB, kNoiseA, kNoiseB, kSub, kDrive, kCut, kReso, kFltEnv;
+    Ramp waveBR, warpAR, warpBR, noiseAR, noiseBR, subR, driveR;
     Decimator decL, decR;
     int over = 1;                            // 1 or 4, decided when a note starts
     Ramp waveR, mixR, fmR, tremR;
