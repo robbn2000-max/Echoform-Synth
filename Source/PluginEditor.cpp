@@ -403,17 +403,18 @@ public:
         auto r = getLocalBounds();
         auto left = r.removeFromLeft (r.getWidth() * 58 / 100);
         r.removeFromLeft (12);
-        wave.setBounds (left.removeFromTop (260));
-        left.removeFromTop (8);
-        auto row = left.removeFromTop (36);
+        // left: the sound and what CELL hears in it; right: rebuilding it, with the how-to under the variants
+        exportMidi.setBounds (left.removeFromBottom (30).removeFromLeft (260));
+        left.removeFromBottom (8);
+        analysisScreen = left.removeFromBottom (140);
+        analysis.setBounds (analysisScreen.reduced (16, 12));
+        left.removeFromBottom (12);
+        auto row = left.removeFromBottom (36);
+        left.removeFromBottom (8);
+        wave.setBounds (left);
         chooseButton.setBounds (row.removeFromLeft (170)); row.removeFromLeft (8);
         listenButton.setBounds (row.removeFromLeft (170)); row.removeFromLeft (8);
         toSampler.setBounds (row.removeFromLeft (200));
-        left.removeFromTop (12);
-        analysisScreen = left.removeFromTop (128);
-        analysis.setBounds (analysisScreen.reduced (16, 12));
-        exportMidi.setBounds (left.removeFromTop (30).removeFromLeft (260));
-        help.setBounds (left.withTrimmedTop (8));
 
         auto top = r.removeFromTop (36);
         quality.setBounds (top.removeFromLeft (180)); top.removeFromLeft (8);
@@ -424,6 +425,7 @@ public:
         for (auto* b : results) { b->setBounds (r.removeFromTop (46)); r.removeFromTop (6); }
         r.removeFromTop (6);
         playMatch.setBounds (r.removeFromTop (36));
+        help.setBounds (r.withTrimmedTop (14).withTrimmedBottom (4));
     }
     void paint (juce::Graphics& g) override
     {
