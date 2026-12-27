@@ -369,7 +369,11 @@ void EchoformProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         {
             if (! isDirectOutActive (i)) continue;
             auto bus = getBusBuffer (buffer, false, i + 1);
-            for (int c = 0; c < std::min (2, bus.getNumChannels()); ++c) bus.copyFromWithRamp (c, 0, mods[i]->getReadPointer (c), n, from, to);
+            for (int c = 0; c < std::min (2, bus.getNumChannels()); ++c)
+            {
+                bus.copyFromWithRamp (c, 0, mods[i]->getReadPointer (c), n, from, to);
+                if (auto* d = bus.getWritePointer (c); bus.getMagnitude (c, 0, n) > 0.9f) for (int k = 0; k < n; ++k) d[k] = safetyClip (d[k]);
+            }
             if (swap == swapFadeOut) bus.applyGainRamp (0, n, 1.0f, 0.0f); else if (swap == swapMuted) bus.clear();
             mods[i]->clear (0, n);
         }

@@ -109,3 +109,13 @@ if(ECHOFORM_BUILD_SOAK)
   target_link_libraries(CellSoak PRIVATE juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra
     juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 endif()
+
+# Songs aus JSON mit CELL spielen: Stems, Mix und Cubase-Presets (Tools/SongRender)
+option(ECHOFORM_BUILD_SONGRENDER "Build the SongRender tool" OFF)
+if(ECHOFORM_BUILD_SONGRENDER)
+  juce_add_console_app(SongRender PRODUCT_NAME "SongRender")
+  target_sources(SongRender PRIVATE Tools/SongRender/SongMain.cpp ${ECHOFORM_DSP_SOURCES} Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/UiComponents.cpp Source/LibraryPage.cpp Source/WorldArt.cpp Source/CrtScreen.cpp)
+  target_compile_definitions(SongRender PRIVATE ${ECHOFORM_DEFS} JucePlugin_Name="CELL" ECHOFORM_TEST_BUILD=1 JUCE_MODAL_LOOPS_PERMITTED=1
+    JucePlugin_IsSynth=1 JucePlugin_WantsMidiInput=1 JucePlugin_ProducesMidiOutput=0 JucePlugin_IsMidiEffect=0)
+  target_link_libraries(SongRender PRIVATE EchoformFonts CellLibraryData juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
+endif()

@@ -33,6 +33,9 @@ inline float fastTanh (float x)
     return x * (27.0f + x2) / (27.0f + 9.0f * x2);
 }
 
+// safety for ears and speakers: transparent up to 0.9, never above 1
+inline float safetyClip (float s) { return std::abs (s) <= 0.9f ? s : std::copysign (0.9f + 0.1f * fastTanh ((std::abs (s) - 0.9f) * 10.0f), s); }
+
 // Topology-preserving state variable filter (Zavalishin)
 // MIDI channel filter that never strands a note: a note-off (and pedal-up / all-notes-off) still
 // reaches the engine when the channel setting changed while the note was held.

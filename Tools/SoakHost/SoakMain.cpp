@@ -237,7 +237,7 @@ struct Instance
 
             // checks
             bool bad = false; float peak = 0; double sq = 0;
-            for (int ch = 0; ch < juce::jmin (2, plugin->getTotalNumOutputChannels()); ++ch)
+            for (int ch = 0; ch < plugin->getTotalNumOutputChannels(); ++ch)       // single outputs included
                 for (int i = 0; i < n; ++i)
                 {
                     const float v = buf.getSample (ch, i);

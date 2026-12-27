@@ -152,9 +152,7 @@ void FxChain::process (juce::AudioBuffer<float>& buffer, const FxParams& p, doub
         for (int c = 0; c < buffer.getNumChannels(); ++c)
         {
             float& s = buffer.getWritePointer (c)[i];
-            s *= g;
-            // gentle safety clipper
-            if (std::abs (s) > 0.9f) s = std::copysign (0.9f + 0.1f * fastTanh ((std::abs (s) - 0.9f) * 10.0f), s);
+            s = safetyClip (s * g);
         }
     }
 
