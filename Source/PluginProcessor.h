@@ -110,6 +110,7 @@ public:
     static constexpr int scopeSize = 2048;
     std::array<std::atomic<float>, scopeSize> scopeL {}, scopeR {};
     std::atomic<int> scopeWrite { 0 };
+    std::atomic<int64_t> scopeCount { 0 };       // samples written so far: tells the screen whether new audio arrived
     // A whole new sound arrives: fade out, swap every parameter in silence, start clean. Otherwise the tail of the
     // old sound would be bent through all half-loaded settings in between.
     struct SwapGuard

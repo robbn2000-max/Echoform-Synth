@@ -451,13 +451,21 @@ static void snapshots (const juce::File& dir)
             for (int b = 0; b < 40; ++b)
             {
                 mb.clear();
-                if (b == 0) for (int nn : { 48, 55, 60, 64 }) mb.addEvent (juce::MidiMessage::noteOn (1, nn, (juce::uint8) 100), 0);
+                if (b == 0) for (int nn : { 48, 55, 60, 64 }) mb.addEvent (juce::MidiMessage::noteOn (1, nn, (juce::uint8) 60), 0);
                 io.clear(); p.processBlock (io, mb);
             }
             for (int k = 0; k < 8; ++k)   // keep audio flowing while the monitor's timer ticks, like a running host
             {
-                for (int b = 0; b < 4; ++b) { mb.clear(); io.clear(); p.processBlock (io, mb); }
+                for (int b = 0; b < 4; ++b)
+                {
+                    mb.clear(); io.clear();
+                    if (k == 6 && b == 0)   // strike the chord again so the picture shows the attack, not a fading tail
+                        for (int nn : { 48, 55, 60, 64 }) { mb.addEvent (juce::MidiMessage::noteOff (1, nn), 0); mb.addEvent (juce::MidiMessage::noteOn (1, nn, (juce::uint8) 60), 1); }
+                    p.processBlock (io, mb);
+                }
                 juce::MessageManager::getInstance()->runDispatchLoopUntil (40);
+                if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_SNAPDBG", {}).isNotEmpty())
+                    std::cout << "monitor k=" << k << " level " << p.outputLevel.load() << " write " << p.scopeWrite.load() << " showing " << (int) ed->isShowing() << "\n";
             }
         }
         auto* edc = dynamic_cast<EchoformEditor*> (ed.get());

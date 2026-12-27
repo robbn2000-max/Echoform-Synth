@@ -467,14 +467,16 @@ public:
     explicit OutputMonitor (EchoformProcessor& p) : proc (p) { startTimerHz (12); }
     void timerCallback() override
     {
-        if (! isShowing()) { silent = true; lastWrite = -1; return; }
-        const int w = proc.scopeWrite.load (std::memory_order_acquire);
-        if (w == lastWrite)                                 // no new audio (transport stopped, plug-in idle)
+        if (! isShowing()) { silent = true; lastCount = -1; return; }
+        // the sample count, not the ring position: with 512-sample blocks the position can come round to the same place
+        const auto count = proc.scopeCount.load (std::memory_order_acquire);
+        if (count == lastCount)                             // no new audio (transport stopped, plug-in idle)
         {
             if (! silent) { silent = true; repaintScreens(); }
             return;
         }
-        lastWrite = w;
+        lastCount = count;
+        const int w = proc.scopeWrite.load (std::memory_order_relaxed);
         constexpr int N = EchoformProcessor::scopeSize;
         float peak = 0.0f; double lr = 0, ll = 0, rr = 0;
         for (int i = 0; i < N; ++i)
@@ -639,7 +641,7 @@ private:
     }
     EchoformProcessor& proc;
     std::array<float, EchoformProcessor::scopeSize> L {}, R {};
-    int lastWrite = -1; bool silent = true;
+    int64_t lastCount = -1; bool silent = true;
     float peakHold = 0.0f, corr = 1.0f;
     juce::Array<juce::Rectangle<float>> screens;
     int shownReadout = -2, readoutTick = 0;

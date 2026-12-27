@@ -242,7 +242,8 @@ void EchoformProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
             scopeR[(size_t) w].store (r[i], std::memory_order_relaxed);
             w = (w + 1) & (scopeSize - 1);
         }
-        scopeWrite.store (w, std::memory_order_release);
+        scopeWrite.store (w, std::memory_order_relaxed);
+        scopeCount.fetch_add (n, std::memory_order_release);
     }
     midi.clear();
 }
