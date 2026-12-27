@@ -14,7 +14,7 @@ static double spikeCpu() { timespec ts {}; clock_gettime (CLOCK_THREAD_CPUTIME_I
 static void spikeTest()
 {
     juce::ScopedJuceInitialiser_GUI init;
-    const double sr = 48000;
+    const double sr = juce::jlimit (22050.0, 192000.0, juce::SystemStats::getEnvironmentVariable ("ECHOFORM_SPIKESR", "48000").getDoubleValue());
     const int bs = juce::jlimit (16, 4096, juce::SystemStats::getEnvironmentVariable ("ECHOFORM_SPIKEBS", "256").getIntValue());
     const double budget = bs / sr;
     const int blocks = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_SPIKEBLOCKS", "60000").getIntValue();
@@ -28,6 +28,9 @@ static void spikeTest()
         for (auto& [k, v] : std::vector<std::pair<const char*, float>> { { "synthOn", 1 }, { "smpOn", 1 }, { "bassOn", 1 }, { "kickOn", 1 }, { "uniVoices", 7 },
                  { "smpMode", 1 }, { "chorusMix", 0.5f }, { "delayMix", 0.4f }, { "reverbMix", 0.5f }, { "bassMode", 2 }, { "ampR", 2.0f }, { "smpR", 2.0f } })
             p.setParamValue (k, v);
+        // ECHOFORM_SPIKEOFF=synthOn,smpOn,...: switch single modules off to see where the time goes
+        for (auto& id : juce::StringArray::fromTokens (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_SPIKEOFF", {}), ",", {}))
+            p.setParamValue (id, 0);
     }
     std::mt19937 r (7);
     auto rnd = [&] { return std::uniform_real_distribution<float> (0, 1) (r); };

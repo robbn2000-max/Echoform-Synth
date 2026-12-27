@@ -118,7 +118,9 @@ void SynthVoice::render (float* outL, float* outR, int n, const SynthParams& p, 
         const bool bends = p.fmAmount > 0 || p.fmEnv > 0 || p.oscAWarpMode > 0 || p.oscBWarpMode > 0 || (p.wheelTarget == 2 && p.wheelAmount > 0 && wheel > 0);
         const float top = currentPitch + std::max (p.oscAOct * 12.0f + p.oscASemi, bends || p.oscMix > 0 || p.mixEnv > 0 ? p.oscBOct * 12.0f + p.oscBSemi : -99.0f);
         const bool legato = p.voiceMode != 0;     // the same voice goes on to play higher notes without starting anew
-        over = (bends && (top > 40.0f || legato)) || (p.fltDrive > 0 && legato) || (p.fltDrive > 0 && top > 57.0f) || top > 84.0f ? 4 : 1;
+        // aliasing depends on pitch relative to the sample rate: at 88.2/96 kHz and up every threshold sits an octave higher
+        const float hiRate = fsr >= 88000.0f ? 12.0f : 0.0f;
+        over = (bends && (top > 40.0f + hiRate || legato)) || (p.fltDrive > 0 && legato) || (p.fltDrive > 0 && top > 57.0f + hiRate) || top > 84.0f + hiRate ? 4 : 1;
         decL.clear(); decR.clear();
     }
     const int os = over; const float osInv = 1.0f / (float) os;
@@ -395,6 +397,7 @@ SynthVoice* SynthEngine::findVoiceFor (int)
 
 void SynthEngine::noteOn (int note, float vel)
 {
+    if (! params.on) return;             // a switched-off synth takes no new notes (same as sampler and Bass-Labor)
     heldNotes.erase (std::remove (heldNotes.begin(), heldNotes.end(), note), heldNotes.end());
     heldNotes.push_back (note);
     const float startPitch = (params.glide > 0.0005f && lastPitch >= 0) ? lastPitch : -1.0f;
@@ -446,6 +449,8 @@ void SynthEngine::noteOff (int note)
 void SynthEngine::render (juce::AudioBuffer<float>& buffer, int start, int num)
 {
     gain.setTargetValue (params.on ? juce::Decibels::decibelsToGain (params.level, -48.0f) : 0.0f);
+    // switched off and faded out: stop the voices instead of computing them into a gain of 0
+    if (! params.on && ! gain.isSmoothing()) { for (auto& v : voices) if (v.isActive()) v.kill(); return; }
     if ((int) scratch.size() < num) scratch.resize ((size_t) num);
     if ((int) scratchR.size() < num) scratchR.resize ((size_t) num);
     std::fill (scratch.begin(), scratch.begin() + num, 0.0f);

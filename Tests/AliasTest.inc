@@ -48,7 +48,7 @@ static double aliasRatioDb (EchoformProcessor& p, int note, double sr, double fu
 static void aliasTest()
 {
     juce::ScopedJuceInitialiser_GUI init;
-    const double sr = 48000;
+    const double sr = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_ALIASSR", "48000").getDoubleValue();
     struct Case { juce::String name; std::vector<std::pair<const char*, float>> v; };
     std::vector<Case> cases;
     const char* shapes[] = { "Sinus", "Dreieck", "Saege", "Rechteck", "Puls" };
