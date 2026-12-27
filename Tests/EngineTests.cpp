@@ -492,6 +492,7 @@ static void snapshots (const juce::File& dir)
 #include "LibraryQa.inc"
 #include "BankBuilder.inc"
 #include "LayoutTest.inc"
+#include "AliasTest.inc"
 
 static void testKeyMapping()
 {
@@ -866,6 +867,7 @@ int main()
     if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_MAPPING", {}).isNotEmpty()) { testKeyMapping(); return failures; }
     if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_CRT", {}).isNotEmpty()) { testCrtMouse(); return failures; }
     if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_SPIKES", {}).isNotEmpty()) { spikeTest(); return 0; }
+    if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_ALIAS", {}).isNotEmpty()) { aliasTest(); return 0; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_PRESETAUDIT", {}); d.isNotEmpty()) { presetAudit (d == "1" ? juce::File() : juce::File (d)); return 0; }
     if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_LEAK", {}).isNotEmpty()) { leakTest(); return 0; }
     if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_UIIDLE", {}).isNotEmpty()) { uiIdleTest(); return 0; }
