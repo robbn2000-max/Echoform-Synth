@@ -14,7 +14,7 @@ CLASSICS = ['Arp + BPM', 'Bells + Vibes', 'Bowed Colors', 'Distortion', 'Electro
 # the world a genre leans to, for sounds that are defined by their genre (drums, basses, risers)
 SCENE = {'Hip-Hop': 'Studio A', 'Trap': 'Studio A', 'Drill': 'Studio A', 'R&B': 'Studio A', 'Pop': 'Studio A', 'EDM': 'Studio A', 'Future Bass': 'Studio A', 'Afro & Dancehall': 'Studio A',
          'Boom Bap': 'Bandsalat', 'Lo-Fi': 'Bandsalat', 'House': 'Strobo', 'Techno': 'Strobo', 'Trance': 'Strobo', 'UK Garage': 'Strobo',
-         'Hardstyle': 'Starkstrom', 'Dubstep': 'Starkstrom', 'Drum and Bass': 'Starkstrom', 'Synthwave': 'Spannungswerk', 'Ambient': 'Schwerelos', 'Cinematic': 'Neonleinwand'}
+         'Hardstyle': 'Starkstrom', 'Dubstep': 'Starkstrom', 'Drum and Bass': 'Starkstrom', 'Synthwave': 'Spannungswerk', 'Ambient': 'Schwerelos', 'Cinematic': 'Neonleinwand', 'Metal': 'Starkstrom'}
 S = '*'   # placeholder: world of the first genre
 
 T = {  # noun: (worlds, classic categories)
@@ -39,6 +39,10 @@ T = {  # noun: (worlds, classic categories)
  'Wavepluck': ('Kellerlabor|Glasfaser', 'Synth Short'), 'Kurzsequenz': ('Strobo|Spannungswerk', 'Synth Short'), 'Saite': ('Biotop|Glut', 'Guitars'), 'Nylongitarre': ('Instrumentarium|Glut', 'Guitars'), 'Stahlsaite': ('Instrumentarium|Kammerspiel', 'Guitars'),
  'Dämpfgitarre': ('Instrumentarium|Studio A', 'Guitars|Synth Short'), 'Chorusgitarre': ('Instrumentarium|Spannungswerk', 'Guitars'), 'Zerrgitarre': ('Starkstrom|Instrumentarium', 'Guitars|Distortion'), 'Flageolett': ('Petrischale|Schwerelos', 'Guitars|Bells + Vibes'),
  'Harfe': ('Instrumentarium|Kammerspiel', 'Guitars|Percussive Organic'), 'Bordunlaute': ('Instrumentarium|Biotop', 'Ethnic World|Guitars'), 'Wölbzither': ('Instrumentarium|Biotop', 'Ethnic World|Guitars'), 'Hackbrett': ('Instrumentarium|Kammerspiel', 'Ethnic World|Percussive Organic'),
+ 'Metalgitarre': ('Starkstrom|Instrumentarium', 'Guitars|Distortion'), 'Riffgitarre': ('Starkstrom|Instrumentarium', 'Guitars|Distortion'), 'Palm Mute': ('Starkstrom|Instrumentarium', 'Guitars|Distortion'),
+ 'Djentgitarre': ('Starkstrom|Neonleinwand', 'Guitars|Distortion'), 'Thrashgitarre': ('Starkstrom|Instrumentarium', 'Guitars|Distortion'), 'Doomgitarre': ('Starkstrom|Kellerlabor', 'Guitars|Distortion'),
+ 'Metal-Lead': ('Starkstrom|Rampenlicht', 'Guitars|Distortion'), 'Zwillingslead': ('Starkstrom|Rampenlicht', 'Guitars|Distortion'), 'Obertonschrei': ('Starkstrom|Petrischale', 'Guitars|Distortion'), 'Düsterclean': ('Instrumentarium|Neonleinwand', 'Guitars'),
+ 'Metalbass': ('Starkstrom|Instrumentarium', 'Guitars|Distortion'), 'Djentbass': ('Starkstrom|Neonleinwand', 'Guitars|Distortion'), 'Fuzzbass': ('Starkstrom|Kellerlabor', 'Guitars|Distortion'), 'Fingerbass': ('Instrumentarium|Glut', 'Guitars'), 'Dämpfbass': ('Starkstrom|Instrumentarium', 'Guitars|Distortion'),
  # keys, organs, bells
  'E-Piano': ('Rampenlicht|Glut', 'Keyboards'), 'Tine': ('Glasfaser|Rampenlicht', 'Keyboards|Bells + Vibes'), 'Clavinet': ('Rampenlicht|Bandsalat', 'Keyboards'), 'Staubpiano': ('Bandsalat|Glut', 'Keyboards|Retro'), 'Housepiano': ('Strobo|Rampenlicht', 'Keyboards'),
  'Cembalo': ('Instrumentarium|Kammerspiel', 'Keyboards'), 'Akkordeon': ('Instrumentarium|Rampenlicht', 'Keyboards|Ethnic World'), 'Flügel': ('Rampenlicht|Instrumentarium', 'Keyboards'), 'Celesta': ('Kammerspiel|Instrumentarium', 'Keyboards|Bells + Vibes'),

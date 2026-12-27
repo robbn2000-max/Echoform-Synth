@@ -51,7 +51,7 @@ juce::String HostPresets::metaInfo (const PresetInfo& p)
         { "Hip-Hop", urban, "Rap/Hip Hop" }, { "Trap", urban, "Trap" }, { "Drill", urban, "Trap" }, { "Boom Bap", urban, "EastCoast Hip-Hop" }, { "Lo-Fi", "Ambient/ChillOut", nullptr },
         { "R&B", urban, "Modern R&B" }, { "Afro & Dancehall", "Pop", "Dancehall" }, { "Pop", "Pop", nullptr }, { "EDM", dance, "EDM" }, { "Future Bass", dance, "EDM" },
         { "House", dance, "House" }, { "Techno", dance, "Techno" }, { "Trance", dance, "Trance" }, { "Hardstyle", dance, "Hardstyle" }, { "Dubstep", dance, "Dubstep" },
-        { "Drum and Bass", dance, nullptr }, { "UK Garage", dance, "Garage" }, { "Synthwave", dance, "Synthwave" }, { "Ambient", "Ambient/ChillOut", nullptr }, { "Cinematic", "Soundtrack", nullptr } };
+        { "Drum and Bass", dance, nullptr }, { "UK Garage", dance, "Garage" }, { "Synthwave", dance, "Synthwave" }, { "Ambient", "Ambient/ChillOut", nullptr }, { "Cinematic", "Soundtrack", nullptr }, { "Metal", "Rock/Metal", nullptr } };
     static const char* const traits[][2] = {
         { "warm", "Warm" }, { "dunkel", "Dark" }, { "dumpf", "Dark" }, { "hell", "Bright" }, { "strahlend", "Bright" }, { "verzerrt", "Distorted" }, { "dreckig", "Distorted" }, { "klar", "Clear" },
         { "weich", "Soft" }, { "zart", "Soft" }, { "eisig", "Cold" }, { "glasig", "Glass" }, { "holz", "Wooden" }, { "holzig", "Wooden" }, { "blech", "Metallic" }, { "analog", "Analog" },

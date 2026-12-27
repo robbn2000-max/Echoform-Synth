@@ -358,3 +358,52 @@ rec('Atmosphäre', 'Netzbrummen', 'Techno|Cinematic|Lo-Fi|Ambient', 8, 36, 3, 's
 rec('Atmosphäre', 'Datenstrom', 'Techno|Drum and Bass|Dubstep|Cinematic', 8, 60, 3, 'digital knisternd', **atmo(ampA=(.05, .5), oscAType=1, oscATable=[DIGITAL, SPEKTRAL], oscAWave=(.2, .9), waveEnv=(-.4, .4), oscANoise=(.15, .5), oscBWave=.9, oscBOct=2, oscBSemi=6, oscMix=(0, .25), fmAmount=(.3, .8), fltMode=[BP, HP], cutoff=L(1200, 3500), reso=(.3, .7), fltEnv=0, lfoWave=4, lfoRate=L(6, 26), lfoFilter=(.35, .8), lfoAmp=(.3, .8), delayMix=(.1, .3)))
 rec('Atmosphäre', 'Klangteppich', 'Ambient|Lo-Fi|Cinematic|Future Bass', 9, 52, 4, 'weit harmonisch', **atmo(oscAWave=(.25, .5), oscBWave=(.2, .5), oscBSemi=[0, 5, 7], oscBOct=[0, 1], oscBFine=(4, 12), oscMix=(.35, .5), uniVoices=[3, 5], uniDetune=(.35, .55), cutoff=L(500, 1700), fltEnv=(.05, .3), modA=(1.5, 3.5), lfoRate=L(.05, .25), lfoFilter=(.1, .3), chorusMix=(.2, .5), reverbMix=(.35, .55)))
 rec('Atmosphäre', 'Obertonnebel', 'Ambient|Cinematic|Trance', 8, 50, 4, 'granular schwebend', **atmo(oscAType=1, oscATable=[OBERTON, FMBELL], oscAWave=(0, .4), waveEnv=(.3, .8), modA=(2, 4), oscBWave=0, oscBOct=2, oscBSemi=[0, 7], oscBFine=(-8, 8), oscMix=(.15, .4), uniVoices=[1, 3], uniDetune=.35, cutoff=L(1200, 4500), fltEnv=0, lfoAmp=(.1, .4), lfoRate=L(.2, 4), delayMix=(.2, .4), reverbMix=(.35, .55)))
+
+# ------------------------------------------------------------------------------------------- METAL (single notes and power chords, never phrases)
+# Oscillator type 2 is a plucked string: Form = where it is picked, Warp = palm of the hand on the bridge, noise = pick.
+# Unison 2 plays every note twice, left and right, like a doubled guitar. Amplifier and cabinet sit in the effect rack.
+WARMAMP, TUBE, CRUNCH, HIGHGAIN, FUZZ = range(5)
+NOCAB, MODERN, VINTAGE, COMBO, SMALL, BASSCAB = range(6)
+def axe(**k):
+    out = dict(oscAType=2, oscBType=2, oscAWave=(.45, .7), oscBWave=('mul', 'oscAWave', .95), oscAWarp=(.02, .1), oscBWarp=('mul', 'oscAWarp', 1.0), oscANoise=(.15, .4), oscMix=0, oscBOct=0, oscBSemi=7, oscBFine=(-2, 2),
+               uniVoices=2, uniDetune=(.18, .36), uniWidth=1, drift=(.05, .15), dropAmt=(.1, .35), dropTime=.03, ampA=.001, ampD=14, ampS=.9, ampR=(.05, .09), modS=0, fltMode=LP12, cutoff=18000, reso=0,
+               fltEnv=0, fltKey=0, velSens=.35, synthLevel=0, reverbMix=0, drvOn=1, drvType=HIGHGAIN, drvGain=(.45, .75), drvCab=MODERN, drvBass=(-.1, .3), drvMid=(-.35, .15), drvTreble=(-.1, .3), gateOn=1, gateThr=-56, gateRel=(40, 90), fxWidthMode=0)
+    out.update(k); return out
+rec('Gitarre', 'Metalgitarre', 'Metal', 8, 40, 1.2, 'powerchord verzerrt breit', **axe(oscMix=(.36, .46), drvCab=[MODERN, MODERN, VINTAGE]))
+rec('Gitarre', 'Riffgitarre', 'Metal', 7, 45, 1.0, 'einzelton verzerrt breit', **axe(drvGain=(.4, .65), drvMid=(-.1, .3), drvCab=[MODERN, VINTAGE]))
+rec('Gitarre', 'Palm Mute', 'Metal', 8, 40, .3, 'abgedämpft tight powerchord', **axe(oscMix=(.3, .44), oscAWarp=(.5, .74), drvBass=(.15, .5), drvGain=(.5, .8), oscANoise=(.3, .6), gateRel=(30, 60)))
+rec('Gitarre', 'Djentgitarre', 'Metal', 7, 33, .35, 'tief tight modern', **axe(oscAWave=(.65, .85), oscAWarp=(.4, .64), drvMid=(.1, .4), drvTreble=(.1, .4), drvBass=(-.4, 0), drvGain=(.4, .65), oscANoise=(.4, .8), gateThr=-50, gateRel=(20, 40), compOn=1, compThr=-24, compAtk=(8, 20), compGain=0))
+rec('Gitarre', 'Thrashgitarre', 'Metal', 6, 40, .8, 'mittenloch aggressiv', **axe(oscMix=(.36, .46), drvMid=(-.8, -.5), drvTreble=(.2, .5), drvBass=(.2, .5), oscAWarp=(.05, .3)))
+rec('Gitarre', 'Doomgitarre', 'Metal', 6, 33, 2, 'fuzz schwer tief', **axe(oscMix=(.36, .5), drvType=FUZZ, drvCab=VINTAGE, drvGain=(.5, .85), drvBass=(.2, .5), drvMid=(-.1, .3), drvTreble=(-.3, .1), oscAWave=(.3, .5), ampR=.25, gateRel=250, reverbMix=(.05, .16), reverbType=2, reverbSize=(.4, .7)))
+rec('Gitarre', 'Metal-Lead', 'Metal', 8, 69, 1.4, 'solo singend verzerrt', **axe(voiceMode=LEGATO, glide=(.02, .06), uniVoices=1, oscAWarp=(0, .04), drvGain=(.5, .75), drvMid=(.1, .45), drvCab=[VINTAGE, MODERN], lfoPitch=(.35, .5), lfoRate=(4.8, 6), lfoDelay=(.35, .7), delayMix=(.12, .28), delayDiv=[D8, D8D, D4], delayType=[0, 1], delayPing=1, reverbMix=(.08, .2), reverbType=[2, 3], reverbSize=(.4, .7)))
+rec('Gitarre', 'Zwillingslead', 'Metal', 5, 64, 1.2, 'solo doppelt terz', **axe(oscBSemi=[3, 4, 5], oscMix=(.4, .5), drvGain=(.35, .5), drvMid=(.1, .4), drvCab=VINTAGE, delayMix=(.08, .2), delayDiv=[D8, D8D], reverbMix=(.08, .18), reverbType=2, reverbSize=.55))
+rec('Gitarre', 'Obertonschrei', 'Metal', 5, 57, .9, 'pinch harmonic schrill', **axe(uniVoices=1, oscAWave=(.9, 1), oscAOct=[1, 2], oscASemi=[0, 7], oscAWarp=0, drvGain=(.7, .95), drvTreble=(.2, .5), drvMid=(.2, .5), lfoPitch=(.4, .7), lfoRate=(5, 6.5), lfoDelay=(.1, .3), delayMix=(.05, .18), reverbMix=(.05, .15), reverbType=3))
+rec('Gitarre', 'Düsterclean', 'Metal', 6, 52, 1.6, 'clean intro düster', **axe(drvType=[WARMAMP, TUBE], drvGain=(.05, .25), drvCab=COMBO, drvMid=(-.2, .1), gateOn=0, uniWidth=(.5, .9), oscAWarp=(.02, .12), oscAWave=(.35, .6), ampR=(.2, .5), chorusMix=(.2, .5), delayMix=(.08, .25), delayType=1, reverbMix=(.18, .35), reverbType=[2, 3], reverbSize=(.5, .8)))
+def lowaxe(**k):
+    return axe(**{**dict(uniVoices=1, uniWidth=0, oscBType=0, oscBWave=SINE, oscBWarp=0, oscBSemi=0, oscBFine=0, oscMix=(.12, .3), drvType=TUBE, drvCab=BASSCAB, drvGain=(.45, .8), drvMix=(.6, .85), drvMid=(-.1, .3), drvBass=(0, .3), drvTreble=(0, .4), gateThr=-60, compOn=1, compThr=-22, compRatio=4, compAtk=(8, 18), compGain=2), **k})
+rec('Bass', 'Metalbass', 'Metal', 7, 28, .9, 'plektrum knurrig verzerrt', **lowaxe(drvType=[TUBE, CRUNCH], oscAWave=(.5, .75)))
+rec('Bass', 'Djentbass', 'Metal', 6, 26, .5, 'klirrend tight modern', **lowaxe(drvType=[CRUNCH, HIGHGAIN], drvGain=(.25, .5), oscAWave=(.75, .95), oscAWarp=(.1, .3), oscANoise=(.5, .9), drvTreble=(.3, .7), drvMix=(.5, .7)))
+rec('Bass', 'Fuzzbass', 'Metal', 6, 28, 1.2, 'fuzz dreckig breit', **lowaxe(drvType=FUZZ, drvGain=(.4, .8), drvMix=(.55, .8), oscAWave=(.35, .6), drvTreble=(-.2, .2)))
+rec('Bass', 'Fingerbass', 'Metal', 5, 28, .9, 'rund röhre tragend', **lowaxe(drvType=[WARMAMP, TUBE], drvGain=(.2, .45), oscAWave=(.2, .42), oscANoise=(0, .1), drvTreble=(-.3, .1), oscMix=(.2, .38)))
+rec('Bass', 'Dämpfbass', 'Metal', 6, 28, .25, 'abgedämpft tight', **lowaxe(drvType=[CRUNCH, TUBE], oscAWarp=(.45, .65), oscANoise=(.3, .6), drvGain=(.4, .7)))
+
+
+# ------------------------------------------------------------------------------------------- finishing rules for every sound
+ROOMY = {'Publikum', 'Gong', 'Holzschlag'}                      # percussion that needs its room
+DIFFUSE = {'Pad', 'Atmosphäre', 'Strings', 'Stimmen & Chor', 'FX', 'Riser & Impact', 'Rhythmisch'}   # wide by short echoes: fine for long sounds
+DRUMS = {'Kick', 'Snare', 'Clap', 'Hi-Hat', 'Becken', 'Percussion'}
+
+def finish(cat, noun, tags, p):
+    """Drums come dry: a small room on a hi-hat or snare reads as early reflections and spoils the attack.
+    Returns the level change (dB) that keeps the sound as loud as before."""
+    if p.get('fxWidth', 0) > 0 and cat in DIFFUSE: p['fxWidthMode'] = 1
+    if cat not in DRUMS or noun in ROOMY: return 0.0
+    if cat == 'Snare' and p.get('burstHits', 1) > 1: p['burstHits'] = 1
+    m = p.get('reverbMix', .12)
+    if 'gated' in tags:
+        p.update(reverbType=3, reverbSize=min(.35, p.get('reverbSize', .3)), reverbCut=250); return 0.0
+    if m <= .001: return 0.0
+    import math
+    for k in ('reverbSize', 'reverbDamp'): p.pop(k, None)
+    p['reverbMix'] = 0
+    return 6.02 + 20 * math.log10(1 - .35 * m)

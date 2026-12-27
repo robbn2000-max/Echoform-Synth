@@ -1,4 +1,5 @@
 #include "SamplerEngine.h"
+#include "DrumKit.h"
 
 
 namespace ef
@@ -85,7 +86,7 @@ static void regionFor (const SamplerParams& p, int len, int& s0, int& s1, int& l
 
 void SamplerVoice::start (int n, float vel, const SamplerParams& p, const SampleData& s, uint32_t seed)
 {
-    note = n; velocity = vel; held = true; sustained = false; finished = false; fadeOut = 1;
+    note = n; velocity = vel; held = true; sustained = false; finished = false; fadeOut = 1; fading = 0; fadeGain = 1;
     rng.seed (seed);
     const int len = s.audio.getNumSamples();
     int s0, s1, l0, l1; regionFor (p, len, s0, s1, l0, l1);
@@ -257,7 +258,8 @@ void SamplerVoice::render (float* outL, float* outR, int n, const SamplerParams&
             fr.process (R, lp, bp, hp); R = p.fltMode == 0 ? lp : (p.fltMode == 1 ? bp : hp);
         }
 
-        const float e = amp.next() * velGain;
+        float e = amp.next() * velGain;
+        if (fading > 0) { fadeGain *= fading; e *= fadeGain; if (fadeGain < 1.0e-4f) amp.reset(); }
         outL[i] += L * e; outR[i] += R * e;
         if (! amp.active() || (finished && ! gran)) { active = false; displayPos = -1.0f; return; }
     }
@@ -272,8 +274,15 @@ void SamplerVoice::render (float* outL, float* outR, int n, const SamplerParams&
 }
 
 // ============================================================ engine
+SamplerEngine::SamplerEngine() : kit (std::make_unique<DrumEngine>()) {}
+SamplerEngine::~SamplerEngine() = default;
+bool SamplerEngine::isIdle() const { for (auto& v : voices) if (v.isActive()) return false; return kit->isIdle(); }
+void SamplerEngine::killAll() { allNotesOff(); for (auto& v : voices) v.kill(); kit->killAll(); }
+void SamplerEngine::fadeAll (float ms) { sustainPedal = false; for (auto& v : voices) if (v.isActive()) v.quickFade (ms); kit->fadeAll (ms); }
+
 void SamplerEngine::prepare (double sampleRate)
 {
+    kit->prepare (sampleRate);
     sr = sampleRate;
     for (auto& v : voices) { v.prepare (sampleRate); v.kill(); }
     scratch.setSize (2, 4096); restart();
@@ -286,7 +295,7 @@ void SamplerEngine::setSample (SampleData::Ptr s)
     sample = std::move (s);
 }
 
-void SamplerEngine::allNotesOff() { for (auto& v : voices) v.release(); sustainPedal = false; }
+void SamplerEngine::allNotesOff() { kit->releaseAll(); for (auto& v : voices) v.release(); sustainPedal = false; }
 
 void SamplerEngine::getPlayPositions (juce::Array<float>& out) const
 {
@@ -300,6 +309,7 @@ void SamplerEngine::handleMidi (const juce::MidiMessage& m)
     if (m.isNoteOn())
     {
         const int note = m.getNoteNumber();
+        if (params.kit) { if (params.on) kit->noteOn (note, m.getFloatVelocity()); return; }
         if (! params.on || sample == nullptr || note < params.keyLow || note > params.keyHigh) return;
         SamplerVoice* v = nullptr;
         for (auto& x : voices) if (! x.isActive()) { v = &x; break; }
@@ -309,6 +319,7 @@ void SamplerEngine::handleMidi (const juce::MidiMessage& m)
     }
     else if (m.isNoteOff())
     {
+        kit->noteOff (m.getNoteNumber());
         for (auto& v : voices)
             if (v.isActive() && v.held && v.note == m.getNoteNumber())
             {
@@ -336,11 +347,13 @@ void SamplerEngine::settle() { float l, r; targetGains (l, r); gainL.setCurrentA
 void SamplerEngine::render (juce::AudioBuffer<float>& buffer, int start, int num)
 {
     { float l, r; targetGains (l, r); gainL.setTargetValue (l); gainR.setTargetValue (r); }
-    if (sample == nullptr) return;
+    const bool drums = ! kit->isIdle();
+    if (sample == nullptr && ! drums) return;
     if (scratch.getNumSamples() < num) scratch.setSize (2, num, false, false, true);
     scratch.clear (0, num);
-    bool any = false;
-    for (auto& v : voices)
+    bool any = drums;
+    if (drums) kit->render (scratch.getWritePointer (0), scratch.getWritePointer (1), num);
+    if (sample != nullptr) for (auto& v : voices)
         if (v.isActive()) { v.render (scratch.getWritePointer (0), scratch.getWritePointer (1), num, params, *sample); any = true; }
     if (! any) return;
     auto* l = buffer.getWritePointer (0, start);

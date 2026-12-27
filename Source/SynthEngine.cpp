@@ -36,6 +36,29 @@ float SynthVoice::Decimator::read() const
 
 void SynthVoice::prepare (double sampleRate) { sr = sampleRate; f1.reset(); f2.reset(); f1R.reset(); f2R.reset(); }
 
+void SynthVoice::prepareStrings() { for (auto& o : str) for (auto& s : o) s.b.assign ((size_t) juce::nextPowerOfTwo ((int) (sr / 26.0) + 16), 0.0f); }
+
+inline float SynthVoice::StringLine::tick (float period, float loss, float a, float exCoef, float level, float pick, float pickup, float clickAmt)
+{
+    if (wait > 0) { --wait; return 0.0f; }
+    if (burst < 0) burst = (int) period;
+    float e = 0;
+    if (burst > 0) { --burst; e = rng.nextBi() * level; }
+    ex += (e - ex) * exCoef; ex2 += (ex - ex2) * exCoef;
+    // one trip around the string: read a period back (cubic), lose some treble, lose some level
+    const float d = std::max (2.0f, period - 1.0f - a / (1.0f - a)); const int k = (int) d; const float f = d - (float) k;
+    const float xm = at (k - 1), x0 = at (k), x1 = at (k + 1), x2 = at (k + 2), c = (x1 - xm) * 0.5f, v = x0 - x1, ww = c + v, aa = ww + v + (x2 - x0) * 0.5f, bb = ww + aa;
+    const float y = ((aa * f - bb) * f + c) * f + x0;
+    lp = y + (lp - y) * a;
+    const float x = lp * loss + ex2;
+    w = (w + 1) & ((int) b.size() - 1); b[(size_t) w] = x;
+    // picked and picked up at one spot: partials with a node there are missing
+    const float pp = pick * period, pu = pickup * period;
+    float o = x - 0.92f * read (pp) - 0.85f * read (pu) + 0.78f * read (pp + pu);
+    if (click > 1.0e-4f) { o += rng.nextBi() * click * clickAmt; click *= 0.994f; }
+    return o;
+}
+
 void SynthVoice::start (int n, float vel, float startPitch, bool retrigger, uint32_t seed)
 {
     note = n; velocity = vel; targetPitch = (float) n; held = true; sustained = false;
@@ -52,7 +75,8 @@ void SynthVoice::start (int n, float vel, float startPitch, bool retrigger, uint
         lfoPhase = 0; lfoTime = 0; lfoSh = rng.nextBi();
         amp.noteOn(); mod.noteOn(); dropT = 0; burstPos = 0; burstNew = true;
     }
-    active = true; ctrlCounter = 0;
+    if (! active || retrigger) plucked = false;
+    active = true; ctrlCounter = 0; fading = 0; fadeGain = 1;
 }
 
 // log(cosh(u)), the antiderivative of tanh, without overflow for large |u|
@@ -122,6 +146,14 @@ void SynthVoice::render (float* outL, float* outR, int n, const SynthParams& p, 
         const float hiRate = fsr >= 88000.0f ? 12.0f : 0.0f;
         over = (bends && (top > 40.0f + hiRate || legato)) || (p.fltDrive > 0 && legato) || (p.fltDrive > 0 && top > 57.0f + hiRate) || top > 84.0f + hiRate ? 4 : 1;
         decL.clear(); decR.clear();
+    }
+    const bool strA = p.oscAType == 2 && ! str[0][0].b.empty(), strB = p.oscBType == 2 && ! str[0][0].b.empty(), strings = strA || strB;
+    if (strings && fresh) over = 1;           // a string is made at the normal rate; the amplifier behind it oversamples itself
+    if (strings && ! plucked)
+    {
+        plucked = true;
+        const float apart = 0.009f * p.uniWidth * fsr;                    // two takes never start at the same moment, nor two strings of a chord
+        for (int o = 0; o < 2; ++o) for (int k = 0; k < 2; ++k) str[o][k].pluck (rng.nextU(), (int) (rng.next01() * ((k == 1 ? apart : 0.0f) + (o == 1 ? 0.004f * fsr : 0.0f))));
     }
     const int os = over; const float osInv = 1.0f / (float) os;
     const Wavetable* const analog = analogMorphTable();   // band-limited Analog-Morph shapes
@@ -243,6 +275,21 @@ void SynthVoice::render (float* outL, float* outR, int n, const SynthParams& p, 
                         uRatio[k] = std::exp2 (pos * uneven * det * det * 50.0f / 1200.0f);
                     }
                 }
+            if (strings)
+            {
+                const float det = p.uniDetune * p.uniDetune * 25.0f / 1200.0f; const float pi[2] { pitchA, pitchB }, wv[2] { std::clamp (sWaveA + p.waveEnv * modEnv, 0.0f, 1.0f), kWaveB.v }, dm[2] { sWarpA, sWarpB };
+                for (int o = 0; o < 2; ++o)
+                {
+                    const float f = std::clamp (midiToHz (pi[o]), 27.0f, fsr * 0.2f), per = fsr / f, wave = wv[o], dampen = dm[o], hard = 0.5f + 0.5f * velocity;
+                    strPeriod[o][0] = U > 1 ? per * std::exp2 (det) : per; strPeriod[o][1] = per * std::exp2 (-det);
+                    const float t60 = 9.0f * std::exp (-5.2f * dampen) * std::pow (110.0f / f, 0.22f);
+                    strLoss[o] = std::pow (10.0f, -3.0f / (std::max (0.02f, t60) * f));
+                    const float hz = 23000.0f * std::exp2 (-4.2f * std::pow (dampen, 0.7f)) * (0.75f + 0.25f * wave);
+                    strDamp[o] = std::exp (-kTwoPi * std::min (hz, fsr * 0.4f) / fsr);
+                    strEx[o] = 1.0f - std::exp (-kTwoPi * std::min (fsr * 0.4f, 900.0f * std::exp2 (3.7f * wave) * hard) / fsr);
+                    strLevel[o] = 1.15f / std::sqrt (strEx[o]) * (1.0f + 0.5f * dampen); strPick[o] = 0.26f - 0.18f * wave; strPickup[o] = 0.19f - 0.12f * wave;
+                }
+            }
             fresh = false;
         }
         const float curWaveA = waveR.next(), curMix = mixR.next(), fmIdx = fmR.next();
@@ -259,6 +306,18 @@ void SynthVoice::render (float* outL, float* outR, int n, const SynthParams& p, 
         const auto rowA = tabA->row (curWaveA, levelA), rowB = tabB->row (waveB, levelB);
         // an oscillator B that is neither heard nor used for FM is not computed (its phase runs on)
         const bool needB = curMix > 0.0f || mixR.v > 0.0f || fmIdx > 0.0f || fmR.v > 0.0f;
+        float strL[2] {}, strR[2] {};
+        if (strings)
+            for (int o = 0; o < 2; ++o)
+                if (o == 0 ? strA : (strB && needB))
+                {
+                    const float clickAmt = (o == 0 ? noiseA : noiseB) * 1.5f;
+                    const float s0 = str[o][0].tick (strPeriod[o][0], strLoss[o], strDamp[o], strEx[o], strLevel[o], strPick[o], strPickup[o], clickAmt);
+                    if (! stereo) { strL[o] = strR[o] = s0; continue; }
+                    const float s1 = str[o][1].tick (strPeriod[o][1], strLoss[o], strDamp[o], strEx[o], strLevel[o], strPick[o], strPickup[o], clickAmt);
+                    const float in = std::sqrt (0.5f + 0.5f * p.uniWidth), across = std::sqrt (std::max (0.0f, 0.5f - 0.5f * p.uniWidth));
+                    strL[o] = s0 * in + s1 * across; strR[o] = s1 * in + s0 * across;
+                }
         for (int o = 0; o < os; ++o)
         {
             // oscillator B
@@ -270,7 +329,8 @@ void SynthVoice::render (float* outL, float* outR, int n, const SynthParams& p, 
                 if (tp < dt || tp > 1.0f - dt)
                     b += 0.5f * (Wavetable::read (rowB, 0.0f) - Wavetable::read (rowB, warpPhase (0.99999f, 1, warpB))) * polyBlep (tp, dt);
             }
-            if (noiseB > 1e-5f) b = b * (1.0f - noiseB) + nzB;
+            if (noiseB > 1e-5f && ! strB) b = b * (1.0f - noiseB) + nzB;
+            float bR = b; if (strB) { b = strL[1]; bR = strR[1]; }
             phaseB += sB; if (phaseB >= 1.0) phaseB -= 1.0;
 
             // oscillator A (phase modulated by B), optionally as a unison stack
@@ -293,7 +353,8 @@ void SynthVoice::render (float* outL, float* outR, int n, const SynthParams& p, 
                 return v;
             };
             float aL = 0, aR = 0;
-            if (! stereo) aL = aR = oscA (phaseA, sA);
+            if (strA) { aL = strL[0]; aR = strR[0]; }
+            else if (! stereo) aL = aR = oscA (phaseA, sA);
             else
                 for (int k = 0; k < U; ++k)
                 {
@@ -302,12 +363,12 @@ void SynthVoice::render (float* outL, float* outR, int n, const SynthParams& p, 
                     aL += v * uL[k]; aR += v * uR[k];
                     phaseU[k] += inc; if (phaseU[k] >= 1.0) phaseU[k] -= 1.0;
                 }
-            if (noiseA > 1e-5f) { aL = aL * (1.0f - noiseA) + nzA; aR = aR * (1.0f - noiseA) + nzA; }
+            if (noiseA > 1e-5f && ! strA) { aL = aL * (1.0f - noiseA) + nzA; aR = aR * (1.0f - noiseA) + nzA; }
             phaseA += sA; if (phaseA >= 1.0) phaseA -= 1.0;
 
-            auto mixDown = [&] (float a, float& prev)
+            auto mixDown = [&] (float a, float bb, float& prev)
             {
-                const float x = a * (1.0f - curMix) + b * curMix + sub;
+                const float x = a * (1.0f - curMix) + bb * curMix + sub;
                 if (drive <= 1e-5f) { prev = 0.0f; return x; }
                 // tanh with first-order antiderivative anti-aliasing: the slope of log(cosh) between two samples
                 // instead of tanh at a point, so the hard edges of strong drive do not fold back into the audio band
@@ -319,8 +380,8 @@ void SynthVoice::render (float* outL, float* outR, int n, const SynthParams& p, 
                 const float shaped = sh * driveNorm;
                 return drive < 0.05f ? x + (shaped - x) * drive * 20.0f : shaped;     // fades in, no jump when the knob leaves zero
             };
-            xL = mixDown (aL, drvPrevL);
-            xR = stereo ? mixDown (aR, drvPrevR) : xL;
+            xL = mixDown (aL, b, drvPrevL);
+            xR = stereo ? mixDown (aR, bR, drvPrevR) : xL;
             if (os > 1) { decL.push (xL); if (stereo) decR.push (xR); }
         }
         if (os > 1) { xL = decL.read(); if (stereo) xR = decR.read(); }
@@ -347,9 +408,11 @@ void SynthVoice::render (float* outL, float* outR, int n, const SynthParams& p, 
         mod.next();
         float g = e * velR.next() * tremR.next() * 0.35f;
         if (burstPos < burstLen) { g *= std::exp (-burstCoef * (float) (burstPos % burstGap)); ++burstPos; }
+        if (fading > 0) { fadeGain *= fading; g *= fadeGain; }
         if (outR != nullptr) { outL[i] += yL * g; outR[i] += yR * g; }
         else outL[i] += 0.5f * (yL + yR) * g;
         if (! amp.active()) { active = false; mod.reset(); break; }
+        if (fading > 0 && fadeGain < 1.0e-4f) { amp.reset(); active = false; mod.reset(); break; }
     }
 }
 
@@ -357,7 +420,7 @@ void SynthVoice::render (float* outL, float* outR, int n, const SynthParams& p, 
 void SynthEngine::prepare (double sampleRate)
 {
     sr = sampleRate;
-    for (auto& v : voices) { v.prepare (sampleRate); v.kill(); }
+    for (auto& v : voices) { v.prepare (sampleRate); v.prepareStrings(); v.kill(); }
     heldNotes.clear(); heldNotes.reserve (128); restart();
     scratch.assign (4096, 0.0f); scratchR.assign (4096, 0.0f);
     gain.reset (sampleRate, 0.03); gain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (params.level));
@@ -484,6 +547,7 @@ void SynthEngine::renderNote (const SynthParams& p, int note, float velocity, in
 {
     SynthVoice v;
     v.prepare (sampleRate);
+    if (p.oscAType == 2 || p.oscBType == 2) v.prepareStrings();
     v.start (note, velocity, -1.0f, true, 0xC0FFEEu);
     ModState m;
     std::fill (out, out + totalSamples, 0.0f);

@@ -19,6 +19,9 @@ struct PresetInfo
     int note = 60;                   // key that shows the sound best
     float hold = 0.6f;               // seconds the audition key is held
     float brightness = 0, length = 0;   // measured (centroid in Hz, seconds), used by the sound map
+    enum Engine { synth, sampler, bassLab, drumKit };
+    Engine engine = synth;           // what makes the sound: an adjustable synth patch or a recording in the sampler
+    bool isSampled() const { return engine == sampler || engine == drumKit; }
     juce::File file;                 // set for presets on disk
     std::vector<std::pair<juce::String, float>> values;   // factory: only what differs from the defaults
     juce::String haystack;           // lower-case search text

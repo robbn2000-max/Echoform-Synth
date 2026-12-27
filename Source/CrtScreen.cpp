@@ -63,7 +63,7 @@ void CrtScreen::renderStage (juce::Rectangle<int> area, float scale)
 void CrtScreen::paint (juce::Graphics& g)
 {
     const double t0 = juce::Time::getMillisecondCounterHiRes();
-    struct Done { CrtScreen& s; double t0; ~Done() { s.stats.ms += juce::Time::getMillisecondCounterHiRes() - t0; ++s.stats.paints; } } done { *this, t0 };
+    struct Done { CrtScreen& s; double t0; ~Done() { s.lastPaintMs = (float) (juce::Time::getMillisecondCounterHiRes() - t0); s.stats.ms += s.lastPaintMs; ++s.stats.paints; } } done { *this, t0 };
     const float scale = juce::jlimit (1.0f, 2.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
     const int pw = juce::roundToInt (getWidth() * scale), ph = juce::roundToInt (getHeight() * scale);
     if (pw <= 0 || ph <= 0) return;
@@ -74,7 +74,11 @@ void CrtScreen::paint (juce::Graphics& g)
     if (fresh)
     {
         cache = juce::Image (juce::Image::ARGB, pw, ph, true, juce::SoftwareImageType());
+       #if JUCE_MAC
+        out = juce::Image (juce::Image::ARGB, pw, ph, true, juce::NativeImageType());       // stays ready for the screen while only the snow moves
+       #else
         out = juce::Image (juce::Image::ARGB, pw, ph, true, juce::SoftwareImageType());
+       #endif
         cacheScale = scale;
         stageDirty.clear(); outDirty.clear();
         renderStage (getLocalBounds(), scale);
@@ -100,6 +104,8 @@ void CrtScreen::paint (juce::Graphics& g)
     g.drawImage (out, clip.getX(), clip.getY(), clip.getWidth(), clip.getHeight(),
                  juce::roundToInt (clip.getX() * scale), juce::roundToInt (clip.getY() * scale),
                  juce::roundToInt (clip.getWidth() * scale), juce::roundToInt (clip.getHeight() * scale));
+
+    if (ambient != still) paintAmbient (g);
 
     // 3. glass: a soft curved reflection on the tube
     {
@@ -160,7 +166,8 @@ void CrtScreen::visibilityChanged()
     watching = isVisible();
     stage.setCachedComponentImage (watching ? new StageWatcher (*this) : nullptr);
     cache = {}; out = {};
-    if (! watching) stage.repaint();
+    if (! watching) { anim = Anim::none; stage.repaint(); }
+    ambientClock();
 }
 
 CrtScreen::~CrtScreen()
@@ -181,7 +188,7 @@ void CrtScreen::warp (juce::Rectangle<int> area, float scale)
         const float hw = pw * 0.5f, hh = ph * 0.5f, k = curvature;
         const float linePeriod = 3.0f * scale;   // scanline every 3 logical pixels, following the curve
         float lineGain[64];
-        for (int i = 0; i < 64; ++i) lineGain[i] = 0.93f + 0.07f * std::cos (6.2831853f * i / 64.0f);
+        for (int i = 0; i < 64; ++i) lineGain[i] = 0.972f + 0.028f * std::cos (6.2831853f * i / 64.0f);
         const float lineScale = 64.0f / linePeriod;
         // animation state for this frame
         const float u = animT;
@@ -200,8 +207,17 @@ void CrtScreen::warp (juce::Rectangle<int> area, float scale)
             const float d = (1.0f - u) * (1.0f - u);
             jitterAmp = 0.0035f * d; roll = 0.05f * d; noiseAmt = 0.22f * d; flash = 0.12f * d;
         }
+        else if (anim == Anim::powerOff)
+        {
+            // the picture folds into a line, the line into a dot
+            openY = std::max (0.004f, std::pow (1.0f - std::min (1.0f, u / 0.55f), 3.0f)); flash = 1.4f * u;
+            noiseAmt = 0.12f * u;
+        }
+        const float openX = anim == Anim::powerOff && u > 0.5f ? std::max (0.004f, std::pow (1.0f - (u - 0.5f) / 0.5f, 2.0f)) : 1.0f;
         const bool animating = anim != Anim::none;
+        const float ty0 = tearLeft > 0 ? (tearAt - tearSize * 0.5f) * (float) ph : -1.0f, ty1 = tearLeft > 0 ? (tearAt + tearSize * 0.5f) * (float) ph : -1.0f;
         const juce::uint32 seed = frameNo * 2654435761u;
+        constexpr juce::uint64 glow = 42;
         const float lineScale256 = lineScale / 256.0f;
         for (auto* v : { &rowX0, &rowY0, &rowGain, &rowBorder }) v->resize ((size_t) std::max (1, x1 - x0));
         for (int y = y0; y < y1; ++y)
@@ -215,6 +231,13 @@ void CrtScreen::warp (juce::Rectangle<int> area, float scale)
                 const juce::uint32 h = (juce::uint32) ((y / (int) std::max (1.0f, 3.0f * scale)) * 0x9E3779B1u) ^ seed;
                 rowShift = jitterAmp * (((h >> 8) & 1023) / 511.5f - 1.0f) * ((h & 15) == 0 ? 2.5f : 1.0f);
             }
+            if ((float) y >= ty0 && (float) y < ty1)
+            {
+                // a strip that lost its horizontal hold: strongest in the middle, every line a little different
+                const float v = ((float) y - ty0) / (ty1 - ty0), win = std::sin (3.14159265f * v);
+                const juce::uint32 h = ((juce::uint32) ((float) y / (2.0f * scale)) * 0x9E3779B1u) ^ seed;
+                rowShift += win * win * (0.010f * std::sin (v * 9.0f + (float) (seed >> 28)) + 0.006f * ((float) ((h >> 9) & 1023) / 511.5f - 1.0f));
+            }
             auto* d = reinterpret_cast<juce::uint32*> (dst.getLinePointer (y - y0));
             if (! animating)
             {
@@ -224,11 +247,11 @@ void CrtScreen::warp (juce::Rectangle<int> area, float scale)
                 for (int i = 0; i < n; ++i)
                 {
                     const float nx = ((float) (x0 + i) + 0.5f - hw) * gy, nx2 = nx * nx;
-                    const float sx = nx * rowX, sy = ny * (1.0f + k * nx2);
+                    const float sx = nx * rowX + rowShift, sy = ny * (1.0f + k * nx2);
                     const float ex = 1.0f - std::abs (sx), ey = 1.0f - std::abs (sy), edge = ex < ey ? ex : ey;
                     const float b0 = edge * edgeScale, b1 = b0 < 1.0f ? b0 : 1.0f, b2 = b1 > 0.0f ? b1 : 0.0f;
                     const float r2 = nx2 * 0.8f + ny * ny;
-                    gb[i] = b2; gg[i] = b2 * (1.0f - 0.22f * r2 * r2) * 256.0f;
+                    gb[i] = b2; gg[i] = b2 * (1.0f - 0.06f * r2 * r2) * 256.0f;
                     gx[i] = (sx * hw + hw - 0.5f) * 256.0f; gyA[i] = (sy * hh + hh - 0.5f) * 256.0f;
                 }
                 for (int i = 0; i < n; ++i)
@@ -244,6 +267,8 @@ void CrtScreen::warp (juce::Rectangle<int> area, float scale)
                     const juce::uint64 t = ((wide (r0[0]) * (256 - fx) + wide (r0[1]) * fx) >> 8) & mask, u2 = ((wide (r1[0]) * (256 - fx) + wide (r1[1]) * fx) >> 8) & mask;
                     juce::uint64 v = ((t * (256 - fy) + u2 * fy) >> 8) & mask;
                     v = ((v * std::min (254u, (juce::uint32) (gg[i] * lineGain[((int) (gyA[i] * lineScale256)) & 63]))) >> 8) & mask;
+                    // a tube glows: a sixth more light than the flat picture, bright parts run into white without wrapping round
+                    v += ((v * glow) >> 8) & mask; { const juce::uint64 o = (v >> 8) & 0x0001000100010001ull; v = (v | ((o << 8) - o)) & mask; }
                     juce::uint32 pix = (juce::uint32) (v & 0x00ff00ffu) | ((juce::uint32) (v >> 24) & 0x0000ff00u);
                     if (gb[i] < 1.0f) { const juce::uint32 bg = (juce::uint32) ((1.0f - gb[i]) * 15.0f); pix += (bg / 2 << 16) + ((bg / 2 + 1) << 8) + bg; }
                     else pix += 0x100;
@@ -257,7 +282,7 @@ void CrtScreen::warp (juce::Rectangle<int> area, float scale)
                 float sx = nx * rowX, sy = ny * (1.0f + k * nx * nx);
                 if (animating)
                 {
-                    sx += rowShift;
+                    sx = (sx + rowShift) / openX;
                     sy = sy / openY + roll;
                     if (roll != 0.0f) { if (sy > 1.0f) sy -= 2.0f; else if (sy < -1.0f) sy += 2.0f; }
                 }
@@ -267,7 +292,7 @@ void CrtScreen::warp (juce::Rectangle<int> area, float scale)
                 const float border = std::min (1.0f, edge * hw * 0.5f / scale);          // ~2 px anti-aliased edge
                 const float r2 = nx * nx * 0.8f + ny * ny;
                 const float px = (sx * hw + hw) - 0.5f, py = (sy * hh + hh) - 0.5f;
-                const float gain = border * (1.0f - 0.22f * r2 * r2) * lineGain[((int) (py * lineScale)) & 63];
+                const float gain = border * (1.0f - 0.06f * r2 * r2) * lineGain[((int) (py * lineScale)) & 63];
                 const int ix = juce::jlimit (0, pw - 2, (int) px), iy = juce::jlimit (0, ph - 2, (int) py);
                 const int fx = juce::jlimit (0, 256, (int) ((px - ix) * 256.0f)), fy = juce::jlimit (0, 256, (int) ((py - iy) * 256.0f));
                 const auto* r0 = reinterpret_cast<const juce::uint32*> (src.getLinePointer (iy)) + ix;
@@ -284,7 +309,7 @@ void CrtScreen::warp (juce::Rectangle<int> area, float scale)
                 };
                 const juce::uint32 top = lerp2 (a, b, (juce::uint32) fx), bot = lerp2 (c, e, (juce::uint32) fx);
                 const juce::uint32 pix = lerp2 (top, bot, (juce::uint32) fy);
-                const int gi = (int) (gain * 256.0f);
+                const int gi = (int) (gain * (256.0f + (float) glow));
                 const int bg = (int) ((1.0f - border) * 15.0f);
                 int rr = ((int) ((pix >> 16) & 255) * gi >> 8) + bg / 2, gg = ((int) ((pix >> 8) & 255) * gi >> 8) + bg / 2 + 1, bb = ((int) (pix & 255) * gi >> 8) + bg;
                 if (animating)
@@ -304,12 +329,100 @@ void CrtScreen::warp (juce::Rectangle<int> area, float scale)
 void CrtScreen::playPowerOn()       { stageReadyForAnim = false; anim = Anim::powerOn; animStart = juce::Time::getMillisecondCounterHiRes(); animT = 0; startTimerHz (60); repaint(); }
 void CrtScreen::playChannelSwitch() { if (anim == Anim::powerOn) return; stageReadyForAnim = false; anim = Anim::channel; animStart = juce::Time::getMillisecondCounterHiRes(); animT = 0; startTimerHz (60); repaint(); }
 
+void CrtScreen::playPowerOff (std::function<void()> done) { afterOff = std::move (done); anim = Anim::powerOff; animStart = juce::Time::getMillisecondCounterHiRes(); animT = 0; startTimerHz (60); repaint(); }
+
+// ----------------------------------------------------------------- the living picture
+void CrtScreen::ambientClock()
+{
+    if (anim != Anim::none) return;                                                          // the animation runs the clock and hands it back
+    if (ambient == still || ! isVisible()) { stopTimer(); if (tearLeft > 0) { tearLeft = 0; outDirty.add (tearArea); repaint (tearArea); } return; }
+    // a slow machine gets fewer pictures instead of a slow user interface
+    startTimerHz (cost > 16.0f ? 6 : (cost > 9.0f ? 10 : 15)); lastTick = juce::Time::getMillisecondCounterHiRes();
+}
+
+void CrtScreen::stepAmbient (float dt)
+{
+    const float amount = ambient == full ? 1.0f : 0.5f; ++frameNo;
+    humPos += dt / 7.5f; if (humPos > 1.25f) humPos = -0.25f;
+    flicker = 0.6f * flicker + 0.4f * (rnd.nextFloat() - 0.5f);
+    snowNow = (snowNow + 1 + rnd.nextInt (4)) % 6; snowAt = { rnd.nextInt (256), rnd.nextInt (256) };
+    for (auto& f : flecks) f.a -= dt * 9.0f;
+    flecks.erase (std::remove_if (flecks.begin(), flecks.end(), [] (auto& f) { return f.a <= 0; }), flecks.end());
+    for (int i = rnd.nextInt (ambient == full ? 7 : 3); --i >= 0;) flecks.push_back ({ rnd.nextFloat(), rnd.nextFloat(), 2.0f + rnd.nextFloat() * rnd.nextFloat() * 26.0f, 0.35f + 0.65f * rnd.nextFloat() });
+    const auto old = tearArea; const bool was = tearLeft > 0;
+    if (tearLeft > 0) { tearLeft -= dt; tearAt += dt * 0.10f; }
+    else if ((nextTear -= dt) <= 0) { nextTear = (4.0f + 8.0f * rnd.nextFloat()) / amount; tearLeft = 0.16f + 0.30f * rnd.nextFloat(); tearAt = 0.08f + 0.8f * rnd.nextFloat(); tearSize = 0.025f + 0.05f * rnd.nextFloat(); }
+    if (tearLeft > 0 || was)
+    {
+        tearArea = juce::Rectangle<float> (0, (tearAt - tearSize * 0.5f) * (float) getHeight() - 3, (float) getWidth(), tearSize * (float) getHeight() + 6).getSmallestIntegerContainer().getIntersection (getLocalBounds());
+        outDirty.add (was ? tearArea.getUnion (old) : tearArea);
+    }
+}
+
+void CrtScreen::showAmbientFrame (float seconds, bool tearing)
+{
+    ambient = full; for (float t = 0; t < seconds; t += 0.066f) stepAmbient (0.066f);
+    tearLeft = tearing ? 0.2f : 0.0f; if (tearing) { tearAt = 0.36f; tearSize = 0.07f; }
+    stopTimer(); outDirty.add (getLocalBounds()); repaint();
+}
+
+void CrtScreen::paintAmbient (juce::Graphics& g)
+{
+    if (snow[0].isNull())
+        for (auto& im : snow)
+        {
+            // coarse, horizontally smeared grain, like the noise of a receiver behind its narrow video filter
+            im = juce::Image (juce::Image::ARGB, 256, 256, true); juce::Image::BitmapData b (im, juce::Image::BitmapData::writeOnly);
+            for (int y = 0; y < 256; ++y)
+            {
+                float v = 0;
+                for (int x = 0; x < 256; ++x)
+                {
+                    v = 0.45f * v + 0.55f * (rnd.nextFloat() + rnd.nextFloat() - 1.0f);
+                    const float a = juce::jlimit (0.0f, 1.0f, std::abs (v) * 1.25f); b.setPixelColour (x, y, (v > 0 ? juce::Colour (0xffe6f4ff) : juce::Colour (0xff02040c)).withAlpha (a));
+                }
+            }
+        }
+    const float amount = ambient == full ? 1.0f : 0.5f, w = (float) getWidth(), h = (float) getHeight(); const auto clip = g.getClipBounds();
+    g.setTiledImageFill (snow[snowNow], -snowAt.x, -snowAt.y, 0.115f * amount); g.fillRect (clip);
+    // hum bar: a wide soft band with a darker edge in front of it
+    {
+        const float y = humPos * h, half = h * 0.13f;
+        juce::ColourGradient hum (juce::Colours::transparentWhite, 0, y - half, juce::Colours::transparentWhite, 0, y + half * 1.35f, false);
+        hum.addColour (0.42, juce::Colour (0xffdff1ff).withAlpha (0.060f * amount)); hum.addColour (0.62, juce::Colour (0xffdff1ff).withAlpha (0.018f * amount)); hum.addColour (0.80, juce::Colour (0xff050a18).withAlpha (0.055f * amount));
+        g.setGradientFill (hum); g.fillRect (juce::Rectangle<float> (0, y - half, w, half * 2.35f));
+    }
+    if (flicker > 0) { g.setColour (juce::Colours::white.withAlpha (juce::jlimit (0.0f, 0.03f, flicker * 0.05f * amount))); g.fillRect (clip); }
+    for (auto& f : flecks)
+    {
+        g.setColour (juce::Colour (0xfff2f8ff).withAlpha (juce::jlimit (0.0f, 1.0f, f.a) * 0.42f * amount)); g.fillRect (f.x * w, f.y * h, f.w, 1.3f);
+    }
+    if (tearLeft > 0)
+    {
+        const auto t = juce::Rectangle<float> (0, (tearAt - tearSize * 0.5f) * h, w, tearSize * h);
+        g.setColour (juce::Colour (0xffeaf6ff).withAlpha (0.05f)); g.fillRect (t);
+        for (int i = 0; i < 26; ++i) { g.setColour (juce::Colours::white.withAlpha (0.10f + 0.30f * rnd.nextFloat())); g.fillRect (rnd.nextFloat() * w, t.getY() + rnd.nextFloat() * t.getHeight(), 10 + rnd.nextFloat() * 90, 1.2f); }
+    }
+}
+
 void CrtScreen::timerCallback()
 {
-    const double len = anim == Anim::powerOn ? 750.0 : 260.0;
+    if (anim == Anim::none)
+    {
+        if (ambient == still) { stopTimer(); return; }
+        if (! isShowing()) return;
+        const double now = juce::Time::getMillisecondCounterHiRes(); stepAmbient ((float) juce::jlimit (0.0, 0.2, (now - lastTick) * 0.001)); lastTick = now;
+        const float before = cost; cost = 0.9f * cost + 0.1f * lastPaintMs; if ((before > 9.0f) != (cost > 9.0f) || (before > 16.0f) != (cost > 16.0f)) ambientClock();
+        repaint(); return;
+    }
+    const double len = anim == Anim::powerOn ? 750.0 : (anim == Anim::powerOff ? 420.0 : 260.0);
     animT = (float) juce::jlimit (0.0, 1.0, (juce::Time::getMillisecondCounterHiRes() - animStart) / len);
     ++frameNo;
-    if (animT >= 1.0f) { anim = Anim::none; stopTimer(); outDirty.add (getLocalBounds()); }
+    if (animT >= 1.0f)
+    {
+        const bool off = anim == Anim::powerOff; anim = Anim::none; stopTimer(); outDirty.add (getLocalBounds()); ambientClock();
+        if (off && afterOff) { auto f = std::move (afterOff); afterOff = nullptr; f(); return; }
+    }
     repaint();
 }
 

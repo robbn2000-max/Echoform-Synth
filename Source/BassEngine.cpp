@@ -4,7 +4,7 @@ namespace ef
 {
 void BassVoice::start (int n, float vel, float fromPitch, const BassParams& p, uint32_t seed)
 {
-    note = n; velocity = vel; held = true; sustained = false;
+    note = n; velocity = vel; held = true; sustained = false; fading = 0; fadeGain = 1;
     targetPitch = (float) n; currentPitch = fromPitch < 0 ? (float) n : fromPitch;
     if (! active) { for (auto& x : ph) x = 0; subPh = 0; fl.reset(); fr.reset(); rng.seed (seed); distPrevL = distPrevR = 0; }
     // randomise reese phases a little for a fresh beat pattern per note
@@ -115,6 +115,9 @@ void BassVoice::render (float* outL, float* outR, int n, const BassParams& p, co
             kickL[i] += kick; kickR[i] += kick;
         }
 
+        if (mod != nullptr && mod->kickEnv != nullptr) mod->kickEnv[i] = std::max (mod->kickEnv[i], kickEnv);
+        if (fading > 0) { fadeGain *= fading; if (fadeGain < 1.0e-4f) { kill(); return; } }
+
         // ---------------- bass body
         if (t == delaySamples) amp.noteOn();
         if (releaseAt >= 0 && t > delaySamples && t >= releaseAt) { amp.noteOff(); releaseAt = -1; }
@@ -156,7 +159,8 @@ void BassVoice::render (float* outL, float* outR, int n, const BassParams& p, co
                 smpPos += sInc;
             }
         }
-        if (p.mode <= 1)
+        if (p.lib) {}                         // the body comes from the library patch (see BassEngine::render)
+        else if (p.mode <= 1)
         {
             const float sn = std::sin (kTwoPi * (float) subPh);
             float x;
@@ -218,7 +222,7 @@ void BassVoice::render (float* outL, float* outR, int n, const BassParams& p, co
             layerPh += inc * std::exp2 ((float) p.subOct); if (layerPh >= 1.0) layerPh -= 1.0;
             L += sub; R += sub;
         }
-        const float e = amp.next() * velGain * (1.0f - p.duck * kickEnv);
+        const float e = amp.next() * velGain * (1.0f - p.duck * kickEnv) * (fading > 0 ? fadeGain : 1.0f);
         outL[i] += L * e * 0.6f; outR[i] += R * e * 0.6f;
         if (! amp.active() && ! kickActive) { active = false; return; }
     }
@@ -232,6 +236,8 @@ void BassEngine::prepare (double sampleRate)
     for (auto& v : voices) { v.prepare (sampleRate); v.kill(); }
     held.clear(); held.reserve (128); restart(); lfoPhase = 0;
     scratch.setSize (5 + numSm + 1, 4096);
+    lib.prepare (sampleRate); libBuf.setSize (2, 4096); kickEnv.assign (4096, 0.0f); latePos = 0;
+    lateL.assign ((size_t) (0.13 * sampleRate) + 8, 0.0f); lateR = lateL;
     gain.reset (sampleRate, 0.03); kickGain.reset (sampleRate, 0.03);
     for (auto& x : sm) x.reset (sampleRate, 0.03);
     smCutoff.reset (sampleRate, 0.03);
@@ -239,7 +245,19 @@ void BassEngine::prepare (double sampleRate)
 }
 
 int BassEngine::activeVoiceCount() const { int c = 0; for (auto& v : voices) c += v.isActive() ? 1 : 0; return c; }
-void BassEngine::allNotesOff() { for (auto& v : voices) v.release(); held.clear(); sustainPedal = false; }
+void BassEngine::mapLibrary()
+{
+    auto q = libPatch; const auto& p = params;
+    q.on = params.on && params.lib; q.channel = 0;
+    q.ampA = p.a; q.ampD = p.decay; q.ampS = p.s; q.ampR = p.r;
+    q.dropAmt = p.drop; q.dropTime = p.dropTime; q.cutoff = p.cutoff; q.reso = p.reso; q.fltEnv = p.fltEnv;
+    q.glide = p.glide; q.voiceMode = p.mono ? (p.glideAlways ? 1 : 2) : 0; q.bendRange = p.bendRange;
+    q.oscAWave = p.shape; q.uniDetune = p.detune; q.uniWidth = p.width; q.fltDrive = p.distType == 0 ? p.drive : 0.0f;
+    q.oscAOct += p.oct; q.oscBOct += p.oct;
+    libNow = q; lib.setParams (q); lib.mod.bpm = p.bpm;
+}
+
+void BassEngine::allNotesOff() { lib.allNotesOff(); for (auto& v : voices) v.release(); held.clear(); sustainPedal = false; }
 
 void BassEngine::handleMidi (const juce::MidiMessage& m)
 {
@@ -248,6 +266,7 @@ void BassEngine::handleMidi (const juce::MidiMessage& m)
     {
         const int n = m.getNoteNumber();
         if (! params.on || n < params.keyLow || n > params.keyHigh) return;
+        if (params.lib) lib.handleMidi (juce::MidiMessage::noteOn (1, n, m.getFloatVelocity()));
         held.erase (std::remove (held.begin(), held.end(), n), held.end()); held.push_back (n);
         if (params.mono)
         {
@@ -275,6 +294,7 @@ void BassEngine::handleMidi (const juce::MidiMessage& m)
     else if (m.isNoteOff())
     {
         const int n = m.getNoteNumber();
+        lib.handleMidi (juce::MidiMessage::noteOff (1, n));
         held.erase (std::remove (held.begin(), held.end(), n), held.end());
         if (params.mono)
         {
@@ -288,9 +308,10 @@ void BassEngine::handleMidi (const juce::MidiMessage& m)
         for (auto& v : voices)
             if (v.isActive() && v.held && v.note == n) { if (sustainPedal) { v.sustained = true; v.held = false; } else v.release(); }
     }
+    else if (m.isControllerOfType (1) || m.isChannelPressure()) lib.handleMidi (m);
     else if (m.isPitchWheel()) bend = (m.getPitchWheelValue() - 8192) / 8192.0f;
-    else if (m.isSustainPedalOn()) sustainPedal = true;
-    else if (m.isSustainPedalOff()) { sustainPedal = false; for (auto& v : voices) if (v.sustained) { v.sustained = false; v.release(); } }
+    else if (m.isSustainPedalOn()) { sustainPedal = true; lib.handleMidi (m); }
+    else if (m.isSustainPedalOff()) { lib.handleMidi (m); sustainPedal = false; for (auto& v : voices) if (v.sustained) { v.sustained = false; v.release(); } }
     else if (m.isAllNotesOff() || m.isAllSoundOff()) allNotesOff();
 }
 
@@ -307,7 +328,7 @@ void BassEngine::syncToSong (double ppq)
 
 void BassEngine::settle()
 {
-    smoothInit = false; compEnv = 0; dcYL = dcYR = dcXL = dcXR = 0;
+    lib.settle(); smoothInit = false; compEnv = 0; dcYL = dcYR = dcXL = dcXR = 0;
     gain.setCurrentAndTargetValue (params.on ? juce::Decibels::decibelsToGain (params.level, -48.0f) : 0.0f);
     kickGain.setCurrentAndTargetValue (params.on ? juce::Decibels::decibelsToGain (params.kickLevel, -48.0f) : 0.0f);
 }
@@ -364,6 +385,9 @@ void BassEngine::render (juce::AudioBuffer<float>& buffer, int start, int num, j
         }
     }
     bool any = false;
+    const bool late = ! lib.isIdle() || lateTail > 0;
+    if ((int) kickEnv.size() < num) kickEnv.resize ((size_t) num);
+    if (late) { std::fill (kickEnv.begin(), kickEnv.begin() + num, 0.0f); mod.kickEnv = kickEnv.data(); }
     for (auto& v : voices)
         if (v.isActive())
         {
@@ -372,6 +396,32 @@ void BassEngine::render (juce::AudioBuffer<float>& buffer, int start, int num, j
                       bassSample.get(), &mod);
             any = true;
         }
+    if (late)
+    {
+        any = true;
+        if (libBuf.getNumSamples() < num) libBuf.setSize (2, num, false, false, true);
+        libBuf.clear (0, num); lib.mod.bend = bend;
+        if (params.lfoAmt > 0)
+            for (int at = 0; at < num; at += 32)
+            {
+                auto q = libNow; q.cutoff = juce::jlimit (20.0f, 20000.0f, q.cutoff * std::exp2 (mod.lfo[at] * params.lfoAmt * 4.0f));
+                lib.setParams (q); lib.render (libBuf, at, std::min (32, num - at));
+            }
+        else { lib.setParams (libNow); lib.render (libBuf, 0, num); }
+        // starts later than the kick if wanted, makes room for it, and may be driven harder than the patch itself
+        const int size = (int) lateL.size(), wait = juce::jlimit (0, size - 1, params.kickOn ? (int) (params.offsetMs * 0.001 * sr) : 0);
+        if (lib.isIdle()) lateTail = std::max (0, lateTail - num); else lateTail = wait;
+        auto* bl = scratch.getWritePointer (0); auto* br = scratch.getWritePointer (1);
+        const auto* dr = mod.drive;
+        for (int i = 0; i < num; ++i)
+        {
+            float x = libBuf.getSample (0, i), y = libBuf.getSample (1, i);
+            if (params.distType > 0) { x = distort (x * 2.0f, params.distType, dr[i], libHold[0], libCount[0], libPrev[0]) * 0.5f; y = distort (y * 2.0f, params.distType, dr[i], libHold[1], libCount[1], libPrev[1]) * 0.5f; }
+            if (wait > 0) { auto& a = lateL[(size_t) latePos]; auto& b = lateR[(size_t) latePos]; a = x; b = y; const int rp = (latePos + size - wait) % size; x = lateL[(size_t) rp]; y = lateR[(size_t) rp]; latePos = (latePos + 1) % size; }
+            const float g = 2.0f * (1.0f - params.duck * kickEnv[(size_t) i]);
+            bl[i] += x * g; br[i] += y * g;
+        }
+    }
     if (! any && std::abs (dcYL) + std::abs (dcYR) < 1.0e-6f) { compEnv = 0; dcYL = dcYR = dcXL = dcXR = 0; return; }
     // bus: mono low end + glue compressor ("Druck")
     {

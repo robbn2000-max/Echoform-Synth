@@ -10,18 +10,19 @@ Es besteht aus drei Teilen, die unabhängig voneinander arbeiten:
 | **Synth** | Zwei Oszillatoren, je wahlweise *Analog-Morph* (Sinus → Dreieck → Säge → Rechteck → Puls) oder *Wavetable* (8 eingebaute, bandbegrenzte Tabellen, Position modulierbar, Warp-Modi Sync/Biegen/Spiegeln/Quantisieren, eigene Wavetables importierbar – 2048er-Frame-Dateien oder beliebige Klänge, die automatisch in Einzelzyklen zerlegt werden), Rauschen, Sub-Oszillator, FM (B moduliert A), Analog-Drift, Multimode-Filter (TP12/TP24/BP/HP/Notch) mit Drive, Lautstärke- und Modulations-Hüllkurve (Ziele: Tonhöhe, FM, Wellenform, Mischung, Filter), LFO mit Tempo-Sync, Poly/Mono/Legato mit Glide, Modrad- und Aftertouch-Ziel.  Unison für Oszillator A (bis 7 Stimmen mit Verstimmung und Stereo-Breite). |
 | **Klang-Import** | Eine Audiodatei hineinziehen: Echoform erkennt Tonhöhe, Hüllkurve, Helligkeit und Geräuschanteil und sucht dann mit einer evolutionären Strategie (CMA-ES) tausende Synth-Patches durch, rendert jeden und vergleicht ihn spektral (Mel-Spektrogramm + Lautheitsverlauf) mit dem Original. Die vier besten, möglichst unterschiedlichen Ergebnisse erscheinen als Varianten mit Ähnlichkeitswert.  **Loops und Melodien** werden in Noten zerlegt: Echoform baut eine saubere Note des Instruments nach und speichert die erkannte Melodie auf Wunsch als MIDI-Datei (Tempo aus dem Dateinamen, z. B. „…_140_…“). Die Resynthese nutzt das Original in voller Bandbreite, und die Stereo-Breite des Originals wird gemessen und übernommen. |
 | **Sampler** | Separater Sampler mit eigener Hüllkurve, eigenem MIDI-Kanal und Tastaturbereich. Modus *Klassisch* (Repitch, Start/Ende, Loop mit Crossfade, Rückwärts) oder *Granular* (Grain-Größe, Dichte, Position, Scan-Tempo = Timestretch unabhängig von der Tonhöhe, Streuung, Pitch-Zufall, Stereo-Breite). Verfremdung: Bitcrusher, Downsampling, Drive, Filter. Grundton wird beim Laden automatisch erkannt. |
-| **Bass-Labor** | Eigene Bass-Engine mit den Modi *Sub*, *808* (Pitch-Drop, langer Ausklang) und *Reese* (vier verstimmte Sägezähne + Sub, Stereo-Breite, Bewegung). Filter, vier Verzerrungsarten, Glide-Noten (überlappende Noten gleiten wie bei einer 808, Modus „Immer“), Pitchbend bis ±24 Halbtöne. Kick-Layer (Synth-Kick oder eigenes Kick-Sample) mit Versatz und Ducking, damit Kick und 808 sauber zusammenspielen. 8 Bass-Presets. |
+| **Drum-Sampler** | Zweite Ansicht der Sampler-Seite: 64 Pads (vier Bänke) ab C1, jedes mit eigenem Sound, Taste, Pegel, Pan, Tonhöhe, Hüllkurve, Filter, Drive, Start/Ende, Rückwärts und Choke-Gruppe. Sounds per Drag & Drop aus der Library, dem Sample-Finder, dem Finder oder der MediaBay; „Kit würfeln“ stellt ein komplettes Kit nach Genre zusammen. Kits stecken im Projekt und lassen sich als eigener Sound speichern. |
+| **Bass-Labor** | Eigene Bass-Engine mit den Modi *Sub*, *808* (Pitch-Drop, langer Ausklang) und *Reese* (vier verstimmte Sägezähne + Sub, Stereo-Breite, Bewegung). Filter, vier Verzerrungsarten, Glide-Noten (überlappende Noten gleiten wie bei einer 808, Modus „Immer“), Pitchbend bis ±24 Halbtöne. Kick-Layer (Synth-Kick oder eigenes Kick-Sample) mit Versatz und Ducking, damit Kick und 808 sauber zusammenspielen. 8 Bass-Presets. Das Bass-Regal enthält zusätzlich alle 808-, Bass- und Reese-Sounds der Library; sie spielen mit den Reglern des Bass-Labors. |
 | **Sample-Finder** | Durchsucht gewählte Ordner oder den ganzen Computer nach WAV/AIFF/FLAC/OGG/MP3, ordnet Samples automatisch Kategorien zu (Kick, Snare & Clap, Hi-Hat, Percussion, Drum-Loop, Bass & 808, Melodisch, Pad, Vocals, FX), erkennt Loops, BPM und Tonart (aus dem Namen oder per Analyse), Favoriten, Volltextsuche, Vorhören, Laden in Sampler/Kick/Klang-Import und Drag & Drop direkt in Cubase. Der Index wird zwischengespeichert. |
 | **Tonart-Sperre** | Nur Töne der gewählten Tonart sind spielbar (11 Skalen); fremde Töne werden stumm geschaltet oder auf den nächsten Skalenton gezogen. Die Bildschirm-Klaviatur zeigt spielbare Tasten farbig, gesperrte grau. |
 | **Sidechain** | Ducking über den Sidechain-Eingang (in Cubase per Sidechain-Taste) oder per MIDI-Trigger-Kanal, wahlweise für alles, Synth, Sampler oder Bass-Labor. |
-| **Effekte** | Stereo-Breite (monokompatibel, Bass bleibt in der Mitte), Chorus, Delay (Tempo-Sync, Ping-Pong), Hall, Master – gemeinsam für Synth und Sampler. |
+| **Effekte** | Rack mit 16 Modulen in Signalreihenfolge: Gate, Kompressor, Transienten, Verstärker (sechs Typen von warm bis High-Gain, sechs Boxen), EQ, Stereo-Breite (Klar/Diffus, monokompatibel), Chorus, Phaser, Flanger, Ringmodulator, Tremolo/Auto-Pan/Zerhacker, Lo-Fi, Delay (digital, Bandecho, dunkel, Telefon), Hall (Klassik, Raum, Halle, Platte, Feder, Schimmer), Limiter, Ausgang. „Effekte wirken auf“ legt fest, welche Module durch das Rack laufen. |
 
-Dazu: eine Library mit über 1500 Sounds, eigene Presets (`Dokumente/CELL/Presets/*.efpreset`, inklusive eigener oder per Klang-Import erzeugter Wavetable), **Mutieren** (Klang zufällig variieren, Stärke einstellbar), **Zufall**, **Zurück** (Undo), skalierbare Oberfläche (50–200 %), Bildschirmtastatur.
+Dazu: eine Library mit über 1600 Sounds (geöffnet über den Zellen-Monitor neben dem Logo, umschaltbar zwischen anpassbaren Synth-Sounds und Sampler-Sounds), eigene Presets (`Dokumente/CELL/Presets/*.efpreset`, inklusive eigener oder per Klang-Import erzeugter Wavetable), **Mutieren** (Klang zufällig variieren, Stärke einstellbar), **Zufall**, **Zurück** (Undo), skalierbare Oberfläche (50–200 %), Bildschirmtastatur.
 
 ## Cubase-spezifisch
 
 * VST3-Kategorie *Instrument | Synth | Sampler* → erscheint in Cubase unter Synth und Sampler.
-* Alle ~100 Parameter sind automatisierbar und in Gruppen sortiert (Synth Oszillatoren, Synth Filter, …, Sampler, Effekte) – so sind sie in der Automationsliste und bei der Quick-Control-Zuweisung schnell zu finden.
+* Alle rund 240 Parameter sind automatisierbar und in Gruppen sortiert (Synth Oszillatoren, Synth Filter, …, Sampler, Effekte) – so sind sie in der Automationsliste und bei der Quick-Control-Zuweisung schnell zu finden.
 * **Preset-Browser:** Effektseite → „Alle Sounds in den Cubase-Browser legen“ schreibt die Library als `.vstpreset` in den Preset-Ordner des Systems. Danach öffnet ein Klick auf das Preset-Feld oben am Plug-in-Fenster den Cubase-Browser, gefiltert nach Kategorie, Unterkategorie, Stil und Charakter; in der MediaBay erscheinen die Sounds ebenso.
 * Projekte und `.vstpreset`-Dateien speichern den kompletten Zustand **inklusive des geladenen Samples** (als FLAC eingebettet, bis 121 s), Projekte bleiben also portabel.
 * **Sidechain:** Sidechain-Taste im Plug-in-Fenster drücken und die Kick-Spur als Quelle wählen; CELL hört dann von selbst darauf. „Release“ ist die Zeit, nach der der Klang wieder ganz da ist, beim Audio-Eingang wie bei MIDI-Triggern.
@@ -100,11 +101,13 @@ Die App läuft ohne Cubase. Angeschlossene MIDI-Keyboards werden automatisch ein
 Source/Params.*          Parameterdefinitionen (IDs, Gruppen, Bereiche)
 Source/SynthEngine.*     Synth-Stimmen und Stimmenverwaltung
 Source/SamplerEngine.*   Sampler (klassisch + granular)
+Source/DrumKit.*         Drum-Sampler (64 Pads)
 Source/Effects.*         Chorus, Delay, Hall, Master
 Source/SoundMatcher.*    Analyse und Patch-Suche (CMA-ES)
 Source/Presets.*         Werkspresets
 Source/PluginProcessor.* Plug-in, Zustand, Preset-/Sample-Verwaltung
-Source/PluginEditor.*    Oberfläche (Seiten Synth, Sampler, Klang-Import, Effekte)
+Source/PluginEditor.*    Oberfläche (Seiten); Source/Ui/ enthält Drum-Seite, Effekt-Rack, Bass-Regal, Vorhör-Tasten und Animationen
+Source/FxModules.*       Module des Effekt-Racks (Verstärker, Boxen, Räume, Modulation, Dynamik)
 Source/UiComponents.*    Look & Feel, Regler, Wellenform-/Hüllkurvenanzeigen
 Tests/EngineTests.cpp    Kopflose Tests
 ```
@@ -115,4 +118,10 @@ Lizenzhinweis: Echoform nutzt JUCE (AGPLv3 bzw. kommerzielle JUCE-Lizenz) und da
 Die Oberfläche nutzt Chakra Petch, Share Tech Mono und im Sample-Browser Barlow Semi Condensed (alle SIL Open Font License, siehe `Resources/Fonts/`).
 
 ## Röhren-Darstellung
-Die ganze Oberfläche wird wie auf einem gewölbten Röhrenbildschirm gezeigt (Krümmung, Scanlines, Vignette). Mausklicks werden durch dieselbe Verzerrung zurückgerechnet und treffen exakt. Der Schalter „Röhre“ oben rechts schaltet den Effekt aus; die Einstellung wird mit dem Projekt gespeichert.
+Die ganze Oberfläche wird wie auf einem gewölbten Röhrenbildschirm gezeigt (Krümmung, Scanlines, Vignette). Mausklicks werden durch dieselbe Verzerrung zurückgerechnet und treffen exakt. Der Schalter „Röhre“ oben rechts schaltet den Effekt aus; die Einstellung wird mit dem Projekt gespeichert. Das Bild lebt: Rauschen, wandernder Brummbalken, Flackern und gelegentliche Bildstörungen. Rechtsklick auf „Röhre“ stellt die Bewegung auf voll, dezent oder aus.
+
+## Vorhören
+Library, Bass-Regal, Drum-Sampler, Klang-Import und Sample-Finder haben dieselben drei Bedienelemente: Abspielen/Pause, Stopp und Lautstärke (der Strich markiert den Originalpegel). Dateien laufen dabei an den Effekten vorbei. Jede gespielte Taste beendet das Vorhören.
+
+## Saiten und Metal
+Oszillator-Typ „Saite“ ist ein gezupftes Saitenmodell: *Form* = Anschlagstelle, *Warp-Menge* = Dämpfung (Palm Mute), *Rauschen* = Plektrum, *Unison 2* = zweimal gespielt, links und rechts. Zusammen mit dem Verstärker im Rack entstehen daraus die Gitarren und Bässe im Genre „Metal“ (`tools/library/recipes.py`, Abschnitt METAL; `make_library.py … --only Metal` erzeugt nur diese neu, `refinish.py` wendet die Abschlussregeln auf vorhandene Sounds an).

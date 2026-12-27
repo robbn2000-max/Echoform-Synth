@@ -3,6 +3,7 @@
 #include "../Source/SampleLibrary.h"
 #include "../Source/Wavetable.h"
 #include "../Source/PluginEditor.h"
+#include "../Source/LibraryPage.h"
 #include "../Source/HostPresets.h"
 #include <iostream>
 
@@ -370,9 +371,9 @@ static void testBassGlide()
     CHECK (e.activeVoiceCount() == 1, "Glide ohne neue Stimme");
 }
 
-static juce::TextButton* findButton (juce::Component& c, const juce::String& text)
+static juce::Button* findButton (juce::Component& c, const juce::String& text)
 {
-    if (auto* b = dynamic_cast<juce::TextButton*> (&c)) if (b->getButtonText() == text) return b;
+    if (auto* b = dynamic_cast<juce::Button*> (&c)) if (b->getButtonText() == text) return b;
     for (auto* ch : c.getChildren()) if (auto* r = findButton (*ch, text)) return r;
     return nullptr;
 }
@@ -383,6 +384,7 @@ static juce::TextButton* findButton (juce::Component& c, const juce::String& tex
 static int ignoreXErrors (void*, void*) { return 0; }   // xvfb without a window manager lacks some atoms
 #endif
 
+namespace racktest { template <typename T> static T* findOf (juce::Component& c); }
 static void snapshots (const juce::File& dir)
 {
     juce::ScopedJuceInitialiser_GUI init;
@@ -477,6 +479,26 @@ static void snapshots (const juce::File& dir)
         juce::FileOutputStream os (dir.getChildFile (juce::String (i + 1) + "-" + juce::String::fromUTF8 (tabs[i]) + ".png"));
         os.setPosition (0); os.truncate();
         juce::PNGImageFormat().writeImageToStream (img, os);
+    }
+    // more views: drum sampler, effect modules, library bass, the import while it searches, the living tube
+    {
+        auto* e = dynamic_cast<EchoformEditor*> (ed.get()); auto wait = [] (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); };
+        auto shot = [&] (const juce::String& name)
+        {
+            auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f); juce::FileOutputStream os (dir.getChildFile (name + ".png")); os.setPosition (0); os.truncate(); juce::PNGImageFormat().writeImageToStream (img, os);
+        };
+        juce::SharedResourcePointer<PresetLibrary> pl; juce::Random rnd (3); auto press = [&] (const char* t) { if (auto* b = findButton (*ed, juce::String::fromUTF8 (t))) b->onClick(); };
+        ed->addToDesktop (0); ed->setVisible (true); if (auto* crt = e->getCrtScreen()) crt->setAmbient (0);
+        press ("Sample-Finder"); wait (1500); shot ("6-Sample-Finder");
+        press ("Sampler"); press ("Drum-Sampler"); const char* cats[] { "Kick", "Percussion", "Snare", "Clap", "Snare", "Percussion", "Hi-Hat", "Percussion", "Hi-Hat", "Becken", "808" };
+        for (int i = 0; i < 11; ++i) { std::vector<const PresetInfo*> f; for (auto& q : pl->all()) if (q.category == cats[i]) f.push_back (&q); const PresetInfo info (*f[(size_t) rnd.nextInt ((int) f.size())]); p.loadPadPreset (i, info); }
+        wait (900); { juce::AudioBuffer<float> io (2, 512); juce::MidiBuffer mb; p.hitPad (2, 1.0f); for (int b = 0; b < 3; ++b) { io.clear(); mb.clear(); p.processBlock (io, mb); } } wait (60); shot ("8-Drums");
+        press ("Bass-Labor"); for (auto& q : pl->all()) if (q.name.endsWith ("Metalbass")) { const PresetInfo info (q); p.applyLibraryBass (info); break; } wait (500); shot ("9-Bass-Library");
+        for (auto& q : pl->all()) if (q.name.endsWith ("Metalgitarre")) { const PresetInfo info (q); p.loadLibraryPreset (info); break; }
+        press ("Library"); wait (700); shot ("10-Library-Metal"); if (auto* lp = racktest::findOf<LibraryPage> (*ed)) { LibraryPage::Filter f; f.genre = "Metal"; lp->showOrder (LibraryPage::byGenre); lp->setFilter (f); wait (700); shot ("15-Genre-Metal"); lp->openSavePanel(); wait (200); shot ("16-Speichern"); lp->setFilter ({}); }
+        press ("Effekte"); wait (300); shot ("11-Effekte-an");
+        press ("Klang-Import"); p.startMatching (1); wait (2500); shot ("12-Import-Suche"); while (p.getMatcher().running()) wait (100); wait (1500); shot ("13-Import-fertig");
+        press ("Synth"); if (auto* crt = e->getCrtScreen()) { crt->showAnimationFrame (0, 1.0f); crt->showAmbientFrame (3.0f, true); shot ("14-Roehre"); crt->setAmbient (0); }
     }
     // animation stills: power-on and channel change
     if (auto* edc = dynamic_cast<EchoformEditor*> (ed.get()))
@@ -872,6 +894,7 @@ static void leakTest()
 }
 
 #include "CubaseTest.inc"
+#include "RackTest.inc"
 
 int main()
 {
@@ -893,6 +916,7 @@ int main()
     if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_ONLY", {}) == "midi") { juce::ScopedJuceInitialiser_GUI i; testChannelSwitchNoteOff(); testBassOffsetShortNote(); return failures; }
     if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_ZIPPER", {}).isNotEmpty()) { sweep::zipperTest(); return 0; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_TAILSTATE", {}); d.isNotEmpty()) { tailStateTest (juce::File (d)); return 0; }
+    if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_RACK", {}).isNotEmpty()) { racktest::testRack(); racktest::testCost(); racktest::testDrums(); racktest::testListening(); racktest::testLibraryBass(); racktest::testPadsByMouse(); std::cout << (failures == 0 ? "\nALL TESTS PASSED\n" : "\nFAILURES\n"); return failures; }
     if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_PARAMS", {}).isNotEmpty()) { testEveryParam(); std::cout << (failures == 0 ? "\nALL TESTS PASSED\n" : "\nFAILURES\n"); return failures; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_COMPARE", {}); d.isNotEmpty()) { comparePairs (juce::File (d)); return 0; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_HOLDTEST", {}); d.isNotEmpty()) { holdTest (juce::File (d)); return 0; }
@@ -927,6 +951,7 @@ int main()
     testEveryParam();
     testCrtMouse();
     cubase::run();
+    racktest::testRack(); racktest::testCost(); racktest::testDrums(); racktest::testListening(); racktest::testLibraryBass(); racktest::testPadsByMouse();
     std::cout << (failures == 0 ? "\nALL TESTS PASSED\n" : "\nFAILURES: " + std::to_string (failures) + "\n");
     return failures == 0 ? 0 : 1;
 }

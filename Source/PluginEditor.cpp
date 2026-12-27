@@ -190,17 +190,21 @@ public:
     Section oscA, oscB, mix, filter, amp, modEnv, modTargets, lfo, voice, hit;
 };
 
+#include "Ui/LabAnim.h"
+#include "Ui/DrumPage.h"
+#include "Ui/BassShelf.h"
+
 // =====================================================================================
 class SamplerPage : public juce::Component
 {
 public:
     SamplerPage (EchoformProcessor& p)
-        : proc (p), wave (Colours::sampler),
+        : drums (p), proc (p), wave (Colours::sampler),
           play (T ("Wiedergabe"), Colours::sampler, p.apvts, { "smpMode", "smpRoot", "smpTune", "smpFine", "smpKeytrack", "smpReverse", "smpLoop" }),
           env (T ("Hüllkurve"), Colours::sampler, p.apvts, { "smpA", "smpD", "smpS", "smpR", "smpVel" }),
           grain (T ("Granular (Modus Granular)"), Colours::import, p.apvts, { "grainSize", "grainDensity", "grainPos", "grainScan", "grainSpray", "grainPitch", "grainWidth" }),
           mangle (T ("Verfremdung"), Colours::sampler, p.apvts, { "smpCrush", "smpDownsample", "smpDrive", "smpFltMode", "smpCutoff", "smpReso" }),
-          routing (T ("Routing"), Colours::fx, p.apvts, { "smpChan", "smpKeyLow", "smpKeyHigh", "smpPan", "smpLevel" }),
+          routing (T ("Routing"), Colours::fx, p.apvts, { "smpChan", "smpKeyLow", "smpKeyHigh", "smpPan", "smpLevel", "fxToSampler:Effekte" }),
           help (T ("So geht's"), T ("Sample per Drag & Drop (z. B. aus der Cubase-MediaBay) auf diese Seite ziehen oder 'Sample laden' klicken. Marker S/E begrenzen den Bereich, A/B die Loop, P die Grain-Position. Granular-Modus mit Scan 0 friert den Klang ein, negative Werte spielen rückwärts – unabhängig von der Tonhöhe."), Colours::sampler)
     {
         auto P = [&p] (const char* id) { return p.apvts.getParameter (id); };
@@ -210,8 +214,14 @@ public:
         wave.emptyText = T ("Kein Sample geladen.\nAudiodatei hierher ziehen oder klicken.");
         wave.onEmptyClick = [this] { choose(); };
         loadButton.onClick = [this] { choose(); };
-        for (auto* c : std::initializer_list<juce::Component*> { &wave, &loadButton, &play, &env, &grain, &mangle, &routing, &help })
+        for (auto* c : std::initializer_list<juce::Component*> { &wave, &loadButton, &play, &env, &grain, &mangle, &routing, &help, &asInstrument, &asDrums })
             addAndMakeVisible (c);
+        addChildComponent (drums);
+        for (auto* b : { &asInstrument, &asDrums }) { b->setRadioGroupId (411); b->setClickingTogglesState (true); b->setColour (juce::TextButton::buttonOnColourId, Colours::sampler); }
+        asInstrument.setTooltip (T ("Ein Sample, über die ganze Klaviatur gespielt")); asDrums.setTooltip (T ("64 Pads, jedes mit eigenem Sound auf einer eigenen Taste"));
+        asInstrument.onClick = [this] { proc.setParamValue ("smpKit", 0); showMode(); }; asDrums.onClick = [this] { proc.setParamValue ("smpKit", 1); showMode(); };
+        asInstrument.setToggleState (true, juce::dontSendNotification);
+        wave.onSeek = {}; showMode();
         refresh();
     }
     void choose()
@@ -240,15 +250,25 @@ public:
                          + (s->pitched ? T ("erkannter Grundton: ") + juce::MidiMessage::getMidiNoteName (s->detectedRoot, true, true, 3) : T ("kein eindeutiger Grundton"));
         wave.setAudio (&s->audio, cap);
     }
+    bool isKit() const { return proc.getParamValue ("smpKit") > 0.5f; }
+    void showMode()
+    {
+        const bool kit = isKit(); if (kit == kitShown) return; kitShown = kit; (kit ? asDrums : asInstrument).setToggleState (true, juce::dontSendNotification);
+        for (auto* c : std::initializer_list<juce::Component*> { &wave, &loadButton, &play, &env, &grain, &mangle, &routing, &help }) c->setVisible (! kit);
+        drums.setVisible (kit); repaint();
+    }
     void poll()
     {
+        showMode(); if (kitShown) return;
+        wave.grains = proc.getParamValue ("smpMode") > 0.5f; wave.spray = proc.getParamValue ("grainSpray");
         refresh();
         juce::Array<float> pos; proc.getSamplerPlayPositions (pos); wave.setPlayPositions (pos);   // repaints only when something moved
     }
     void resized() override
     {
         auto r = getLocalBounds();
-        auto top = r.removeFromTop (230);
+        auto m = r.removeFromTop (32); r.removeFromTop (6); asInstrument.setBounds (m.removeFromLeft (200)); m.removeFromLeft (6); asDrums.setBounds (m.removeFromLeft (200)); drums.setBounds (r);
+        auto top = r.removeFromTop (196);
         wave.setBounds (top);
         // the load button sits inside the display, bottom right (marker handles live along the top edge, the caption bottom left)
         loadButton.setBounds (top.getRight() - 162, top.getBottom() - 46, 150, 34);
@@ -258,8 +278,9 @@ public:
         r.removeFromTop (8);
         RowLayout::layout (r.removeFromTop (rowH), { { &grain, sectionWidth (7) }, { &mangle, sectionWidth (5, 1) } });
         r.removeFromTop (8);
-        RowLayout::layout (r.removeFromTop (rowH + 30), { { &routing, sectionWidth (4, 1) }, { &help, 560 } });
+        RowLayout::layout (r.removeFromTop (rowH + 30), { { &routing, sectionWidth (5, 1) }, { &help, 500 } });
     }
+    DrumView drums; juce::TextButton asInstrument { T ("Instrument") }, asDrums { T ("Drum-Sampler") }; bool kitShown = false;
     EchoformProcessor& proc;
     WaveformView wave;
     juce::TextButton loadButton { T ("Sample laden …") };
@@ -271,15 +292,15 @@ public:
 };
 
 // =====================================================================================
-class ImportPage : public juce::Component, private juce::Timer
+class ImportPage : public juce::Component
 {
 public:
-    ImportPage (EchoformProcessor& p) : proc (p), wave (Colours::import), progressBar (progress)
+    ImportPage (EchoformProcessor& p) : proc (p), wave (Colours::import), progressBar (progress), dish (p), transport (p, Colours::import)
     {
         wave.emptyText = T ("Klang hierher ziehen (WAV, AIFF, FLAC, MP3 …)\noder klicken, um eine Datei zu wählen.\n\nCELL analysiert Tonhöhe, Hüllkurve und Spektrum\nund sucht dann einen Synth-Patch, der ihn nachbildet.");
         wave.onEmptyClick = [this] { choose(); };
         chooseButton.onClick = [this] { choose(); };
-        listenButton.onClick = [this] { proc.previewReference(); };
+        transport.onPlay = [this] { proc.previewReference(); }; wave.onSeek = [this] (float u) { proc.seekPreview (u); }; dish.howTo = help.body; dish.onPick = [this] (int i) { results[i]->onClick(); };
         toSampler.onClick = [this] { proc.referenceToSampler(); if (onSentToSampler) onSentToSampler(); };
         exportMidi.onClick = [this] { saveMidi(); };
         quality.addItemList ({ T ("Schnell (~5 s)"), T ("Normal (~15 s)"), T ("Gründlich (~40 s)") }, 1);
@@ -298,19 +319,18 @@ public:
         progressBar.setPercentageDisplay (false);
         for (int i = 0; i < 4; ++i)
         {
-            auto* b = results.add (new juce::TextButton());
+            auto* b = results.add (new VariantKey());
             b->setColour (juce::TextButton::buttonOnColourId, Colours::import);
             b->setClickingTogglesState (false);
             b->onClick = [this, i] { proc.applyMatchResult (i); selected = i; updateResults (true); auditionSynth(); };
             addAndMakeVisible (b);
         }
-        for (auto* c : std::initializer_list<juce::Component*> { &wave, &chooseButton, &listenButton, &toSampler, &analysis, &quality, &matchButton, &progressBar, &playMatch, &help })
+        for (auto* c : std::initializer_list<juce::Component*> { &wave, &chooseButton, &toSampler, &analysis, &quality, &matchButton, &progressBar, &playMatch, &dish, &transport })
             addAndMakeVisible (c);
         addChildComponent (exportMidi);
         refresh();
         updateResults (true);
     }
-    ~ImportPage() override { if (auditionNote >= 0) proc.keyboardState.noteOff (1, auditionNote, 0.0f); }
 
     void choose()
     {
@@ -357,16 +377,7 @@ public:
     {
         const auto& a = proc.getReferenceAnalysis();
         if (! a.valid) return;
-        if (auditionNote >= 0) proc.keyboardState.noteOff (1, auditionNote, 0.0f);
-        auditionNote = a.pitched ? a.midiNote : 60;
-        proc.keyboardState.noteOn (1, auditionNote, 0.8f);
-        startTimer (juce::jlimit (60, 8000, (int) (a.holdTime * 1000)));
-    }
-    void timerCallback() override
-    {
-        stopTimer();
-        if (auditionNote >= 0) proc.keyboardState.noteOff (1, auditionNote, 0.0f);
-        auditionNote = -1;
+        proc.audition (a.pitched ? a.midiNote : 60, 0.8f, (float) juce::jlimit (0.06, 8.0, (double) a.holdTime));
     }
     void updateResults (bool force)
     {
@@ -395,10 +406,11 @@ public:
                                   + "  ·  " + juce::String (res[(size_t) i].score) + T (" % ähnlich"));
             }
             else { b->setEnabled (false); b->setButtonText (T ("Variante ") + juce::String (i + 1)); }
+            b->setScore (i < (int) res.size() ? res[(size_t) i].score : 0); dish.picked = selected;
             b->setToggleState (i == selected, juce::dontSendNotification);
         }
     }
-    void poll() { updateResults (false); listenButton.setButtonText (proc.isPreviewing() ? T ("Spielt …") : T ("Original anhören")); }
+    void poll() { updateResults (false); wave.setProgress (proc.previewProgress()); }
     void resized() override
     {
         auto r = getLocalBounds();
@@ -407,15 +419,14 @@ public:
         // left: the sound and what CELL hears in it; right: rebuilding it, with the how-to under the variants
         exportMidi.setBounds (left.removeFromBottom (30).removeFromLeft (260));
         left.removeFromBottom (8);
-        analysisScreen = left.removeFromBottom (140);
+        analysisScreen = left.removeFromBottom (112);
         analysis.setBounds (analysisScreen.reduced (16, 12));
         left.removeFromBottom (12);
         auto row = left.removeFromBottom (36);
         left.removeFromBottom (8);
         wave.setBounds (left);
-        chooseButton.setBounds (row.removeFromLeft (170)); row.removeFromLeft (8);
-        listenButton.setBounds (row.removeFromLeft (170)); row.removeFromLeft (8);
-        toSampler.setBounds (row.removeFromLeft (200));
+        chooseButton.setBounds (row.removeFromLeft (128)); row.removeFromLeft (8);
+        toSampler.setBounds (row.removeFromLeft (200)); row.removeFromLeft (10); transport.setBounds (row);
 
         auto top = r.removeFromTop (36);
         quality.setBounds (top.removeFromLeft (180)); top.removeFromLeft (8);
@@ -423,10 +434,10 @@ public:
         r.removeFromTop (8);
         progressBar.setBounds (r.removeFromTop (26));
         r.removeFromTop (12);
-        for (auto* b : results) { b->setBounds (r.removeFromTop (46)); r.removeFromTop (6); }
-        r.removeFromTop (6);
+        for (int k = 0; k < 4; ++k) { auto line = k % 2 == 0 ? r.removeFromTop (50) : resultRow; if (k % 2 == 0) { resultRow = line; results[k]->setBounds (resultRow.removeFromLeft ((resultRow.getWidth() - 6) / 2)); resultRow.removeFromLeft (6); } else { results[k]->setBounds (line); r.removeFromTop (6); } }
+        r.removeFromTop (2);
         playMatch.setBounds (r.removeFromTop (36));
-        help.setBounds (r.withTrimmedTop (14).withTrimmedBottom (4));
+        dish.setBounds (r.withTrimmedTop (8).withTrimmedBottom (4));
     }
     void paint (juce::Graphics& g) override
     {
@@ -442,17 +453,18 @@ public:
     std::function<void()> onSentToSampler;
     EchoformProcessor& proc;
     WaveformView wave;
-    juce::TextButton chooseButton { T ("Datei wählen …") }, listenButton { T ("Original anhören") }, toSampler { T ("In den Sampler übernehmen") };
+    juce::TextButton chooseButton { T ("Datei wählen …") }, toSampler { T ("In den Sampler übernehmen") };
     juce::TextButton exportMidi { T ("Melodie als MIDI speichern …") };
     juce::TextButton matchButton { T ("Nachbauen") }, playMatch { T ("Nachbau anhören") };
     juce::ComboBox quality;
     juce::Label analysis;
     double progress = 0;
     juce::ProgressBar progressBar;
-    juce::OwnedArray<juce::TextButton> results;
+    juce::OwnedArray<VariantKey> results; juce::Rectangle<int> resultRow;
     InfoPanel help { T ("Klang-Import"), T ("1. Klang importieren – die Analyse startet automatisch.\n2. CELL rendert tausende Kandidaten-Patches und vergleicht sie spektral mit dem Original (evolutionäre Suche). Bei tonalen Klängen baut es zusätzlich eine Resynthese-Wavetable aus dem Original selbst – sie trifft Synths, Bässe und 808s am genauesten.\n3. Die besten, möglichst unterschiedlichen Ergebnisse erscheinen rechts als Varianten. Klick lädt die Variante in den Synth und spielt sie an. Die Taste mit dem erkannten Ton spielt genau diesen Ton.\nLoops und Melodien: CELL schneidet eine saubere Note heraus und baut das Instrument nach; die erkannten Noten lassen sich als MIDI-Datei speichern.\n4. Danach frei weiterformen, mutieren oder als Preset speichern (die Resynthese-Wavetable wird im Preset mitgespeichert). 'Zurück' im Kopfbereich macht das Laden rückgängig."), Colours::import };
+    EvolutionDish dish; PreviewTransport transport;
     std::unique_ptr<juce::FileChooser> chooser;
-    int lastVersion = -1, selected = -1, auditionNote = -1;
+    int lastVersion = -1, selected = -1;
     bool autoApply = true, wasRunning = false;
 };
 
@@ -647,55 +659,7 @@ private:
     juce::Array<juce::Rectangle<float>> screens;
     int shownReadout = -2, readoutTick = 0;
 };
-// =====================================================================================
-class FxPage : public juce::Component
-{
-public:
-    FxPage (EchoformProcessor& p, juce::AudioProcessorValueTreeState& s)
-        : monitor (p), chorus (T ("Chorus"), Colours::fx, s, { "chorusMix", "chorusRate", "chorusDepth" }),
-          delay (T ("Delay"), Colours::fx, s, { "delayMix", "delaySync", "delayDiv", "delayTime", "delayFb", "delayPing" }),
-          reverb (T ("Hall"), Colours::fx, s, { "reverbMix", "reverbSize", "reverbDamp" }),
-          master (T ("Ausgang"), Colours::fx, s, { "fxWidth", "master" }),
-          sidechain (T ("Sidechain / Ducking"), Colours::import, s, { "scSource", "scTarget", "scAmount", "scThreshold", "scAttack", "scRelease", "scChan" }),
-          cubase (T ("CELL in Cubase"), T ("• Sounds im Cubase-Browser: Mit der Taste unten erscheint die ganze Library im Preset-Feld oben am Plug-in-Fenster und in der MediaBay, sortiert nach Kategorie, Stil und Charakter.\n• Sidechain: Im Plug-in-Fenster oben die Sidechain-Taste drücken und die Kick-Spur als Quelle wählen. CELL hört dann von selbst darauf; Stärke und Ziel stellst du hier ein.\n• Sidechain per MIDI: Quelle „MIDI-Trigger“ wählen und eine MIDI-Spur auf den Trigger-Kanal (Standard 16) legen. Die Noten ducken, ohne zu klingen.\n• Einzelausgänge: Unter Studio › VST-Instrumente Rechtsklick auf CELL, „Ausgänge aktivieren“. Synth, Sampler, Bass und Kick bekommen je einen eigenen Mixerkanal, trocken und gleich laut.\n• Zwei MIDI-Spuren auf eine Instanz: Synth, Sampler und Bass-Labor auf verschiedene MIDI-Kanäle legen.\n• Delay, LFO und Wobble folgen dem Projekttempo, der Wobble auch der Taktposition.\n• Projekte und .vstpreset-Dateien enthalten auch geladene Samples."), Colours::fx, 15.0f)
-    {
-        for (auto* c : std::initializer_list<juce::Component*> { &chorus, &delay, &reverb, &master, &sidechain, &cubase, &monitor, &toBrowser }) addAndMakeVisible (c);
-        toBrowser.setButtonText (HostPresets::installed() ? T ("Sounds im Cubase-Browser aktualisieren") : T ("Alle Sounds in den Cubase-Browser legen"));
-        toBrowser.setColour (juce::TextButton::buttonColourId, Colours::import);
-        toBrowser.setTooltip (T ("Schreibt die Library als .vstpreset-Dateien in den Preset-Ordner des Systems. Eigene Cubase-Presets bleiben unberührt."));
-        toBrowser.onClick = [this]
-        {
-            toBrowser.setEnabled (false); toBrowser.setButtonText (T ("Einen Moment …"));
-            juce::SharedResourcePointer<PresetLibrary> lib;
-            auto base = EchoformProcessor::defaultState(); auto list = lib->all(); for (auto& c : HostPresets::classics()) list.push_back (c);
-            juce::Component::SafePointer<FxPage> safe (this);
-            juce::Thread::launch ([base, list, safe]
-            {
-                const int n = HostPresets::write (base, list, HostPresets::folder());
-                juce::MessageManager::callAsync ([n, safe] { if (safe != nullptr) { safe->toBrowser.setEnabled (true); safe->toBrowser.setButtonText (juce::String (n) + T (" Sounds liegen im Cubase-Browser")); } });
-            });
-        };
-    }
-    void resized() override
-    {
-        auto r = getLocalBounds();
-        RowLayout::layout (r.removeFromTop (rowH), { { &chorus, sectionWidth (3) }, { &delay, sectionWidth (5, 1) }, { &reverb, sectionWidth (3) }, { &master, sectionWidth (2) } });
-        r.removeFromTop (8);
-        // left: sidechain above the Cubase notes; right: the output monitor over both rows
-        auto low = r.withTrimmedBottom (4);
-        auto left = low.removeFromLeft (sectionWidth (4, 3));
-        low.removeFromLeft (8);
-        monitor.setBounds (low);
-        sidechain.setBounds (left.removeFromTop (rowH));
-        left.removeFromTop (8);
-        toBrowser.setBounds (left.removeFromBottom (32)); left.removeFromBottom (6);
-        cubase.setBounds (left);
-    }
-    OutputMonitor monitor;
-    Section chorus, delay, reverb, master, sidechain;
-    InfoPanel cubase;
-    juce::TextButton toBrowser;
-};
+#include "Ui/FxRack.h"
 
 // =====================================================================================
 class ScaleKeyboard : public juce::MidiKeyboardComponent
@@ -705,6 +669,9 @@ public:
         : juce::MidiKeyboardComponent (p.keyboardState, horizontalKeyboard), proc (p) {}
     void checkScale()
     {
+        const bool kitNow = proc.getParamValue ("smpKit") > 0.5f && proc.getParamValue ("smpOn") > 0.5f; juce::uint32 kitSig = 0;
+        if (kitNow) for (int i = 0; i < DrumEngine::numPads; ++i) if (const auto& pd = proc.pad (i); pd.smp != nullptr) kitSig = kitSig * 31 + (juce::uint32) (pd.set.note + 1 + pd.category.hashCode());
+        if (kitNow != kit || kitSig != lastKit) { kit = kitNow; lastKit = kitSig; repaint(); }
         const int sig = (proc.getParamValue ("scaleOn") > 0.5f ? 1000 : 0) + (int) proc.getParamValue ("scaleRoot") * 20 + (int) proc.getParamValue ("scaleType");
         if (sig != lastSig) { lastSig = sig; repaint(); }
     }
@@ -712,6 +679,12 @@ public:
     {
         if (lastSig < 1000) return true;
         return scaleContains ((int) proc.getParamValue ("scaleRoot"), (int) proc.getParamValue ("scaleType"), note);
+    }
+    // keys that play a pad of the drum sampler carry a light in the colour of their sound
+    void padLight (int note, juce::Graphics& g, juce::Rectangle<float> r)
+    {
+        if (! kit) return; const int i = proc.padForNote (note); if (i < 0) return; const auto c = LibraryPage::categoryColour (proc.pad (i).category);
+        g.setColour (Colours::ink.withAlpha (0.6f)); g.fillRoundedRectangle (r.expanded (1.2f), 3); g.setColour (c.brighter (0.2f)); g.fillRoundedRectangle (r, 2.2f);
     }
     bool isRoot (int note) const { return lastSig >= 1000 && note % 12 == (int) proc.getParamValue ("scaleRoot"); }
     void drawWhiteNote (int note, juce::Graphics& g, juce::Rectangle<float> area, bool down, bool over, juce::Colour line, juce::Colour text) override
@@ -724,7 +697,7 @@ public:
         g.setColour (c); g.fillRect (area);
         g.setColour (c.darker (0.18f)); g.fillRect (area.withTop (area.getBottom() - 5));
         g.setColour (Colours::ink); g.fillRect (area.withWidth (1.2f));
-        juce::ignoreUnused (line);
+        juce::ignoreUnused (line); padLight (note, g, area.withTrimmedTop (area.getHeight() * 0.70f).withHeight (6).reduced (5, 0));
         if (note % 12 == 0)
         {
             g.setColour (text); g.setFont (juce::FontOptions (10.0f));
@@ -742,9 +715,10 @@ public:
         auto k = area.reduced (1.5f, 0.0f).withTrimmedBottom (1.5f);
         g.setColour (c); g.fillRect (k);
         g.setColour (c.brighter (0.25f)); g.fillRect (k.withTop (k.getBottom() - 6).reduced (2, 0));
+        padLight (note, g, k.withTrimmedTop (k.getHeight() * 0.55f).withHeight (5).reduced (2.5f, 0));
     }
     EchoformProcessor& proc;
-    int lastSig = -1;
+    int lastSig = -1; bool kit = false; juce::uint32 lastKit = 0;
 };
 
 // =====================================================================================
@@ -848,15 +822,9 @@ public:
           xyPad (p.apvts),
           kick (T ("Kick-Layer"), Colours::synth, p.apvts, { "kickOn", "kickSource", "kickTone", "kickPunch", "kickDecay", "kickClick", "kickTune", "kickLevel" }, &kickHeader, 32),
           glue (T ("Kick ↔ Bass"), Colours::synth, p.apvts, { "bassOffset", "kickDuck" }),
-          info (T ("So geht's"), T ("Sub: reine Tiefbass-Welle. 808: Sub mit Pitch-Drop und langem Ausklang. Reese: vier verstimmte Sägezähne plus Sub. Die Kick startet mit jeder neuen Note; „Ducking“ lässt den Bass der Kick ausweichen, „Versatz“ setzt den Bass später ein. Glide-Noten: Im Mono-Modus gleiten überlappende Noten wie bei einer 808 (Glide-Modus „Immer“ gleitet auch bei getrennten Noten); Pitchbend biegt den Bass um bis zu ±24 Halbtöne."), Colours::sampler)
+          shelf (p), info (T ("So geht's"), T ("Sub: reine Tiefbass-Welle. 808: Sub mit Pitch-Drop und langem Ausklang. Reese: vier verstimmte Sägezähne plus Sub. Die Kick startet mit jeder neuen Note; „Ducking“ lässt den Bass der Kick ausweichen, „Versatz“ setzt den Bass später ein. Glide-Noten: Im Mono-Modus gleiten überlappende Noten wie bei einer 808 (Glide-Modus „Immer“ gleitet auch bei getrennten Noten); Pitchbend biegt den Bass um bis zu ±24 Halbtöne."), Colours::sampler)
     {
-        int i = 0;
-        for (auto& pr : bassPresets())
-        {
-            auto* b = presetButtons.add (new juce::TextButton (T (pr.name)));
-            b->onClick = [this, i] { proc.applyBassPreset (i); };
-            addAndMakeVisible (b); ++i;
-        }
+        addAndMakeVisible (shelf);
         kickHeader.addAndMakeVisible (loadKick);
         kickHeader.addAndMakeVisible (kickName);
         kickName.setColour (juce::Label::textColourId, Colours::dim);
@@ -896,19 +864,10 @@ public:
         auto b = proc.getBassSample();
         smpName.setText (b != nullptr ? b->name : T ("kein Sample"), juce::dontSendNotification);
     }
-    void paint (juce::Graphics& g) override
-    {
-        auto r = presetArea.toFloat();
-        Theme::metalPanel (g, *this, r, Colours::panel, false);
-        Theme::labelPlate (g, { r.getX() + 16.0f, r.getY() + 6.0f, r.getWidth() - 40.0f, 19.0f }, T ("Bass-Presets"), Colours::sampler);
-    }
     void resized() override
     {
         auto r = getLocalBounds();
-        presetArea = r.removeFromTop (72);
-        auto pb = presetArea.reduced (10, 8).withTrimmedTop (22);
-        const int w = pb.getWidth() / juce::jmax (1, presetButtons.size());
-        for (auto* b : presetButtons) b->setBounds (pb.removeFromLeft (w).reduced (3, 0));
+        shelf.setBounds (r.removeFromTop (94));
         r.removeFromTop (8);
         RowLayout::layout (r.removeFromTop (rowH), { { &bassSec, sectionWidth (6, 2) }, { &drop, sectionWidth (2) }, { &env, sectionWidth (4) } });
         r.removeFromTop (8);
@@ -932,8 +891,7 @@ public:
     Section bassSec, drop, env, reese, tone, routing, kick, glue, subSec, bus, wobble, smpLayer;
     CharacterPad xyPad;
     InfoPanel info;
-    juce::OwnedArray<juce::TextButton> presetButtons;
-    juce::Rectangle<int> presetArea;
+    BassShelf shelf;
     std::unique_ptr<juce::FileChooser> chooser;
 };
 
@@ -979,7 +937,7 @@ private:
 };
 
 // every sound as a dot: left/right = dark/bright, bottom/top = short/long. Hover to listen.
-class SoundMap : public juce::Component
+class SoundMap : public juce::Component, private juce::Timer
 {
 public:
     explicit SoundMap (SampleFinderPage& p) : page (p) {}
@@ -990,21 +948,24 @@ public:
     void mouseExit (const juce::MouseEvent&) override { if (hover >= 0) { hover = -1; repaint(); } }
     void rebuild();
     void resized() override { rebuild(); }
-    struct Dot { juce::Point<float> p; int row; juce::Colour c; };
+    void visibilityChanged() override { if (isVisible()) startTimerHz (30); else stopTimer(); }
+    struct Dot { juce::Point<float> p; int row; juce::Colour c; juce::Point<float> now; float seed = 0; };
+    void finishAnimations() { for (auto& d : dots) d.now = d.p; settle = 0; repaint(); }
     std::vector<Dot> dots;
     int hover = -1;
 private:
     int dotAt (juce::Point<float> p) const;
     juce::Rectangle<float> plotArea() const { return getLocalBounds().toFloat().reduced (8).withTrimmedTop (22).reduced (30, 28).withTrimmedBottom (14); }
+    void timerCallback() override;
     SampleFinderPage& page;
-    juce::uint32 lastPlay = 0;
+    juce::uint32 lastPlay = 0; float clock = 0, settle = 1, level = 0; std::map<int, juce::Point<float>> before; std::vector<int> ids; std::vector<std::pair<juce::Point<float>, float>> rings; int beat = 0;
 };
 
 class SampleFinderPage : public juce::Component, public juce::ListBoxModel, private juce::Timer
 {
 public:
     SampleFinderPage (EchoformProcessor& p, std::function<void (int)> showPageFn)
-        : proc (p), showPage (std::move (showPageFn)), pads (*this), map (*this), wave (Colours::fx)
+        : proc (p), showPage (std::move (showPageFn)), pads (*this), map (*this), wave (Colours::fx), transport (p, Colours::import)
     {
         search.setTextToShowWhenEmpty (T ("Sounds suchen: Name, Ordner, Tonart, BPM …"), Colours::phosphor.withAlpha (0.45f));
         search.setColour (juce::TextEditor::backgroundColourId, Colours::slot);
@@ -1052,8 +1013,8 @@ public:
         list.setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
         list.setColour (juce::ListBox::outlineColourId, juce::Colours::transparentBlack);
 
-        playButton.onClick = [this] { if (auto* e = selectedEntry()) proc.previewFile (juce::File (e->path)); };
-        stopButton.onClick = [this] { proc.stopPreview(); };
+        transport.onPlay = [this] { if (auto* e = selectedEntry()) { proc.previewFile (juce::File (e->path)); playing = e->path; } }; wave.onSeek = [this] (float u) { proc.seekPreview (u); };
+        toPad.setTooltip (T ("Legt die gewählten Sounds auf freie Pads im Drum-Sampler. Du kannst sie auch auf den Tab „Sampler“ und dort auf ein Pad ziehen.")); toPad.onClick = [this] { if (onToPads && list.getNumSelectedRows() > 0) onToPads (selectedFiles()); };
         toSampler.onClick = [this] { useSelected (0); };
         toKick.onClick = [this] { useSelected (1); };
         toImport.onClick = [this] { useSelected (2); };
@@ -1061,7 +1022,7 @@ public:
         wave.emptyText = T ("Sound wählen – Pfeiltasten blättern, Doppelklick lädt in den Sampler");
 
         for (auto* c : std::initializer_list<juce::Component*> { &search, &favOnly, &autoPlay, &randomButton, &sortBox, &folderButton, &rescanButton, &status,
-                                                                   &pads, &map, &list, &wave, &playButton, &stopButton, &toSampler, &toKick, &toImport, &reveal })
+                                                                   &pads, &map, &list, &wave, &transport, &toPad, &toSampler, &toKick, &toImport, &reveal })
             addAndMakeVisible (c);
         startTimerHz (4);
         timerCallback();
@@ -1147,9 +1108,10 @@ public:
 
     void audition (int row)
     {
-        if (auto* e = entryForRow (row)) proc.previewFile (juce::File (e->path));
+        if (auto* e = entryForRow (row)) { proc.previewFile (juce::File (e->path)); playing = e->path; }
     }
 
+    void poll() { wave.setProgress (proc.isFilePreview() ? proc.previewProgress() : -1.0f); }
     void folderMenu()
     {
         juce::PopupMenu m;
@@ -1245,7 +1207,7 @@ public:
             wave.setAudio (&previewAudio, e->name);
         }
         repaint (previewArea);
-        if (autoPlay.getToggleState()) proc.previewFile (juce::File (e->path));
+        if (autoPlay.getToggleState()) { proc.previewFile (juce::File (e->path)); playing = e->path; }
     }
     juce::var getDragSourceDescription (const juce::SparseSet<int>&) override { return "echoform-samples"; }
     juce::StringArray selectedFiles() const
@@ -1322,12 +1284,11 @@ public:
         auto buttons = p.removeFromRight (380);
         wave.setBounds (p.withTrimmedRight (10));
         auto row1 = buttons.removeFromTop (38);
-        playButton.setBounds (row1.removeFromLeft (110)); row1.removeFromLeft (6);
-        stopButton.setBounds (row1.removeFromLeft (90)); row1.removeFromLeft (6);
+        transport.setBounds (row1.removeFromLeft (250)); row1.removeFromLeft (6);
         autoPlay.setBounds (row1);
         buttons.removeFromTop (6);
         auto row2 = buttons.removeFromTop (38);
-        toSampler.setBounds (row2.removeFromLeft (185)); row2.removeFromLeft (8);
+        toSampler.setBounds (row2.removeFromLeft (128)); row2.removeFromLeft (6); toPad.setBounds (row2.removeFromLeft (112)); row2.removeFromLeft (6);
         toKick.setBounds (row2);
         buttons.removeFromTop (6);
         auto row3 = buttons.removeFromTop (38);
@@ -1337,7 +1298,7 @@ public:
 
     EchoformProcessor& proc;
     std::function<void (int)> showPage;
-    std::function<void (const juce::File&)> onImport;
+    std::function<void (const juce::File&)> onImport; std::function<void (const juce::StringArray&)> onToPads; PreviewTransport transport; juce::String playing;
     juce::SharedResourcePointer<SampleLibrary> lib;
     std::vector<LibEntry> all;
     std::vector<int> shown;
@@ -1355,8 +1316,8 @@ public:
     juce::ListBox list;
     WaveformView wave;
     juce::AudioBuffer<float> previewAudio;
-    juce::TextButton playButton { T ("Anhören") }, stopButton { T ("Stopp") }, toSampler { T ("In den Sampler") },
-                     toKick { T ("Als Kick (Bass-Labor)") }, toImport { T ("Nachbauen (Klang-Import)") }, reveal { T ("Im Ordner zeigen") };
+    juce::TextButton toSampler { T ("In den Sampler") },
+                     toKick { T ("Als Bass-Kick") }, toPad { T ("Auf ein Pad") }, toImport { T ("Nachbauen (Klang-Import)") }, reveal { T ("Im Ordner zeigen") };
     juce::Rectangle<int> topArea, padArea, listArea, previewArea;
     std::unique_ptr<juce::FileChooser> chooser;
 };
@@ -1404,7 +1365,8 @@ void CategoryPads::mouseDown (const juce::MouseEvent& e)
 void SoundMap::rebuild()
 {
     // Rank-based axes: dots spread evenly over the map whatever the library holds
-    dots.clear();
+    before.clear(); if (getWidth() > 60) for (auto& d : dots) if (juce::isPositiveAndBelow (d.row, (int) ids.size())) before[ids[(size_t) d.row]] = d.now;
+    dots.clear(); ids = page.shown;
     const int n = (int) page.shown.size();
     auto rankOf = [&] (auto key, int salt)
     {
@@ -1427,10 +1389,23 @@ void SoundMap::rebuild()
         const auto& e = page.all[(size_t) page.shown[(size_t) r]];
         const float x = juce::jlimit (0.0f, 1.0f, 0.04f + 0.92f * xs[(size_t) r] + (sbrowse::hash01 (e.path, 3) - 0.5f) * 0.05f);
         const float y = juce::jlimit (0.0f, 1.0f, 0.04f + 0.92f * ys[(size_t) r] + (sbrowse::hash01 (e.path, 4) - 0.5f) * 0.05f);
-        dots.push_back ({ { a.getX() + x * a.getWidth(), a.getBottom() - y * a.getHeight() }, r, sbrowse::categoryColour (e.category) });
+        Dot d { { a.getX() + x * a.getWidth(), a.getBottom() - y * a.getHeight() }, r, sbrowse::categoryColour (e.category) }; d.seed = sbrowse::hash01 (e.path, 9) * 6.28f;
+        // dots travel to their new place; new ones come out of the middle
+        const auto it = before.find (page.shown[(size_t) r]); d.now = it != before.end() && a.contains (it->second) ? it->second : a.getCentre() + juce::Point<float> (std::cos (d.seed), std::sin (d.seed)) * 20.0f; dots.push_back (d);
     }
-    hover = -1;
+    hover = -1; settle = 1;
     repaint();
+}
+
+void SoundMap::timerCallback()
+{
+    if (! isShowing()) return;
+    clock += 1.0f / 30; const float l = juce::jlimit (0.0f, 1.0f, page.proc.outputLevel.load() * 1.5f); level += (l - level) * 0.4f; const bool play = page.proc.isFilePreview() && ! page.proc.isPreviewPaused();
+    bool go = false;
+    if (settle > 0) { settle = std::max (0.0f, settle - 0.03f); for (auto& d : dots) d.now += (d.p - d.now) * (0.10f + 0.10f * std::abs (std::sin (d.seed))); if (settle <= 0) for (auto& d : dots) d.now = d.p; go = true; }
+    for (auto& r : rings) r.second += 0.028f; rings.erase (std::remove_if (rings.begin(), rings.end(), [] (auto& r) { return r.second >= 1; }), rings.end());
+    if (play && ++beat % 9 == 0) for (auto& d : dots) if (auto* e = page.entryForRow (d.row); e != nullptr && e->path == page.playing) { rings.push_back ({ d.now, 0.0f }); break; }
+    if (go || play || ! rings.empty() || page.lib->scanning() || (dots.size() < 700 && isMouseOver())) repaint();
 }
 
 int SoundMap::dotAt (juce::Point<float> p) const
@@ -1475,17 +1450,32 @@ void SoundMap::paint (juce::Graphics& g)
     g.drawText (T ("LANG"), (int) glass.getX() + 10, (int) glass.getY() + 6, 80, 14, juce::Justification::left);
     g.drawText (T ("KURZ"), (int) glass.getX() + 10, (int) glass.getBottom() - 36, 80, 14, juce::Justification::left);
     const int sel = page.list.getSelectedRow();
+    if (page.lib->scanning())
+    {
+        // radar while the folders are being read
+        const auto c = glass.getCentre(); const float R = glass.getWidth() * 0.62f, an = clock * 1.6f; juce::Graphics::ScopedSaveState ss (g); g.reduceClipRegion (glass.toNearestInt());
+        for (int k = 0; k < 14; ++k) { juce::Path p; p.addPieSegment (juce::Rectangle<float> (2 * R, 2 * R).withCentre (c), an - 0.05f * (float) (k + 1), an - 0.05f * (float) k, 0); g.setColour (Colours::phosphor.withAlpha (0.16f * (1 - (float) k / 14))); g.fillPath (p); } for (float q : { 0.33f, 0.66f, 1.0f }) { g.setColour (Colours::phosphor.withAlpha (0.12f)); g.drawEllipse (juce::Rectangle<float> (2 * R * q, 2 * R * q).withCentre (c), 1.0f); }
+    }
+    // the chosen sound is tied to its nearest relatives
+    if (juce::isPositiveAndBelow (sel, (int) dots.size()))
+    {
+        const auto& me = dots[(size_t) sel]; std::vector<std::pair<float, int>> near; for (int i = 0; i < (int) dots.size(); ++i) if (i != sel && dots[(size_t) i].c == me.c) near.push_back ({ dots[(size_t) i].p.getDistanceSquaredFrom (me.p), i });
+        const size_t k = std::min<size_t> (5, near.size()); std::partial_sort (near.begin(), near.begin() + (long) k, near.end()); for (size_t i = 0; i < k; ++i) { g.setColour (me.c.withAlpha (0.55f - 0.08f * (float) i)); g.drawLine ({ me.now, dots[(size_t) near[i].second].now }, 1.2f); }
+    }
+    for (auto& [p, age] : rings) { const float d = 14 + 90 * age; g.setColour (Colours::phosphor.withAlpha (0.55f * (1 - age))); g.drawEllipse (juce::Rectangle<float> (d, d).withCentre (p), 1.8f * (1 - age) + 0.4f); }
+    const bool calm = dots.size() > 700;
     for (auto& d : dots)
     {
-        g.setColour (d.c.withAlpha (0.25f)); g.fillEllipse (juce::Rectangle<float> (16, 16).withCentre (d.p));
-        g.setColour (d.c.brighter (0.2f)); g.fillEllipse (juce::Rectangle<float> (8.0f, 8.0f).withCentre (d.p));
+        const auto q = calm ? d.now : d.now + juce::Point<float> (std::sin (clock * 0.8f + d.seed), std::cos (clock * 0.7f + d.seed * 1.7f)) * 1.3f;
+        if (! calm) { g.setColour (d.c.withAlpha (0.25f)); g.fillEllipse (juce::Rectangle<float> (16, 16).withCentre (q)); }
+        g.setColour (d.c.brighter (0.2f)); g.fillEllipse (juce::Rectangle<float> (calm ? 6.0f : 8.0f, calm ? 6.0f : 8.0f).withCentre (q));
     }
     for (int k : { hover, sel })
         if (juce::isPositiveAndBelow (k, (int) dots.size()))
         {
             const auto& d = dots[(size_t) k];
-            g.setColour (d.c.withAlpha (0.3f)); g.fillEllipse (juce::Rectangle<float> (26, 26).withCentre (d.p));
-            g.setColour (juce::Colour (0xffe9f3ef)); g.drawEllipse (juce::Rectangle<float> (15, 15).withCentre (d.p), 1.6f);
+            const float big = 26 + 22 * (k == sel ? level : 0.0f); g.setColour (d.c.withAlpha (0.3f)); g.fillEllipse (juce::Rectangle<float> (big, big).withCentre (d.now));
+            g.setColour (juce::Colour (0xffe9f3ef)); g.drawEllipse (juce::Rectangle<float> (15, 15).withCentre (d.now), 1.6f);
             if (auto* e = page.entryForRow (k))
             {
                 g.setFont (Theme::browser (14.0f, true));
@@ -1517,13 +1507,15 @@ public:
         const juce::Colour cols[] = { Colours::amber, Colours::synth, Colours::sampler, Colours::sampler, Colours::import, Colours::fx, Colours::fx };
         for (int i = 0; i < juce::numElementsInArray (names); ++i)
         {
-            auto* b = tabs.add (new juce::TextButton (T (names[i])));
+            if (i == pLibrary) { tabs.add (nullptr); continue; }          // the library opens with the cell monitor beside the logo
+            auto* b = new DropTab (T (names[i])); tabs.add (b); b->onHover = [this, i] { showPage (i); };
             b->setRadioGroupId (77);
             b->setClickingTogglesState (true);
             b->setColour (juce::TextButton::buttonOnColourId, cols[i]);
             b->onClick = [this, i] { showPage (i); };
             addAndMakeVisible (b);
         }
+        addAndMakeVisible (libraryKey); libraryKey.setRadioGroupId (77); libraryKey.onClick = [this] { showPage (pLibrary); };
         // power keys: which modules sound when a key is played (by default only the synth)
         powers.add (new ModulePower (p.apvts, "synthOn", Colours::synth, T ("Synth")));
         powers.add (new ModulePower (p.apvts, "bassOn", Colours::sampler, T ("Bass-Labor")));
@@ -1532,6 +1524,12 @@ public:
         pages = { &libraryPage, &synthPage, &bassPage, &samplerPage, &importPage, &finderPage, &fxPage };
         for (auto* pg : pages) addChildComponent (pg);
         importPage.onSentToSampler = [this] { showPage (pSampler); };
+        auto toPads = [this] { proc.stopPreview(); proc.setParamValue ("smpKit", 1); samplerPage.showMode(); showPage (pSampler); auto& d = samplerPage.drums; int i = d.grid.selected; if (proc.pad (i).smp != nullptr) i = proc.freePad (i); if (i >= 0) { d.banks[i / 16]->setToggleState (true, juce::dontSendNotification); d.grid.setBank (i / 16); } return i; };
+        libraryPage.onToPad = [this, toPads] (const juce::String& id) { const int i = toPads(); if (i >= 0) samplerPage.drums.grid.loadPresets ({ id }, i); };
+        libraryPage.onToBass = [this] (const juce::String& id) { juce::SharedResourcePointer<PresetLibrary> lib; if (auto* p = lib->find (id)) { const PresetInfo info (*p); if (proc.applyLibraryBass (info)) showPage (pBass); } };
+        finderPage.onToPads = [this, toPads] (const juce::StringArray& f) { const int i = toPads(); if (i >= 0) samplerPage.drums.grid.loadFiles (f, i); };
+        samplerPage.drums.grid.finderFiles = [this] { return finderPage.selectedFiles(); };
+        proc.onKitChanged = [this] { samplerPage.drums.changed(); };
         finderPage.onImport = [this] (const juce::File& f) { showPage (pImport); importPage.load (f); };
         for (auto* c : std::initializer_list<juce::Component*> { &scaleOn, &scaleRoot, &scaleType, &scaleMode }) addAndMakeVisible (c);
 
@@ -1557,8 +1555,9 @@ public:
         undoButton.onClick = [this] { proc.undo(); };
         crtButton.setClickingTogglesState (true);
         crtButton.setColour (juce::TextButton::buttonOnColourId, Colours::import);
-        crtButton.setTooltip (T ("Röhren-Darstellung: gewölbtes Bild wie bei einem alten Fernseher (an/aus)"));
-        crtButton.onClick = [this] { if (onCrtChanged) onCrtChanged (crtButton.getToggleState()); };
+        crtButton.setTooltip (T ("Röhren-Darstellung: leicht gewölbtes Bild mit Rauschen wie bei einem alten Fernseher (an/aus). Rechtsklick: wie viel sich bewegt."));
+        crtButton.addMouseListener (this, false);
+        crtButton.onClick = [this] { if (juce::ModifierKeys::currentModifiers.isPopupMenu()) return; if (onCrtChanged) onCrtChanged (crtButton.getToggleState()); };
         addAndMakeVisible (crtButton);
         for (auto* c : std::initializer_list<juce::Component*> { &prevButton, &nextButton, &saveButton, &mutateAmount, &mutateButton, &randomButton, &undoButton, &meter, &keyboard })
             addAndMakeVisible (c);
@@ -1568,15 +1567,18 @@ public:
         showPage (pSynth);
         keyboard.checkScale();
     }
-    ~Content() override { proc.onPresetLoaded = nullptr; }
+    ~Content() override { proc.onPresetLoaded = nullptr; proc.onKitChanged = nullptr; }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (e.originalComponent != &crtButton || ! e.mods.isPopupMenu() || onCrtMenu == nullptr) return;
+        juce::PopupMenu m; const int now = proc.apvts.state.getProperty ("crtFx", 2); m.addSectionHeader (T ("Bewegung im Röhrenbild")); m.addItem (3, T ("Voll: Rauschen, Brummbalken, Bildstörungen"), true, now == 2); m.addItem (2, T ("Dezent"), true, now == 1); m.addItem (1, T ("Stehendes Bild"), true, now == 0);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&crtButton), [this, safe = juce::Component::SafePointer<Content> (this)] (int r) { if (safe != nullptr && r > 0) onCrtMenu (r - 1); });
+    }
+    std::function<void (int)> onCrtMenu;
 
     void auditionC()
     {
-        proc.keyboardState.noteOn (1, 60, 0.8f);
-        juce::Timer::callAfterDelay (450, [safe = juce::Component::SafePointer<Content> (this)]
-        {
-            if (safe != nullptr) safe->proc.keyboardState.noteOff (1, 60, 0.0f);
-        });
+        proc.audition (60, 0.8f, 0.45f);
     }
 
     void showPage (int i)
@@ -1584,7 +1586,7 @@ public:
         if (i != current && onPageChanged) onPageChanged();
         current = i;
         for (int k = 0; k < (int) pages.size(); ++k) pages[(size_t) k]->setVisible (k == i);
-        tabs[i]->setToggleState (true, juce::dontSendNotification);
+        if (i == pLibrary) libraryKey.setToggleState (true, juce::dontSendNotification); else tabs[i]->setToggleState (true, juce::dontSendNotification);
         repaint();
     }
 
@@ -1667,14 +1669,6 @@ public:
             g.drawText (T ("BIO-SYNTH-LABOR"), 20, 40, 130, 10, juce::Justification::left);
         }
         });
-        // little beige monitor with living cells
-        {
-            auto mon = juce::Rectangle<float> (152, 5, 66, 42);
-            auto glass = Theme::crt (g, mon);
-            Theme::cells (g, glass, Colours::phosphor, 3, 6);
-            Theme::crtOverlay (g, glass);
-        }
-
         // keyboard shelf
         Theme::metalPanel (g, *this, scaleStrip.toFloat().expanded (0, 1), Colours::panel, false);
         g.setColour (Colours::text); g.setFont (juce::FontOptions (11.5f, juce::Font::bold));
@@ -1738,7 +1732,8 @@ public:
         }
         r.removeFromBottom (6);
         auto tabRow = r.removeFromTop (40).reduced (8, 6);
-        for (auto* b : tabs) { b->setBounds (tabRow.removeFromLeft (150)); tabRow.removeFromLeft (6); }
+        { const int w = (tabRow.getWidth() - 5 * 7) / 6; for (auto* b : tabs) if (b != nullptr) { b->setBounds (tabRow.removeFromLeft (w)); tabRow.removeFromLeft (7); } }
+        libraryKey.setBounds (149, 2, 72, 48);
         for (int i = 0; i < powers.size(); ++i)
         {
             auto tb = tabs[pSynth + i]->getBounds();
@@ -1754,7 +1749,7 @@ public:
         keyboard.checkScale();
         if (current == pSampler) samplerPage.poll();
         if (current == pBass) bassPage.poll();
-        importPage.poll();
+        importPage.poll(); if (current == pFinder) finderPage.poll();
     }
 
     EchoformProcessor& proc;
@@ -1767,6 +1762,16 @@ public:
 
     LibraryPage libraryPage; SynthPage synthPage; BassPage bassPage; SamplerPage samplerPage; ImportPage importPage; SampleFinderPage finderPage; FxPage fxPage;
     std::vector<juce::Component*> pages;
+    // a tab that opens by itself when something is dragged onto it
+    struct DropTab : public juce::TextButton, public juce::DragAndDropTarget
+    {
+        using juce::TextButton::TextButton; std::function<void()> onHover; juce::uint32 since = 0;
+        bool isInterestedInDragSource (const SourceDetails& d) override { const auto s = d.description.toString(); return s == "echoform-samples" || s.startsWith ("cell-"); }
+        void itemDragEnter (const SourceDetails&) override { since = juce::Time::getMillisecondCounter(); juce::Timer::callAfterDelay (380, [safe = juce::Component::SafePointer<DropTab> (this)] { if (safe != nullptr && safe->since != 0 && safe->onHover) safe->onHover(); }); }
+        void itemDragExit (const SourceDetails&) override { since = 0; }
+        void itemDropped (const SourceDetails&) override { since = 0; if (onHover) onHover(); }
+    };
+    CellMonitor libraryKey { proc };
     juce::OwnedArray<juce::TextButton> tabs;
     juce::OwnedArray<ModulePower> powers;
     int current = 0;
@@ -1804,6 +1809,8 @@ EchoformEditor::EchoformEditor (EchoformProcessor& p) : AudioProcessorEditor (p)
         {
             if (safe != nullptr && safe->crt != nullptr && safe->crt->isVisible()) safe->crt->playPowerOn();
         });
+    content->onCrtMenu = [this] (int level) { proc.apvts.state.setProperty ("crtFx", level, nullptr); if (crt != nullptr) crt->setAmbient (level); };
+    crt->setAmbient (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_SNAPSHOTS", {}).isEmpty() ? (int) p.apvts.state.getProperty ("crtFx", 2) : 0);
     setCrt ((bool) p.apvts.state.getProperty ("crt", true));
     const double scale = (double) p.apvts.state.getProperty ("uiScale", 0.85);
     setResizable (true, true);
@@ -1828,7 +1835,15 @@ void EchoformEditor::paint (juce::Graphics& g) { g.fillAll (Colours::bg); }
 
 void EchoformEditor::setCrt (bool on)
 {
-    crt->setVisible (on);
+    if (! on && crt->isVisible() && isShowing())
+    {
+        // the set is switched off: the picture folds up, then the flat one is there
+        content->setCrtButton (false); proc.apvts.state.setProperty ("crt", false, nullptr);
+        crt->playPowerOff ([safe = juce::Component::SafePointer<EchoformEditor> (this)] { if (safe != nullptr && ! (bool) safe->proc.apvts.state.getProperty ("crt", true)) { safe->crt->setVisible (false); safe->repaint(); } });
+        return;
+    }
+    const bool fresh = on && ! crt->isVisible() && isShowing();
+    crt->setVisible (on); if (fresh) crt->playPowerOn();
     content->setCrtButton (on);
     proc.apvts.state.setProperty ("crt", on, nullptr);
     repaint();
@@ -1860,10 +1875,38 @@ bool EchoformEditor::isInterestedInFileDrag (const juce::StringArray& files)
     return false;
 }
 
-void EchoformEditor::filesDropped (const juce::StringArray& files, int, int)
+juce::Point<int> EchoformEditor::toStage (int x, int y) const
 {
-    juce::File f (files[0]);
-    if (content->current == Content::pSampler) content->samplerPage.load (f);
+    const juce::Point<int> p (x, y); return crt != nullptr && crt->isVisible() ? crt->toStage (p.toFloat()).roundToInt() : p;
+}
+
+void EchoformEditor::fileDragMove (const juce::StringArray&, int x, int y)
+{
+    const auto p = toStage (x, y); FileZone* zone = nullptr;
+    auto* c = stage.getComponentAt (p); juce::Component* at = c;
+    for (; c != nullptr && c != &stage; c = c->getParentComponent())
+    {
+        if (auto* z = dynamic_cast<FileZone*> (c)) { zone = z; at = c; break; }
+        // held over a tab: the page opens, so a sound can be carried on to its pad
+        if (auto* t = dynamic_cast<Content::DropTab*> (c)) { if (hoverTab != t) { hoverTab = t; hoverSince = juce::Time::getMillisecondCounter(); } else if (juce::Time::getMillisecondCounter() - hoverSince > 380 && t->onHover) { t->onHover(); hoverSince = juce::Time::getMillisecondCounter() + 100000; } break; }
+    }
+    if (dynamic_cast<Content::DropTab*> (c) == nullptr) hoverTab = nullptr;
+    auto* z = dynamic_cast<juce::Component*> (zone); if (zoneOver != nullptr && zoneOver.getComponent() != z) if (auto* o = dynamic_cast<FileZone*> (zoneOver.getComponent())) o->filesOver ({}, false);
+    zoneOver = z; if (zone != nullptr) zone->filesOver (at->getLocalPoint (&stage, p), true);
+}
+
+void EchoformEditor::fileDragExit (const juce::StringArray&) { if (auto* o = dynamic_cast<FileZone*> (zoneOver.getComponent())) o->filesOver ({}, false); zoneOver = nullptr; hoverTab = nullptr; }
+
+void EchoformEditor::filesDropped (const juce::StringArray& files, int x, int y)
+{
+    juce::StringArray audio; for (auto& f : files) if (juce::File (f).hasFileExtension ("wav;aif;aiff;flac;ogg;mp3")) audio.add (f);
+    if (audio.isEmpty()) return; fileDragExit (files); const juce::File f (audio[0]);
+    if (content->current == Content::pSampler)
+    {
+        if (content->samplerPage.isKit()) { auto& grid = content->samplerPage.drums.grid; grid.takeFiles (audio, grid.getLocalPoint (&stage, toStage (x, y))); }
+        else if (audio.size() > 1) { proc.setParamValue ("smpKit", 1); content->samplerPage.showMode(); content->samplerPage.drums.grid.takeFiles (audio, { -1, -1 }); }       // several files at once: that is a kit
+        else content->samplerPage.load (f);
+    }
     else if (content->current == Content::pBass) { juce::String err; proc.loadKickFile (f, err); }
     else { content->showPage (Content::pImport); content->importPage.load (f); }
 }

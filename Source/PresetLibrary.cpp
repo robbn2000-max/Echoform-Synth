@@ -97,7 +97,7 @@ void PresetLibrary::fileInEveryOrder (PresetInfo& p)
 const juce::StringArray& PresetLibrary::genres()
 {
     static const juce::StringArray g { "Hip-Hop", "Trap", "Drill", "Boom Bap", "Lo-Fi", "R&B", "Afro & Dancehall", "Pop", "EDM", "Future Bass",
-                                       "House", "Techno", "Trance", "Hardstyle", "Dubstep", "Drum and Bass", "UK Garage", "Synthwave", "Ambient", "Cinematic" };
+                                       "House", "Techno", "Trance", "Hardstyle", "Dubstep", "Drum and Bass", "UK Garage", "Synthwave", "Ambient", "Cinematic", "Metal" };
     return g;
 }
 
@@ -166,7 +166,7 @@ bool PresetLibrary::readHeader (const juce::File& f, PresetInfo& p)
     // presets can carry a wavetable or a sample, so only the opening tag is read here
     juce::FileInputStream in (f);
     if (! in.openedOk()) return false;
-    juce::MemoryBlock mb; in.readIntoMemoryBlock (mb, 8192);
+    juce::MemoryBlock mb; in.readIntoMemoryBlock (mb, 24576);
     const auto head = juce::String::fromUTF8 ((const char*) mb.getData(), (int) mb.getSize());
     const int a = head.indexOf ("<ECHOFORM_PRESET");
     if (a < 0) return false;
@@ -174,6 +174,13 @@ bool PresetLibrary::readHeader (const juce::File& f, PresetInfo& p)
     auto xml = juce::parseXML (tag + "/>");
     if (xml == nullptr) return false;
     p.name = xml->getStringAttribute ("name", f.getFileNameWithoutExtension());
+    if (const auto e = xml->getStringAttribute ("engine"); e.isNotEmpty()) p.engine = e == "sampler" ? PresetInfo::sampler : (e == "kit" ? PresetInfo::drumKit : (e == "bass" ? PresetInfo::bassLab : PresetInfo::synth));
+    else
+    {
+        // files from before that attribute existed: the switches of the modules stand near the top
+        auto on = [&head] (const char* id) { const int i = head.indexOf ("id=\"" + juce::String (id) + "\""); if (i < 0) return false; return head.substring (i, i + 60).fromFirstOccurrenceOf ("v=\"", false, false).getFloatValue() > 0.5f; };
+        p.engine = on ("smpOn") ? PresetInfo::sampler : (! on ("synthOn") && on ("bassOn") ? PresetInfo::bassLab : PresetInfo::synth);
+    }
     p.category = xml->getStringAttribute ("category");
     p.genres = juce::StringArray::fromTokens (xml->getStringAttribute ("genres"), "|", ""); p.genres.removeEmptyStrings();
     p.worlds = juce::StringArray::fromTokens (xml->getStringAttribute ("worlds"), "|", "");

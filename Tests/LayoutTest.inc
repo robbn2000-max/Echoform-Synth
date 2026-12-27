@@ -15,7 +15,7 @@ inline void visit (juce::Component& c, const juce::String& page, juce::StringArr
             if (s != pc && s->isVisible() && dynamic_cast<ParamControl*> (s) != nullptr && s->getBounds().reduced (3).intersects (pc->getBounds().reduced (3))) bad = true;
         if (bad) { ++cut; std::cout << "  cut off on " << page << ": " << pc->def.id << " " << pc->getBounds().toString() << " in " << room.toString() << "\n"; }
     }
-    for (auto* ch : c.getChildren()) if (ch->isVisible()) visit (*ch, page, found, cut);
+    for (auto* ch : c.getChildren()) if (ch->isVisible() || dynamic_cast<Section*> (ch) != nullptr) visit (*ch, page, found, cut);   // the editors of the effect modules take turns in one place
 }
 
 inline void testControlsVisible()

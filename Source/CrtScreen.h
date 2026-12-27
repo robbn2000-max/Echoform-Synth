@@ -40,16 +40,22 @@ public:
     // stage point -> display point (numerical inverse of toStage)
     juce::Point<float> toDisplay (juce::Point<float> stagePoint) const;
 
-    float curvature = 0.035f;
+    float curvature = 0.015f;
 
     // repaint statistics (tests / diagnostics): number of paints and display pixels warped
     struct Stats { juce::int64 paints = 0, pixels = 0, stagePixels = 0; double ms = 0; juce::Array<juce::Rectangle<int>> clips, stageRects; };
-    Stats stats;   // 0 = flat; 0.035 bends the edges by ~3.5 %
+    Stats stats;   // curvature: 0 = flat; 0.015 bends the edges by 1.5 %
 
     // tube animations: switching the set on (a bright line opens into the picture) and a short
     // "channel change" roll with noise when the page changes
     void playPowerOn();
     void playChannelSwitch();
+    void playPowerOff (std::function<void()> whenDark);
+    // the living picture: snow, a slowly rolling hum bar, flicker and now and then a strip that loses its hold
+    enum Ambient { still, light, full };
+    void setAmbient (int level) { ambient = level; ambientClock(); repaint(); }
+    int getAmbient() const { return ambient; }
+    void showAmbientFrame (float seconds, bool tearing);                                    // tests
     void showAnimationFrame (int kind, float t) { stageReadyForAnim = false; anim = kind == 1 ? Anim::powerOn : (kind == 2 ? Anim::channel : Anim::none); animT = t; ++frameNo; repaint(); }   // tests
 
 private:
@@ -66,16 +72,25 @@ private:
     bool watching = false;
     void timerCallback() override;
 
-    enum class Anim { none, powerOn, channel };
+    enum class Anim { none, powerOn, channel, powerOff };
     Anim anim = Anim::none;
     double animStart = 0;
     float animT = 1;            // 0..1 progress of the running animation
     juce::uint32 frameNo = 0;
     bool stageReadyForAnim = false;
 
+    void ambientClock();
+    void paintAmbient (juce::Graphics&);
+    void stepAmbient (float dt);
+    std::function<void()> afterOff;
+    int ambient = still; juce::Image snow[6]; juce::Random rnd { 4711 }; double lastTick = 0;
+    float humPos = 0.2f, flicker = 0, tearAt = 0.4f, tearSize = 0.05f, tearLeft = 0, nextTear = 4, cost = 0; juce::Point<int> snowAt; int snowNow = 0;
+    struct Fleck { float x, y, w, a; }; std::vector<Fleck> flecks; juce::Rectangle<int> tearArea;
+
     juce::Component& stage;
     juce::Image cache;      // stage pixels (physical resolution)
     juce::Image out;        // warped pixels
+    float lastPaintMs = 0;
     std::vector<float> rowX0, rowY0, rowGain, rowBorder;   // geometry of one row
     float cacheScale = 0;
     bool forwarding = false;

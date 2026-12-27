@@ -43,7 +43,7 @@ juce::Colour LibraryPage::categoryColour (const juce::String& c)
 
 juce::Colour LibraryPage::genreColour (const juce::String& n)
 {
-    return juce::Colour::fromHSV (std::fmod ((float) std::max (0, PresetLibrary::genres().indexOf (n)) / 20.0f * 0.92f + 0.93f, 1.0f), 0.42f, 0.78f, 1.0f);
+    return juce::Colour::fromHSV (std::fmod ((float) std::max (0, PresetLibrary::genres().indexOf (n)) / 21.0f * 0.92f + 0.93f, 1.0f), 0.42f, 0.78f, 1.0f);
 }
 
 // ===================================================================================== film strip of sound worlds
@@ -584,6 +584,51 @@ public:
     juce::String message, confirmed;
 };
 
+// ===================================================================================== synth or sampler
+// Two kinds of sounds: patches the synth makes (every knob works on them) and recordings that play in the sampler.
+class LibraryPage::EngineSwitch : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    explicit EngineSwitch (LibraryPage& p) : page (p) { setMouseCursor (juce::MouseCursor::PointingHandCursor); }
+    juce::Rectangle<float> part (int i) const { const float w = (float) getWidth(); const float x[] = { 0, 0.19f * w, 0.62f * w, w }; return { x[i], 0, x[i + 1] - x[i], (float) getHeight() }; }
+    void tick (float dt)
+    {
+        const auto t = part (page.filter.engine).reduced (2);
+        if (box.isEmpty()) box = t;
+        if (std::abs (box.getX() - t.getX()) + std::abs (box.getWidth() - t.getWidth()) < 0.2f) return;
+        box = { approach (box.getX(), t.getX(), dt, 13.0f), t.getY(), approach (box.getWidth(), t.getWidth(), dt, 13.0f), t.getHeight() }; repaint();
+    }
+    static void icon (juce::Graphics& g, juce::Rectangle<float> r, bool sampled)
+    {
+        if (sampled) { const float h[] = { 0.3f, 0.8f, 1.0f, 0.55f, 0.75f, 0.35f }; for (int i = 0; i < 6; ++i) { const float w = r.getWidth() / 6; g.fillRoundedRectangle (r.getX() + w * (float) i + 0.5f, r.getCentreY() - r.getHeight() * 0.5f * h[i], w - 1.2f, r.getHeight() * h[i], 0.8f); } }
+        else { juce::Path p; for (int i = 0; i <= 20; ++i) { const float u = (float) i / 20, y = r.getCentreY() - std::sin (u * kPi * 3) * r.getHeight() * 0.42f; if (i == 0) p.startNewSubPath (r.getX(), y); else p.lineTo (r.getX() + u * r.getWidth(), y); } g.strokePath (p, juce::PathStrokeType (1.8f)); }
+    }
+    void paint (juce::Graphics& g) override
+    {
+        const auto b = getLocalBounds().toFloat(); g.setColour (Colours::ink); g.fillRoundedRectangle (b, 6);
+        const juce::Colour cols[] = { Colours::amber, Colours::synth, Colours::sampler }; const auto c = cols[page.filter.engine];
+        const auto k = box.isEmpty() ? part (page.filter.engine).reduced (2) : box;
+        g.setColour (c); g.fillRoundedRectangle (k, 5); g.setColour (juce::Colours::white.withAlpha (0.28f)); g.fillRoundedRectangle (k.reduced (3, 2).withHeight (4), 2);
+        const juce::String names[] = { T ("Alle"), T ("Synth, anpassbar"), T ("Sampler") };
+        for (int i = 0; i < 3; ++i)
+        {
+            auto p = part (i).reduced (8, 0); const bool on = page.filter.engine == i;
+            g.setColour (on ? Colours::ink : Colours::cream.withAlpha (hover == i ? 1.0f : 0.8f));
+            if (i > 0) { icon (g, p.removeFromLeft (17).withSizeKeepingCentre (16, 13), i == 2); p.removeFromLeft (6); }
+            g.setFont (Theme::mono (12.0f)); g.drawText (juce::String (page.engineCount[i]), p, juce::Justification::centredRight);
+            g.setFont (Theme::browser (15.0f, true)); g.drawFittedText (names[i], p.withTrimmedRight (34).toNearestInt(), juce::Justification::centredLeft, 1, 0.75f);
+        }
+    }
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        for (int i = 0; i < 3; ++i) if (part (i).contains (e.position) && hover != i) { hover = i; setTooltip (i == 0 ? T ("Alle Sounds") : (i == 1 ? T ("Vom Synthesizer erzeugt: jeder Regler im Synth wirkt darauf") : T ("Aufnahmen, die im Sampler spielen"))); repaint(); }
+    }
+    void mouseExit (const juce::MouseEvent&) override { hover = -1; repaint(); }
+    void mouseDown (const juce::MouseEvent& e) override { for (int i = 0; i < 3; ++i) if (part (i).contains (e.position)) { auto f = page.filter; f.engine = i; page.setFilter (f); } }
+private:
+    LibraryPage& page; juce::Rectangle<float> box; int hover = -1;
+};
+
 // ===================================================================================== page
 LibraryPage::LibraryPage (EchoformProcessor& p) : proc (p)
 {
@@ -602,7 +647,7 @@ LibraryPage::LibraryPage (EchoformProcessor& p) : proc (p)
     favOnly.onClick = [this] { auto f = filter; f.favourites = favOnly.getToggleState(); setFilter (f); };
     bankBox.setTooltip (T ("Bank: mitgelieferte CELL-Sounds, eigene Sounds und Unterordner deines Preset-Ordners"));
     bankBox.onChange = [this] { auto f = filter; f.bank = bankBox.getSelectedId() <= 1 ? juce::String() : bankBox.getText(); if (f.bank != filter.bank) setFilter (f); };
-    sortBox.addItemList ({ T ("Kategorie"), T ("Name"), T ("Dunkel → Hell"), T ("Kurz → Lang") }, 1);
+    sortBox.addItemList ({ T ("Kategorie"), T ("Name"), T ("Dunkel → Hell"), T ("Kurz → Lang"), T ("Synth, dann Sampler") }, 1);
     sortBox.setSelectedId (1, juce::dontSendNotification);
     sortBox.onChange = [this] { auto f = filter; f.sort = sortBox.getSelectedId(); setFilter (f); };
     randomButton.setButtonText (T ("Überrasch mich"));
@@ -611,7 +656,9 @@ LibraryPage::LibraryPage (EchoformProcessor& p) : proc (p)
     autoPlay.setButtonText (T ("Auto-Vorhören")); autoPlay.setClickingTogglesState (true);
     autoPlay.setToggleState (true, juce::dontSendNotification); autoPlay.setColour (juce::TextButton::buttonOnColourId, Colours::import);
     autoPlay.setTooltip (T ("Spielt jeden Sound beim Auswählen kurz an"));
-    playButton.setButtonText (T ("Anspielen")); playButton.onClick = [this] { audition(); };
+    transport.onPlay = [this] { audition(); };
+    padButton.setButtonText (T ("Auf ein Pad")); padButton.setTooltip (T ("Legt den Sound auf das nächste freie Pad im Drum-Sampler. Du kannst ihn auch aus der Liste auf ein Pad ziehen."));
+    padButton.onClick = [this] { if (auto id = proc.currentPresetId(); lib->find (id) != nullptr && onToPad) onToPad (id); };
     starButton.setButtonText (kStarOpen + T (" Merken")); starButton.setColour (juce::TextButton::buttonOnColourId, kGold);
     starButton.onClick = [this] { if (auto id = proc.currentPresetId(); lib->find (id) != nullptr) toggleFavourite (id); };
     similarButton.setButtonText (T ("Ähnliche Sounds")); similarButton.onClick = [this] { showSimilar(); };
@@ -627,26 +674,26 @@ LibraryPage::LibraryPage (EchoformProcessor& p) : proc (p)
     chips = std::make_unique<FilterChips> (*this);
     specimen = std::make_unique<Specimen>();
     savePanel = std::make_unique<SavePanel> (*this);
+    engines = std::make_unique<EngineSwitch> (*this);
     for (auto* c : std::initializer_list<juce::Component*> { &search, &bankBox, &sortBox, &favOnly, &autoPlay, &randomButton, worlds.get(), drawer.get(), chips.get(), &list, specimen.get(),
-                                                               &playButton, &starButton, &similarButton, &saveButton })
+                                                               &transport, engines.get(), &padButton, &starButton, &similarButton, &saveButton })
         addAndMakeVisible (c);
     addChildComponent (*savePanel);
     checkLibrary();
     syncToProcessor();
 }
 
-LibraryPage::~LibraryPage() { stopAudition(); }
+LibraryPage::~LibraryPage() { if (proc.auditionNote() >= 0) proc.stopPreview(); }
 
 void LibraryPage::visibilityChanged()
 {
     if (isVisible()) { lib->rescanUserFolder(); checkLibrary(); cascade = 0; countShown = 0; startTimerHz (40); }
-    else if (heldNote < 0) stopTimer();
+    else stopTimer();
 }
 
 void LibraryPage::timerCallback()
 {
-    if (heldNote >= 0 && juce::Time::getMillisecondCounter() >= releaseAt) stopAudition();
-    if (! isVisible()) { if (heldNote < 0) stopTimer(); return; }
+    if (! isVisible()) { stopTimer(); return; }
     checkLibrary();
     tick (1.0f / 40.0f);
 }
@@ -658,10 +705,10 @@ void LibraryPage::tick (float dt)
     level = approach (level, l, dt, l > level ? 30.0f : 6.0f);
     // The scenes live while somebody plays, points or chooses. After a while without any of that they come to rest and cost nothing.
     const auto mouse = juce::Desktop::getInstance().getMainMouseSource().getScreenPosition().roundToInt();
-    if (level > 0.004f || heldNote >= 0 || cascade < 1 || burst < 1 || mouse != lastMouse) { restAfter = 6.0f; lastMouse = mouse; }
+    if (level > 0.004f || proc.isPreviewing() || cascade < 1 || burst < 1 || mouse != lastMouse) { restAfter = 6.0f; lastMouse = mouse; }
     else restAfter = std::max (0.0f, restAfter - dt);
     pace = approach (pace, restAfter > 0 ? 1.0f : 0.0f, dt, restAfter > 0 ? 8.0f : 2.0f); if (pace < 0.01f && restAfter <= 0) pace = 0;
-    worlds->tick (dt, level, pace); drawer->tick (dt); specimen->tick (dt, level, pace);
+    worlds->tick (dt, level, pace); drawer->tick (dt); specimen->tick (dt, level, pace); engines->tick (dt);
     if (cascade < 1) { cascade = std::min (1.0f, cascade + dt * 2.2f); list.repaint(); }
     if (burst < 1)   { burst = std::min (1.0f, burst + dt * 1.8f); list.repaint(); }
     if (const int r = list.getSelectedRow(); r >= 0 && level > 0.004f) list.repaintRow (r);
@@ -701,7 +748,7 @@ void LibraryPage::setFilter (const Filter& f)
 void LibraryPage::refilter()
 {
     juce::StringArray words; words.addTokens (filter.text.trim().toLowerCase(), " ", "\""); words.removeEmptyStrings();
-    shown.clear(); worldTotal = 0;
+    shown.clear(); worldTotal = 0; std::fill (std::begin (engineCount), std::end (engineCount), 0);
     for (auto* m : { &worldCount, &classicCount, &categoryCount, &groupCount, &genreCount }) m->clear();
     std::vector<const PresetInfo*> hits;
     for (auto& id : similarTo) if (auto* p = lib->find (id)) hits.push_back (p);
@@ -712,10 +759,13 @@ void LibraryPage::refilter()
         bool ok = true;
         for (auto& w : words) if (! p.haystack.contains (w)) { ok = false; break; }
         if (! ok) continue;
+        const bool sampled = p.isSampled(), kind = filter.engine == 0 || (filter.engine == 2) == sampled;
         const auto group = PresetLibrary::groupOf (p.category);
         const bool w = filter.world.isEmpty() || p.worlds.contains (filter.world), c = filter.classic.isEmpty() || p.classics.contains (filter.classic),
                    g = filter.genre.isEmpty() || p.genres.contains (filter.genre),
                    t = (filter.category.isEmpty() || p.category == filter.category) && (filter.group.isEmpty() || group == filter.group);
+        if (w && c && g && t) { ++engineCount[0]; ++engineCount[sampled ? 2 : 1]; }
+        if (! kind) continue;
         // every entry counts what choosing it would show, given the choices in the other orders
         if (c && g && t) { ++worldTotal; for (auto& x : p.worlds) ++worldCount[x]; }
         if (w && g && t) for (auto& x : p.classics) ++classicCount[x];
@@ -727,10 +777,11 @@ void LibraryPage::refilter()
     {
         const auto& cats = PresetLibrary::categories();
         auto rank = [&cats] (const PresetInfo* p) { const int i = cats.indexOf (p->category); return i < 0 ? 999 : i; };
-        std::map<const PresetInfo*, int> ranks; if (filter.sort == 1) for (auto* p : hits) ranks[p] = rank (p);
+        std::map<const PresetInfo*, int> ranks; if (filter.sort == 1 || filter.sort == 5) for (auto* p : hits) ranks[p] = rank (p);
         std::stable_sort (hits.begin(), hits.end(), [&] (auto* a, auto* b)
         {
-            if (filter.sort == 1 && ranks[a] != ranks[b]) return ranks[a] < ranks[b];
+            if (filter.sort == 5 && a->isSampled() != b->isSampled()) return b->isSampled();
+            if ((filter.sort == 1 || filter.sort == 5) && ranks[a] != ranks[b]) return ranks[a] < ranks[b];
             if (filter.sort == 3 && a->brightness != b->brightness) return a->brightness < b->brightness;
             if (filter.sort == 4 && a->length != b->length) return a->length < b->length;
             return a->name.compareNatural (b->name) < 0;
@@ -744,7 +795,7 @@ void LibraryPage::refilter()
     if (cur.isNotEmpty())
         for (int r = 0; r < (int) shown.size(); ++r) if (shown[(size_t) r] == cur) { list.selectRow (r); break; }
     internalSelect = false;
-    list.repaint(); worlds->repaint(); drawer->repaint(); chips->update(); repaint (listArea); cascade = isShowing() ? 0.0f : 1.0f;
+    list.repaint(); worlds->repaint(); drawer->repaint(); chips->update(); engines->repaint(); repaint (listArea); cascade = isShowing() ? 0.0f : 1.0f;
 }
 
 void LibraryPage::syncToProcessor()
@@ -754,7 +805,7 @@ void LibraryPage::syncToProcessor()
     const auto nm = proc.currentPresetName();
     specimen->show (p, nm.isNotEmpty() ? nm : T ("Freier Klang"));
     const bool fav = p != nullptr && lib->isFavourite (id);
-    starButton.setEnabled (p != nullptr); similarButton.setEnabled (p != nullptr && p->isFactory());
+    starButton.setEnabled (p != nullptr); padButton.setEnabled (p != nullptr); similarButton.setEnabled (p != nullptr && p->isFactory());
     starButton.setButtonText ((fav ? kStar : kStarOpen) + (fav ? T (" Favorit") : T (" Merken")));
     starButton.setToggleState (fav, juce::dontSendNotification);
     for (int r = 0; r < (int) shown.size(); ++r)
@@ -776,18 +827,17 @@ void LibraryPage::load (const juce::String& id, bool play)
 
 void LibraryPage::audition()
 {
-    stopAudition();
     int note = 60; float hold = 0.6f;
     if (auto* p = lib->find (proc.currentPresetId())) { note = p->note; hold = p->hold; }
-    proc.keyboardState.noteOn (1, note, 0.8f);
-    heldNote = note; releaseAt = juce::Time::getMillisecondCounter() + (juce::uint32) (hold * 1000.0f);
-    if (! isTimerRunning()) startTimerHz (40);
+    proc.audition (note, 0.8f, hold);
 }
 
-void LibraryPage::stopAudition()
+void LibraryPage::stopAudition() { if (proc.isPreviewing()) proc.stopPreview(); }
+
+juce::var LibraryPage::getDragSourceDescription (const juce::SparseSet<int>& rows)
 {
-    if (heldNote >= 0) proc.keyboardState.noteOff (1, heldNote, 0.0f);
-    heldNote = -1;
+    juce::StringArray ids; for (int i = 0; i < rows.size(); ++i) if (juce::isPositiveAndBelow (rows[i], (int) shown.size())) ids.add (shown[(size_t) rows[i]]);
+    return ids.isEmpty() ? juce::var() : juce::var ("cell-preset|" + ids.joinIntoString ("|"));
 }
 
 void LibraryPage::step (int d)
@@ -861,12 +911,17 @@ void LibraryPage::rowMenu (int row)
     auto* p = lib->find (shown[(size_t) row]); if (p == nullptr) return;
     const auto id = p->id; const auto file = p->file; const auto name = p->name;
     juce::PopupMenu m;
+    m.addItem (4, T ("Auf ein Pad im Drum-Sampler legen"));
+    if (onToBass && ! p->isSampled() && PresetLibrary::groupOf (p->category) == "Bass") m.addItem (5, T ("Ins Bass-Labor laden"));
+    m.addSeparator();
     m.addItem (1, lib->isFavourite (id) ? T ("Aus Favoriten entfernen") : T ("Zu Favoriten hinzufügen"));
     if (file != juce::File()) { m.addSeparator(); m.addItem (2, T ("Im Ordner zeigen")); m.addItem (3, T ("In den Papierkorb legen")); }
     m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [safe = juce::Component::SafePointer<LibraryPage> (this), id, file, name] (int r)
     {
         if (safe == nullptr) return;
         if (r == 1) safe->toggleFavourite (id);
+        else if (r == 4) { if (safe->onToPad) safe->onToPad (id); }
+        else if (r == 5) { if (safe->onToBass) safe->onToBass (id); }
         else if (r == 2) file.revealToUser();
         else if (r == 3)
         {
@@ -894,7 +949,7 @@ void LibraryPage::paintListBoxItem (int row, juce::Graphics& g, int w, int h, bo
         g.setGradientFill (sg); g.fillRoundedRectangle (r, 5);
         g.setColour (cc.darker (0.3f)); g.drawRoundedRectangle (r.reduced (0.5f), 5, 1.2f);
         // small trace that dances with the sound
-        juce::Path tr; const float x1 = r.getRight() - 118, y = r.getCentreY();
+        juce::Path tr; const float x1 = r.getRight() - 136, y = r.getCentreY();
         for (int i = 0; i <= 26; ++i) { const float u = i / 26.0f, v = std::sin (u * kPi) * std::sin (u * 21 + time * 17) * (1.0f + level * 12.0f); if (i == 0) tr.startNewSubPath (x1, y + v); else tr.lineTo (x1 + u * 78, y + v); }
         g.setColour (cc.darker (0.55f)); g.strokePath (tr, juce::PathStrokeType (1.7f));
     }
@@ -907,7 +962,7 @@ void LibraryPage::paintListBoxItem (int row, juce::Graphics& g, int w, int h, bo
         m.closeSubPath(); g.setColour (cc.withMultipliedAlpha (a)); g.fillPath (m); g.setColour (Colours::ink.withAlpha (0.75f * a)); g.strokePath (m, juce::PathStrokeType (1.3f));
         g.setColour (kPaper.withAlpha (0.8f * a)); g.fillEllipse (juce::Rectangle<float> (sz * 0.7f, sz * 0.7f).withCentre (c.translated (-1.0f, -1.2f)));
     }
-    const float star = 34, tx = r.getX() + 42, right = r.getRight() - star - (selected ? 90.0f : 6.0f);
+    const float star = 34, tx = r.getX() + 42, right = r.getRight() - star - (selected ? 96.0f : 30.0f);
     g.setColour (Colours::text.withAlpha (a)); g.setFont (Theme::browser (17.5f, true));
     g.drawText (p->name, juce::Rectangle<float> (tx, r.getY(), right - tx - (p->isFactory() ? 0.0f : 80.0f), 20), juce::Justification::centredLeft, true);
     g.setColour (Colours::text.withAlpha (0.8f * a)); g.setFont (Theme::browser (13.5f));
@@ -916,7 +971,12 @@ void LibraryPage::paintListBoxItem (int row, juce::Graphics& g, int w, int h, bo
     if (! p->isFactory())
     {
         g.setFont (Theme::browser (12.0f, true)); g.setColour (Colours::import.darker (0.35f));
-        g.drawText (Theme::upper (p->bank), juce::Rectangle<float> (right - 80, r.getY() + 2, 78, 16), juce::Justification::centredRight, true);
+        g.drawText (Theme::upper (p->bank), juce::Rectangle<float> (right - 80, r.getY() + 2, 82, 16), juce::Justification::centredRight, true);
+    }
+    if (filter.engine == 0)
+    {
+        // what makes the sound: wave = synth, bars = recording in the sampler
+        g.setColour ((p->isSampled() ? Colours::sampler : Colours::synth).darker (0.25f).withAlpha (0.85f * a)); EngineSwitch::icon (g, { r.getRight() - star - 24, r.getY() + 20, 17, 11 }, p->isSampled());
     }
     const bool fav = lib->isFavourite (p->id);
     const juce::Point<float> sc (r.getRight() - star / 2, r.getCentreY());
@@ -935,7 +995,7 @@ void LibraryPage::listBoxItemClicked (int row, const juce::MouseEvent& e)
     if (! juce::isPositiveAndBelow (row, (int) shown.size())) return;
     if (e.mods.isPopupMenu()) { rowMenu (row); return; }
     if (e.x > list.getVisibleRowWidth() - 44) { toggleFavourite (shown[(size_t) row]); return; }
-    if (shown[(size_t) row] == proc.currentPresetId() && autoPlay.getToggleState() && heldNote < 0) audition();   // click again = hear again
+    if (shown[(size_t) row] == proc.currentPresetId() && autoPlay.getToggleState() && ! proc.isPreviewing()) audition();   // click again = hear again
 }
 
 void LibraryPage::listBoxItemDoubleClicked (int, const juce::MouseEvent&) { audition(); }
@@ -985,13 +1045,15 @@ void LibraryPage::resized()
     monitorArea = r.removeFromRight (326); r.removeFromRight (6);
     listArea = r;
     auto l = listArea.reduced (8, 7).withTrimmedTop (23);
+    engines->setBounds (l.removeFromTop (30).reduced (4, 1)); l.removeFromTop (3);
     chips->setBounds (l.removeFromTop (25).reduced (5, 0)); l.removeFromTop (4);
     list.setBounds (l);
     auto m = monitorArea.reduced (9);
     saveButton.setBounds (m.removeFromBottom (34)); m.removeFromBottom (5);
-    auto row = m.removeFromBottom (34); m.removeFromBottom (7);
+    auto row = m.removeFromBottom (34); m.removeFromBottom (6);
+    transport.setBounds (m.removeFromBottom (36)); m.removeFromBottom (7);
     const int w = (row.getWidth() - 12) / 3;
-    playButton.setBounds (row.removeFromLeft (w)); row.removeFromLeft (6);
+    padButton.setBounds (row.removeFromLeft (w)); row.removeFromLeft (6);
     starButton.setBounds (row.removeFromLeft (w)); row.removeFromLeft (6);
     similarButton.setBounds (row);
     specimen->setBounds (m);

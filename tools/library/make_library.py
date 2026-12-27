@@ -12,7 +12,7 @@ import json, math, os, subprocess, sys, zlib
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from recipes import R, L
+from recipes import R, L, finish
 from names import WORDS, CLUSTER
 from taxonomy import place, WORLDS, CLASSICS
 
@@ -74,13 +74,17 @@ def shape(f):
     return np.maximum(f - f.max(), -60)
 
 def main():
-    exe = os.path.abspath(sys.argv[1]); work = sys.argv[2] if len(sys.argv) > 2 else '/tmp/cell-library'
+    """--only GENRE: make just the sounds of one genre and append them; everything else in the library stays as it is"""
+    only = sys.argv[sys.argv.index('--only') + 1] if '--only' in sys.argv else None
+    exe = os.path.abspath(sys.argv[1]); work = sys.argv[2] if len(sys.argv) > 2 and not sys.argv[2].startswith('--') else '/tmp/cell-library'
     os.makedirs(work, exist_ok=True)
+    kept = [p for p in json.load(open(OUT, encoding='utf-8'))['presets'] if only not in p['g'].split('|')] if only else []
+    if only: R[:] = [r for r in R if only in r['genres']]
     cand = []
     for ri, r in enumerate(R):
         w, s = place(r['noun'], r['genres'])
         for i in range(math.ceil(r['n'] * OVERSAMPLE)):
-            p = draw(r, ri, i); p['synthLevel'] = -14.0
+            p = draw(r, ri, i); p.setdefault('synthLevel', -14.0); finish(r['cat'], r['noun'], r['tags'], p)
             cand.append(dict(ri=ri, j=dict(n=f"{r['noun']} {ri}-{i}", c=r['cat'], g='|'.join(r['genres']), w=w, s=s, t=r['tags'], k=r['note'], h=r['hold'], b=0, l=0, p=p)))
     raw = os.path.join(work, 'raw.json')
     log = []
@@ -89,8 +93,10 @@ def main():
         for i, c in enumerate(cand):
             c['m'] = x = m[i]; cat = c['j']['c']
             if step == 2 or not x['finite']: continue
+            # behind an amplifier the level of the string decides how much it distorts, so the amplifier's own output is set
+            knob, lo, hi = ('drvLevel', -24, 12) if c['j']['p'].get('drvOn') else ('synthLevel', -40, 18)
             gain = min(LOUD[cat] - x['loud'], PEAK.get(cat, -9) - max(x['peak'], x['holdPeak']))
-            c['j']['p']['synthLevel'] = round(max(-40, min(18, c['j']['p']['synthLevel'] + gain)), 1)
+            c['j']['p'][knob] = round(max(lo, min(hi, c['j']['p'].get(knob, 0) + gain)), 1)
     chosen = []
     for ri, r in enumerate(R):
         ok = []
@@ -100,7 +106,7 @@ def main():
             elif x['loud'] < LOUD[r['cat']] - (14 if r['cat'] in DRUM else 9): why = f"too quiet {x['loud']:.1f}"
             elif x['holdPeak'] > -0.5: why = f"clips {x['holdPeak']:.1f}"
             elif x['holdPeak'] > x['peak'] + 6 and r['cat'] not in ('Pad', 'Riser & Impact', 'Atmosphäre', 'Strings', 'Stimmen & Chor', 'Rhythmisch', 'FX'): why = 'swells while held'
-            elif r['cat'] in TONAL and x['cents'] < 9000:
+            elif r['cat'] in TONAL and x['cents'] < 9000 and 'oscBSemi' in c['j']['p'] and not (c['j']['p'].get('drvOn') and c['j']['p'].get('oscMix', 0) > .3):
                 e = x['cents'] % 100; e = min(e, 100 - e)
                 if e > 28: why = f"out of tune {x['cents']:.0f} ct"
             if why: log.append(f"{r['cat']}\t{c['j']['n']}\t{why}")
@@ -124,6 +130,7 @@ def main():
         c['j']['n'] = f'{w} {key}'
         c['j']['b'] = round(c['m']['centroid']); c['j']['l'] = round(c['m']['length'], 2)
         out.append(c['j'])
+    out = kept + out
     write(OUT, out)
     open(os.path.join(work, 'log.tsv'), 'w').write('\n'.join(log))
     print(f"{len(cand)} candidates, {len(out)} presets, {len(log)} log entries -> {OUT}")

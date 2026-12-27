@@ -18,7 +18,9 @@ class SynthVoice
 {
 public:
     void prepare (double sampleRate);
+    void prepareStrings();                   // memory for the "Saite" oscillators (once, not while playing)
     void start (int note, float velocity, float startPitch, bool retrigger, uint32_t seed);
+    void fadeOut (float ms) { fading = std::exp (-1.0f / (0.001f * ms * (float) sr)); held = false; }   // gone quickly, without a click
     void glideTo (int note) { this->note = note; targetPitch = (float) note; }
     void release() { amp.noteOff(); mod.noteOff(); held = false; }
     void kill() { amp.reset(); mod.reset(); active = false; }
@@ -84,6 +86,18 @@ private:
     float lfoSmooth = 0;
     float dcL = 0, dcR = 0;                  // DC blocker (FM and asymmetric tables carry an offset)
     float drvPrevL = 0, drvPrevR = 0;        // last drive input (antiderivative anti-aliasing)
+    // plucked string: a delay line as long as one period with losses in the loop, picked with a short burst of noise.
+    // Two per oscillator, so that a doubled guitar (Unison > 1) really is played twice.
+    struct StringLine
+    {
+        std::vector<float> b; int w = 0, burst = 0, wait = 0; float lp = 0, ex = 0, ex2 = 0, click = 0; FastRandom rng;
+        void pluck (uint32_t seed, int delay) { std::fill (b.begin(), b.end(), 0.0f); w = 0; lp = ex = ex2 = 0; click = 1; burst = -1; wait = delay; rng.seed (seed); }
+        inline float at (int d) const { return b[(size_t) ((w - d) & ((int) b.size() - 1))]; }
+        inline float read (float d) const { const int k = (int) d; const float f = d - (float) k; return at (k) + (at (k + 1) - at (k)) * f; }
+        float tick (float period, float loss, float a, float exCoef, float level, float pick, float pickup, float clickAmt);
+    };
+    StringLine str[2][2]; bool plucked = false; float strPeriod[2][2] {}, strLoss[2] { 1, 1 }, strDamp[2] {}, strEx[2] { 0.5f, 0.5f }, strPick[2] {}, strPickup[2] {}, strLevel[2] {};
+    float fading = 0, fadeGain = 1;          // fast fade-out in progress when fading > 0
     Adsr amp, mod;
     Svf f1, f2, f1R, f2R;
     FastRandom rng;
@@ -100,6 +114,7 @@ public:
     void handleMidi (const juce::MidiMessage& m);
     void render (juce::AudioBuffer<float>& buffer, int start, int num);
     void allNotesOff();
+    void fadeAll (float ms) { heldNotes.clear(); sustainPedal = false; for (auto& v : voices) if (v.isActive()) v.fadeOut (ms); }
     void killAll() { allNotesOff(); for (auto& v : voices) v.kill(); }     // silent at once (after a fade by the caller)
     ModState mod;
     int activeVoiceCount() const;

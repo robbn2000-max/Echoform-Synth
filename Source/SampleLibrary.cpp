@@ -52,6 +52,17 @@ juce::String SampleLibrary::categoryFromName (const juce::String& n)
     return {};
 }
 
+juce::String SampleLibrary::padCategory (const juce::String& name)
+{
+    const auto n = name.toLowerCase(), c = categoryFromName (n);
+    if (n.contains ("808")) return "808";
+    const int i = categories().indexOf (c);
+    if (i == 1) return n.contains ("cla") || n.contains ("clp") ? "Clap" : "Snare";
+    if (i == 2) return n.contains ("crash") || n.contains ("ride") || n.contains ("cymb") ? "Becken" : "Hi-Hat";
+    static const char* const map[] = { "Kick", "Snare", "Hi-Hat", "Percussion", "Rhythmisch", "Bass", "Pluck", "Pad", "Stimmen & Chor", "FX", "" };
+    return i >= 0 ? juce::String (map[i]) : juce::String();
+}
+
 void SampleLibrary::parseName (const juce::String& name, float& bpm, int& key, bool& minor, bool& loopHint)
 {
     const std::string s = name.toLowerCase().toStdString();

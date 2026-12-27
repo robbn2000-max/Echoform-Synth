@@ -43,6 +43,7 @@ public:
     void prepare (double sampleRate);
     void start (int note, float vel, const SamplerParams& p, const SampleData& s, uint32_t seed);
     void release() { amp.noteOff(); held = false; }
+    void quickFade (float ms) { fading = std::exp (-1.0f / (0.001f * ms * (float) sr)); held = false; }
     void kill() { amp.reset(); active = false; }
     bool isActive() const { return active; }
     void render (float* l, float* r, int n, const SamplerParams& p, const SampleData& s);
@@ -60,7 +61,7 @@ private:
     bool active = false, finished = false;
     float velocity = 1, holdL = 0, holdR = 0, fadeOut = 1;
     int holdCounter = 0, untilNextGrain = 0;
-    float crushSm = -1.0f;
+    float crushSm = -1.0f, fading = 0, fadeGain = 1;
     Adsr amp;
     Svf fl, fr;
     FastRandom rng;
@@ -69,18 +70,24 @@ private:
     std::atomic<float> displayPos { -1.0f };
 };
 
+class DrumEngine;
+
 class SamplerEngine
 {
 public:
     static constexpr int maxVoices = 16;
+    SamplerEngine(); ~SamplerEngine();
+    DrumEngine& pads() { return *kit; }
+    const DrumEngine& pads() const { return *kit; }
+    void fadeAll (float ms);
     void prepare (double sampleRate);
     void setParams (const SamplerParams& p) { params = p; }
     void setSample (SampleData::Ptr s);              // call from audio thread only (via processor swap)
     void handleMidi (const juce::MidiMessage& m);
     void render (juce::AudioBuffer<float>& buffer, int start, int num);
     void allNotesOff();
-    void killAll() { allNotesOff(); for (auto& v : voices) v.kill(); }     // silent at once (after a fade by the caller)
-    bool isIdle() const { for (auto& v : voices) if (v.isActive()) return false; return true; }
+    void killAll();                                                        // silent at once (after a fade by the caller)
+    bool isIdle() const;
     void settle();
     void restart() { seed = 7; }
     // positions (0..1) of active voices, for the UI
@@ -88,6 +95,7 @@ public:
 
 private:
     void targetGains (float& l, float& r) const;
+    std::unique_ptr<DrumEngine> kit;
     SamplerParams params;
     SampleData::Ptr sample;
     SamplerVoice voices[maxVoices];

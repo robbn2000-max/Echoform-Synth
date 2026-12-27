@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.22)
 # macOS: universal binary (Apple Silicon + Intel). Must be set before project(); ignored elsewhere.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
-project(Echoform VERSION 1.0.0 LANGUAGES C CXX)
+project(Echoform VERSION 1.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -43,7 +43,9 @@ set(ECHOFORM_DSP_SOURCES
   Source/Params.cpp
   Source/SynthEngine.cpp
   Source/SamplerEngine.cpp
+  Source/DrumKit.cpp
   Source/Effects.cpp
+  Source/FxModules.cpp
   Source/SoundMatcher.cpp
   Source/Presets.cpp
   Source/PresetLibrary.cpp

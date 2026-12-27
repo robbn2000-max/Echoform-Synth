@@ -289,7 +289,17 @@ static Context contextFor (const juce::String& id)
     if (id == "delayMix") { c.events = noteScenario (60, 0.8f, 0.0, 0.15); c.seconds = 1.6; }
     if (id == "reverbSize" || id == "reverbDamp") { with ({ { "reverbMix", 0.6f } }); c.events = noteScenario (60, 0.8f, 0.0, 0.2); }
     if (id == "reverbMix") c.events = noteScenario (60, 0.8f, 0.0, 0.2);
-    if (id == "fxWidth") with ({ { "oscAWave", 0.7f } });
+    if (id.startsWith ("fxWidth")) with ({ { "oscAWave", 0.7f }, { "fxWidth", 0.6f } });
+    // rack modules: switched on, with settings that let the other controls be heard
+    struct Rack { const char* prefix; std::map<juce::String, float> on; };
+    static const std::vector<Rack> rack {
+        { "gate", { { "gateOn", 1 }, { "gateThr", -20 }, { "ampR", 0.6f } } }, { "comp", { { "compOn", 1 }, { "compThr", -40 }, { "compRatio", 8 } } },
+        { "drv", { { "drvOn", 1 }, { "drvCab", 0 }, { "drvGain", 0.5f } } }, { "eq", { { "eqOn", 1 }, { "eqMid", 14 } } }, { "phs", { { "phsOn", 1 }, { "phsRate", 2 } } }, { "flg", { { "flgOn", 1 }, { "flgRate", 2 } } },
+        { "rng", { { "rngMix", 0.8f } } }, { "trm", { { "trmOn", 1 }, { "trmDepth", 0.9f }, { "trmSync", 0 } } }, { "lof", { { "lofOn", 1 } } }, { "lim", { { "limOn", 1 }, { "limGain", 18 } } }, { "delayType", { { "delayMix", 0.6f } } }, { "reverbType", { { "reverbMix", 0.6f } } }, { "reverbPre", { { "reverbMix", 0.6f }, { "reverbType", 2 } } }, { "reverbCut", { { "reverbMix", 0.8f }, { "reverbType", 2 } } } };
+    for (auto& r : rack) if (id.startsWith (r.prefix)) for (auto& [k, v] : r.on) c.values[k] = v;
+    if (id == "trmDiv" || id == "trmSync") with ({ { "trmSync", 1 }, { "trmRate", 3.3f } });
+    if (id == "fxToSampler") c = samplerCtx(); if (id == "fxToBass") c = bassCtx();
+    if (id.startsWith ("fxTo")) with ({ { "drvOn", 1 }, { "drvType", 3 }, { "drvGain", 0.8f }, { "drvCab", 1 } });
     return c;
 }
 

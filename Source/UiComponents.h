@@ -114,6 +114,7 @@ public:
     void paint (juce::Graphics&) override;
     const ParamDef& def;
     bool isWide() const { return def.type == PType::Choice; }
+    juce::String label;     // printed instead of the short name
     bool compact = false;   // no label, control fills the bounds
 
 private:
@@ -154,7 +155,7 @@ class Section : public juce::Component
 {
 public:
     Section (const juce::String& title, juce::Colour accent, juce::AudioProcessorValueTreeState& s,
-             std::initializer_list<const char*> ids, juce::Component* header = nullptr, int headerHeight = 0);
+             const std::vector<const char*>& ids, juce::Component* header = nullptr, int headerHeight = 0);
     void paint (juce::Graphics&) override;
     void resized() override;
     int preferredWidth (int rows) const;
@@ -193,13 +194,17 @@ private:
 };
 
 // Waveform display with draggable markers (start/end/loop/position)
-class WaveformView : public juce::Component
+class WaveformView : public juce::Component, private juce::Timer
 {
 public:
     WaveformView (juce::Colour c) : colour (c) {}
     void setAudio (const juce::AudioBuffer<float>* buffer, const juce::String& caption);
     void setAudioMono (const std::vector<float>& mono, const juce::String& caption);
-    void setPlayPositions (const juce::Array<float>& p) { if (positions != p) { positions = p; repaint(); } }
+    void setPlayPositions (const juce::Array<float>& p) { if (positions != p) { positions = p; if (! p.isEmpty()) wake(); repaint(); } }
+    void setProgress (float p) { if (p != progress) { progress = p; if (p >= 0) wake(); repaint(); } }    // playing preview, -1 = none
+    std::function<void (float)> onSeek;     // a click into the wave of a playing preview
+    bool grains = false; float spray = 0;   // the sampler plays in granular mode: every playing voice throws sparks
+    void finishAnimations() { reveal = 1; sparks.clear(); stopTimer(); repaint(); }
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
@@ -212,6 +217,11 @@ public:
 
 private:
     void buildPeaks (const float* const* data, int channels, int len);
+    void timerCallback() override;
+    void wake() { if (! isTimerRunning()) startTimerHz (40); }
+    struct Spark { float x, y, vx, vy, life, size; };
+    std::vector<Spark> sparks; std::vector<std::pair<float, float>> trail;     // trail: position, age
+    float reveal = 1, progress = -1, clock = 0; juce::Random rnd;
     juce::Colour colour;
     std::vector<std::pair<float, float>> peaks;
     juce::String caption;

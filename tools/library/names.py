@@ -23,4 +23,4 @@ WORDS = {
 }
 CLUSTER = {'Hip-Hop': 'street', 'Trap': 'street', 'Drill': 'street', 'Boom Bap': 'warm', 'Lo-Fi': 'warm', 'R&B': 'warm', 'Afro & Dancehall': 'warm', 'Pop': 'retro',
            'EDM': 'club', 'Future Bass': 'club', 'House': 'club', 'Techno': 'club', 'Trance': 'club', 'Hardstyle': 'heavy', 'Dubstep': 'heavy', 'Drum and Bass': 'heavy',
-           'UK Garage': 'club', 'Synthwave': 'retro', 'Ambient': 'space', 'Cinematic': 'space'}
+           'UK Garage': 'club', 'Synthwave': 'retro', 'Ambient': 'space', 'Cinematic': 'space', 'Metal': 'heavy'}

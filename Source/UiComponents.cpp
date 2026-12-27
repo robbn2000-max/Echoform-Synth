@@ -735,8 +735,8 @@ void ParamControl::paint (juce::Graphics& g)
     if (slider != nullptr) Theme::lcdWindow (g, valueLabel.getBounds().toFloat().reduced (5.0f, 0.5f));
     g.setColour (Colours::text);
     g.setFont (juce::FontOptions (11.5f, juce::Font::bold));
-    if (slider != nullptr) g.drawText (Theme::upper (T (def.shortName)), 0, getHeight() - 30, getWidth(), 14, juce::Justification::centred);
-    else g.drawText (Theme::upper (T (def.shortName)), 0, 6, getWidth(), 14, juce::Justification::centred);
+    if (slider != nullptr) g.drawText (Theme::upper (label.isNotEmpty() ? label : T (def.shortName)), 0, getHeight() - 30, getWidth(), 14, juce::Justification::centred);
+    else g.drawText (Theme::upper (label.isNotEmpty() ? label : T (def.shortName)), 0, 6, getWidth(), 14, juce::Justification::centred);
 }
 
 void ParamControl::resized()
@@ -761,13 +761,14 @@ void ParamControl::resized()
 
 // ================================================================= Section
 Section::Section (const juce::String& t, juce::Colour a, juce::AudioProcessorValueTreeState& s,
-                  std::initializer_list<const char*> ids, juce::Component* h, int hh)
+                  const std::vector<const char*>& ids, juce::Component* h, int hh)
     : title (t), accent (a), header (h), headerHeight (hh)
 {
     for (auto* id : ids)
     {
         if (juce::String (id) == "|") { breaks.add (controls.size()); continue; }
-        if (auto* d = findDef (id)) addAndMakeVisible (controls.add (new ParamControl (s, *d, accent)));
+        const juce::String key (T (id));                       // "id" or "id:label"
+        if (auto* d = findDef (key.upToFirstOccurrenceOf (":", false, false))) { auto* c = controls.add (new ParamControl (s, *d, accent)); c->label = key.fromFirstOccurrenceOf (":", false, false); addAndMakeVisible (c); }
     }
     if (header != nullptr) addAndMakeVisible (header);
 }
@@ -833,6 +834,18 @@ void WavePreview::paint (juce::Graphics& g)
     };
     juce::Path p; juce::Random rnd (42);
     const float n = noise->load();
+    if (type != nullptr && type->load() > 1.5f)
+    {
+        // a plucked string: the kink where it is picked, damping shortens the swing
+        const float at = 0.5f - 0.38f * wave->load(), damp = warp != nullptr ? warp->load() : 0.0f, amp = r.getHeight() * 0.34f;
+        for (int k = 0; k < 4; ++k)
+        {
+            juce::Path q; const float h = amp * std::cos (3.14159f * (float) k / 3.0f) * (1 - 0.7f * damp);
+            q.startNewSubPath (r.getX() + 6, r.getCentreY()); q.quadraticTo (r.getX() + r.getWidth() * at * 0.9f, r.getCentreY() - h * 1.1f, r.getX() + r.getWidth() * (at + 0.08f), r.getCentreY() - h); q.lineTo (r.getRight() - 6, r.getCentreY());
+            if (k == 0) Theme::glowPath (g, q, colour, 1.6f); else { g.setColour (colour.withAlpha (0.35f)); g.strokePath (q, juce::PathStrokeType (1.0f)); }
+        }
+        Theme::crtOverlay (g, r); return;
+    }
     const Wavetable* wt = (type != nullptr && type->load() > 0.5f && getTable) ? getTable ((int) table->load()) : nullptr;
     const int wm = warpMode != nullptr ? (int) warpMode->load() : 0;
     const float wa = warp != nullptr ? warp->load() : 0.0f;
@@ -897,6 +910,23 @@ void WaveformView::buildPeaks (const float* const* data, int channels, int len)
             for (int i = a; i < b && i < len; ++i) { lo = std::min (lo, data[ch][i]); hi = std::max (hi, data[ch][i]); }
         peaks.push_back ({ lo, hi });
     }
+    reveal = 0; sparks.clear(); trail.clear(); startTimerHz (40); repaint();        // the new sound grows out of the centre line
+}
+
+void WaveformView::timerCallback()
+{
+    clock += 0.025f; bool busy = false;
+    if (reveal < 1) { reveal = std::min (1.0f, reveal + 0.04f); busy = true; }
+    for (auto& t : trail) t.second += 0.07f;
+    trail.erase (std::remove_if (trail.begin(), trail.end(), [] (auto& t) { return t.second > 1; }), trail.end());
+    auto pass = [&] (float p) { if (p >= 0 && (trail.empty() || std::abs (trail.back().first - p) > 0.002f)) trail.push_back ({ p, 0.0f }); };
+    for (auto p : positions) { pass (p); if (grains && sparks.size() < 160) for (int i = 0; i < 2; ++i) sparks.push_back ({ juce::jlimit (0.0f, 1.0f, p + (rnd.nextFloat() - 0.5f) * (0.03f + spray * 0.5f)), 0.5f + (rnd.nextFloat() - 0.5f) * 0.5f, (rnd.nextFloat() - 0.5f) * 0.004f, (rnd.nextFloat() - 0.5f) * 0.02f, 1.0f, 2.0f + rnd.nextFloat() * 4.0f }); }
+    pass (progress); if (trail.size() > 60) trail.erase (trail.begin());
+    for (auto& p : sparks) { p.x += p.vx; p.y += p.vy; p.vy *= 0.97f; p.life -= 0.035f; }
+    sparks.erase (std::remove_if (sparks.begin(), sparks.end(), [] (auto& p) { return p.life <= 0; }), sparks.end());
+    busy = busy || ! positions.isEmpty() || progress >= 0 || ! sparks.empty() || ! trail.empty();
+    if (! isShowing()) busy = reveal < 1;
+    if (! busy) stopTimer();
     repaint();
 }
 
@@ -935,14 +965,32 @@ void WaveformView::paint (juce::Graphics& g)
         if (m.label == "S") s0 = m.param->convertFrom0to1 (m.param->getValue());
         if (m.label == "E") s1 = m.param->convertFrom0to1 (m.param->getValue());
     }
-    g.setColour (colour.withAlpha (0.85f));
+    g.setColour (Colours::phosphor.withAlpha (0.10f)); g.fillRect (area.getX(), mid - 0.5f, area.getWidth(), 1.0f);
     const float colW = area.getWidth() / (float) peaks.size();
     for (size_t i = 0; i < peaks.size(); ++i)
     {
         const float rel = (float) i / (float) peaks.size();
-        g.setColour (rel < std::min (s0, s1) || rel > std::max (s0, s1) ? colour.withAlpha (0.25f) : colour.withAlpha (0.85f));
-        const float x = area.getX() + i * colW;
-        g.fillRect (x, mid - peaks[i].second * hh, std::max (1.0f, colW - 0.3f), std::max (1.0f, (peaks[i].second - peaks[i].first) * hh));
+        // columns rise one after the other and swing in; next to a playing head they light up
+        float grow = 1, lit = 0;
+        if (reveal < 1) { const float t = juce::jlimit (0.0f, 1.0f, reveal * 1.9f - rel * 0.9f); grow = t <= 0 ? 0.0f : 1.0f - std::exp (-5.0f * t) * std::cos (9.0f * t); lit = t > 0 && t < 0.5f ? 1 - t * 2 : 0.0f; }
+        auto head = [&] (float p) { const float d = std::abs (rel - p); if (d < 0.03f) lit = std::max (lit, 1 - d / 0.03f); };
+        for (auto p : positions) head (p);
+        if (progress >= 0) head (progress);
+        const bool out = rel < std::min (s0, s1) || rel > std::max (s0, s1);
+        g.setColour (lit > 0 ? colour.interpolatedWith (juce::Colours::white, 0.7f * lit).withAlpha (out ? 0.4f : 0.95f) : colour.withAlpha (out ? 0.25f : (progress >= 0 && rel > progress ? 0.55f : 0.85f)));
+        const float x = area.getX() + i * colW, k = hh * grow * (1 + 0.06f * lit);
+        g.fillRect (x, mid - peaks[i].second * k, std::max (1.0f, colW - 0.3f), std::max (1.0f, (peaks[i].second - peaks[i].first) * k));
+    }
+    for (auto& [p, age] : trail)
+    {
+        const float x = area.getX() + p * area.getWidth(), a = (1 - age) * (1 - age);
+        g.setColour (colour.brighter (0.6f).withAlpha (0.20f * a)); g.fillRect (x - 2, area.getY(), 4.0f, area.getHeight());
+    }
+    for (auto& p : sparks)
+    {
+        const auto c = juce::Point<float> (area.getX() + p.x * area.getWidth(), area.getY() + p.y * area.getHeight()); const float d = p.size * p.life;
+        g.setColour (Colours::import.brighter (0.5f).withAlpha (0.18f * p.life)); g.fillEllipse (juce::Rectangle<float> (d * 3.4f, d * 3.4f).withCentre (c));
+        g.setColour (Colours::import.brighter (0.9f).withAlpha (0.85f * p.life)); g.fillEllipse (juce::Rectangle<float> (d, d).withCentre (c));
     }
     for (auto& m : markers)
     {
@@ -954,7 +1002,14 @@ void WaveformView::paint (juce::Graphics& g)
         g.drawText (m.label, (int) x - 9, (int) r.getY() + 1, 18, 13, juce::Justification::centred);
     }
     g.setColour (juce::Colours::white.withAlpha (0.8f));
-    for (auto p : positions) { const float x = area.getX() + p * area.getWidth(); g.drawLine (x, area.getY(), x, area.getBottom(), 1.2f); }
+    auto heads = positions; if (progress >= 0) heads.add (progress);
+    for (auto p : heads)
+    {
+        const float x = area.getX() + p * area.getWidth();
+        g.setColour (colour.brighter (0.8f).withAlpha (0.35f)); g.fillRect (x - 2.5f, area.getY(), 5.0f, area.getHeight());
+        g.setColour (juce::Colours::white.withAlpha (0.9f)); g.fillRect (x - 0.7f, area.getY() - 4, 1.4f, area.getHeight() + 8);
+        g.fillEllipse (juce::Rectangle<float> (7, 7).withCentre ({ x, area.getY() - 4 })); g.fillEllipse (juce::Rectangle<float> (7, 7).withCentre ({ x, area.getBottom() + 4 }));
+    }
     g.setColour (Colours::phosphor.withAlpha (0.8f)); g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
     g.drawText (caption, r.toNearestInt().reduced (10, 4), juce::Justification::bottomLeft);
     Theme::crtOverlay (g, r);
@@ -971,6 +1026,7 @@ void WaveformView::mouseDown (const juce::MouseEvent& e)
         if (std::abs (x - (float) e.x) < best) { best = std::abs (x - (float) e.x); dragging = (int) i; }
     }
     if (dragging >= 0) markers[(size_t) dragging].param->beginChangeGesture();
+    else if (onSeek && progress >= 0) onSeek (juce::jlimit (0.0f, 1.0f, ((float) e.x - area.getX()) / area.getWidth()));
 }
 
 void WaveformView::mouseDrag (const juce::MouseEvent& e)

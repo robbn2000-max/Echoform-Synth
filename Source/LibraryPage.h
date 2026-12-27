@@ -1,6 +1,7 @@
 #pragma once
 #include "PluginProcessor.h"
 #include "UiComponents.h"
+#include "Ui/Transport.h"
 
 // The preset library. A film strip of sound worlds on top, below it the drawer with the other orders
 // (sound type, classic categories, genres), the list and the "specimen" monitor with the chosen sound.
@@ -25,6 +26,8 @@ public:
     void listBoxItemClicked (int row, const juce::MouseEvent&) override;
     void listBoxItemDoubleClicked (int row, const juce::MouseEvent&) override;
     void selectedRowsChanged (int row) override;
+    juce::var getDragSourceDescription (const juce::SparseSet<int>& rows) override;      // onto a pad of the drum sampler
+    std::function<void (const juce::String& id)> onToPad, onToBass;
 
     static juce::Colour categoryColour (const juce::String& category);
     static juce::Colour genreColour (const juce::String& genre);
@@ -33,6 +36,7 @@ public:
     {
         juce::String world, classic, group, category, genre, bank, text;
         bool favourites = false; int sort = 1;
+        int engine = 0;                       // 0 all, 1 made by the synth (adjustable), 2 recordings in the sampler
     };
     void setFilter (const Filter& f);
     const Filter& getFilter() const { return filter; }
@@ -47,6 +51,7 @@ private:
     class FilterChips;
     class Specimen;
     class SavePanel;
+    class EngineSwitch;
 
     void timerCallback() override;
     void tick (float dt);
@@ -66,8 +71,7 @@ private:
     std::vector<juce::String> shown;
     juce::StringArray similarTo;              // non-empty: the list shows sounds close to the chosen one
     std::map<juce::String, int> worldCount, classicCount, categoryCount, groupCount, genreCount;
-    int worldTotal = 0, libVersion = -1, heldNote = -1;
-    juce::uint32 releaseAt = 0;
+    int worldTotal = 0, libVersion = -1, engineCount[3] {};
     bool internalSelect = false;
     // animation state
     float time = 0, cascade = 1, level = 0, countShown = 0, burst = 1;
@@ -76,13 +80,15 @@ private:
 
     juce::TextEditor search;
     juce::ComboBox bankBox, sortBox;
-    juce::TextButton favOnly, autoPlay, randomButton, playButton, starButton, similarButton, saveButton;
+    juce::TextButton favOnly, autoPlay, randomButton, padButton, starButton, similarButton, saveButton;
     juce::ListBox list;
     std::unique_ptr<WorldStrip> worlds;
     std::unique_ptr<Drawer> drawer;
     std::unique_ptr<FilterChips> chips;
     std::unique_ptr<Specimen> specimen;
     std::unique_ptr<SavePanel> savePanel;
+    std::unique_ptr<EngineSwitch> engines;
+    ef::PreviewTransport transport { proc, ef::Colours::import };
     juce::Rectangle<int> topArea, worldArea, drawerArea, listArea, monitorArea;
 };
 

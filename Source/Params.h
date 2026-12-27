@@ -71,7 +71,7 @@ SynthParams makeSynthParams (const ValueGetter& get);
 // ---------------------------------------------------------------- sampler
 struct SamplerParams
 {
-    bool  on = true;
+    bool  on = true, kit = false;          // kit: the pads play instead of the single sample
     float level = 0, pan = 0;
     int   channel = 0, keyLow = 0, keyHigh = 127;
     int   root = 60; float tune = 0, fine = 0;
@@ -94,6 +94,19 @@ struct FxParams
     float reverbMix = 0.15f, reverbSize = 0.6f, reverbDamp = 0.4f;
     float master = 0;
     float width = 0;      // mono-compatible stereo widener (side signal above ~150 Hz)
+    int   widthMode = 0;  // 0 = clear (phase rotation only, no echoes), 1 = diffuse (short allpass echoes, for pads)
+    bool  gateOn = false; float gateThr = -48, gateRel = 80;
+    bool  compOn = false; float compThr = -20, compRatio = 4, compAtk = 10, compRel = 120, compGain = 3;
+    float trnAtk = 0, trnSus = 0;
+    bool  drvOn = false; int drvType = 1, drvCab = 0; float drvGain = 0.4f, drvBass = 0, drvMid = 0, drvTreble = 0, drvMix = 1, drvLevel = 0;
+    bool  eqOn = false; float eqCut = 20, eqLow = 0, eqMidF = 1200, eqMid = 0, eqHigh = 0;
+    bool  phsOn = false; float phsRate = 0.4f, phsDepth = 0.7f, phsFb = 0.4f, phsMix = 0.5f;
+    bool  flgOn = false; float flgRate = 0.25f, flgDepth = 0.6f, flgFb = 0.5f, flgMix = 0.5f;
+    float rngMix = 0, rngFreq = 220;
+    bool  trmOn = false, trmSync = true; int trmType = 0, trmDiv = 8; float trmRate = 5, trmDepth = 0.6f;
+    bool  lofOn = false; float lofBits = 0.2f, lofRate = 0.2f, lofWow = 0.3f, lofNoise = 0.15f, lofTone = 0.6f;
+    int   delayType = 0, reverbType = 0; float reverbPre = 0, reverbCut = 20;
+    bool  limOn = false; float limGain = 3, limCeil = -0.5f;
     float makeup = 1;     // fixed level of the loaded sound (see EchoformProcessor::fxMakeup), not a control
 };
 
@@ -113,6 +126,7 @@ struct BassParams
     bool smpOn = false; float smpLevel = 0.8f; int smpTune = 0, smpRoot = 36; float smpStart = 0;
     float lfoAmt = 0, lfoRate = 2; bool lfoSync = true; int lfoDiv = 7, lfoShape = 0;
     float comp = 0, monoLo = 0;
+    bool lib = false;                       // a library bass (synth patch) is the sound source instead of the oscillators here
     double bpm = 120.0;                     // set by the processor (wobble sync)
 };
 BassParams makeBassParams (const ValueGetter& get);

@@ -15,12 +15,17 @@ public:
 
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void filesDropped (const juce::StringArray& files, int x, int y) override;
+    void fileDragMove (const juce::StringArray& files, int x, int y) override;
+    void fileDragExit (const juce::StringArray& files) override;
 
     static constexpr int baseW = 1200, baseH = 900;
 
     class Content;
     ef::CrtScreen* getCrtScreen() const { return crt != nullptr && crt->isVisible() ? crt.get() : nullptr; }
+    Content& getContent() { return *content; }
 private:
+    juce::Point<int> toStage (int x, int y) const;       // where a point of the window lies in the flat picture behind the tube
+    juce::Component* hoverTab = nullptr; juce::uint32 hoverSince = 0; juce::Component::SafePointer<juce::Component> zoneOver;
     void timerCallback() override;
     void setCrt (bool on);
     EchoformProcessor& proc;

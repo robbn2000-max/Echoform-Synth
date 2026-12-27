@@ -13,6 +13,7 @@
 #include "BassEngine.h"
 #include "Sidechain.h"
 #include "Wavetable.h"
+#include "DrumKit.h"
 #include <unordered_map>
 
 class EchoformProcessor : public juce::AudioProcessor, private juce::Timer
@@ -90,8 +91,45 @@ public:
     // optional outputs after the main one: a module with its own output leaves the main mix (dry, same level)
     enum DirectOut { outSynth, outSampler, outBass, outKick, numDirectOuts };
     bool isDirectOutActive (int which) const;
-    void stopPreview() { previewPos.store (-1); }
-    bool isPreviewing() const { return previewPos.load() >= 0; }
+
+    // ---- listening: files (sample finder, import) play past the effects, library sounds play as a note of the loaded
+    // sound. Both can be paused and stopped, share one volume, and end as soon as somebody plays a key.
+    void stopPreview();                                     // fades out within a few milliseconds
+    void pausePreview (bool shouldPause) { previewPaused = shouldPause; }
+    bool isPreviewPaused() const { return previewPaused.load(); }
+    bool isPreviewing() const { return previewPos.load() >= 0 || auditioning.load() || auditionCmd.load() == 1; }
+    bool isFilePreview() const { return previewPos.load() >= 0; }
+    float previewProgress() const;                          // 0..1 while a file plays, otherwise -1
+    void seekPreview (float where);
+    void audition (int note, float velocity, float seconds);
+    int  auditionNote() const { return auditioning.load() ? auditionNoteNow.load() : -1; }
+    float previewVolume() const { return previewVol.load(); }          // 0..1, 0.8 = the level of the sound itself
+    void setPreviewVolume (float v);
+    static float previewGainFor (float v) { return v * v / 0.64f; }
+    void previewSample (ef::SampleData::Ptr s);
+
+    // ---- drum sampler: 64 pads in four banks
+    const ef::Pad& pad (int i) const { return kit[(size_t) i]; }
+    void setPadSettings (int i, const ef::PadSettings& s);
+    void setPadSample (int i, ef::SampleData::Ptr s, const juce::String& category, const juce::String& origin);
+    bool loadPadFile (int i, const juce::File& f, juce::String& error);
+    bool loadPadPreset (int i, const ef::PresetInfo& p, bool undoable = true);    // plays the library sound once in the background and keeps the recording
+    void clearPad (int i);
+    void swapPads (int a, int b);
+    void copyPad (int from, int to);
+    void clearKit();
+    int  freePad (int from = 0) const;
+    void hitPad (int i, float velocity);
+    int  padForNote (int note) const;
+    const ef::DrumEngine& padEngine() const { return sampler.pads(); }
+    std::function<void()> onKitChanged;
+    ef::SampleData::Ptr renderPreset (const ef::PresetInfo& p, double maxSeconds = 7.0);
+
+    // ---- library bass inside the Bass-Labor
+    bool applyLibraryBass (const ef::PresetInfo& p);
+    juce::String bassPatchName() const { return bassPatch != nullptr ? bassPatch->name : juce::String(); }
+    juce::String bassPatchId() const { return bassPatch != nullptr ? bassPatch->id : juce::String(); }
+    float compReduction() const { return fx.gainReduction(); }
 
     void setParamValue (const juce::String& id, float realValue);
     float getParamValue (const juce::String& id) const;
@@ -222,9 +260,29 @@ private:
     ef::SoundMatcher matcher;
     std::atomic<int> previewPos { -1 };
     juce::SpinLock previewLock;
-    std::vector<float> previewBuf;
-    double previewStep = 1.0, previewFrac = 0, previewRate = 44100.0;
-    struct UndoStep { std::vector<float> values; float makeup = 2; ef::Wavetable::Ptr table; juce::String presetId, presetName; };
+    juce::AudioBuffer<float> previewBuf;                    // two channels
+    double previewFrac = 0, previewRate = 44100.0;
+    std::atomic<bool> previewPaused { false }, previewStop { false }, auditioning { false };
+    std::atomic<int> auditionCmd { 0 }, auditionNoteReq { 60 }, auditionNoteNow { 60 };
+    std::atomic<float> auditionVel { 0.8f }, auditionHold { 0.6f }, previewVol { 0.8f };
+    float previewFade = 0, auditionGain = 1, holdFade = 1; juce::int64 auditionLeft = 0; bool auditionReleased = false, auditionCut = false;
+    void keepSamplerDry(); juce::uint32 saveSettingsAt = 0;
+    void startPreview (juce::AudioBuffer<float>&& stereo, double rate);
+    void endAudition (float ms);
+    static juce::File settingsFile();
+    juce::AudioBuffer<float> dryBuf;                        // modules that go past the effects
+    // drum sampler
+    std::array<ef::Pad, ef::DrumEngine::numPads> kit; std::array<bool, ef::DrumEngine::numPads> padPending {}; bool anyPadPending = false;
+    std::array<std::atomic<float>, ef::DrumEngine::numPads> padHit {}; std::atomic<bool> anyPadHit { false };
+    void sendPad (int i);
+    void writeKit (juce::ValueTree& parent) const; void readKit (const juce::ValueTree& t);
+    std::unique_ptr<EchoformProcessor> recorder;            // a silent second instance that plays library sounds for the pads
+    // library bass
+    struct BassPatch { juce::String id, name; std::map<juce::String, float> values; };
+    std::shared_ptr<BassPatch> bassPatch; ef::SynthParams pendingBassPatch; bool bassPatchPending = false;
+    void setBassPatch (std::shared_ptr<BassPatch> p);
+    void writeBassPatch (juce::ValueTree& parent) const; void readBassPatch (const juce::ValueTree& t);
+    struct UndoStep { std::vector<float> values; float makeup = 2; ef::Wavetable::Ptr table; juce::String presetId, presetName; std::array<ef::Pad, ef::DrumEngine::numPads> kit; std::shared_ptr<BassPatch> bassPatch; };
     std::vector<UndoStep> undoStack;
     void useWavetable (ef::Wavetable::Ptr t);
     void resetPatch();

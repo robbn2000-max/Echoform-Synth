@@ -39,6 +39,7 @@ public:
 
     static const juce::StringArray& categories();
     static juce::String categoryFromName (const juce::String& lowerName);
+    static juce::String padCategory (const juce::String& name);        // the same guess in the terms of the preset library (colours of the drum pads)
     static void parseName (const juce::String& name, float& bpm, int& key, bool& minor, bool& loopHint);
     static void analyseFile (LibEntry& e, juce::AudioFormatManager& fm);
     static bool unsuitableByName (const juce::String& lowerPath);      // songs, podcasts, beats, recordings by their name/folder
