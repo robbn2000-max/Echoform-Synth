@@ -26,7 +26,7 @@ DRUM = {'Kick', 'Snare', 'Clap', 'Hi-Hat', 'Becken', 'Percussion'}
 LOUD = {'Kick': -11, 'Snare': -13, 'Clap': -14, 'Hi-Hat': -20, 'Becken': -20, 'Percussion': -15, '808': -11, 'Bass': -13, 'Reese': -13,
         'Lead': -16, 'Pluck': -17, 'Keys': -18, 'Glocken': -18, 'Pad': -21, 'Strings': -20, 'Stimmen & Chor': -20, 'Orgel': -19, 'Gitarre': -17, 'Brass & Stab': -17, 'Rhythmisch': -18,
         'FX': -16, 'Riser & Impact': -14, 'Atmosphäre': -21}
-PEAK = {'Kick': -1.5, 'Snare': -1.5, 'Clap': -1.5, '808': -2, 'Bass': -3, 'Reese': -3, 'Riser & Impact': -2, 'Percussion': -2, 'FX': -3, 'Hi-Hat': -4, 'Becken': -4}
+PEAK = {'Kick': -3, 'Snare': -3.5, 'Clap': -3.5, '808': -3, 'Bass': -4, 'Reese': -4, 'Riser & Impact': -4, 'Percussion': -4, 'FX': -4.5, 'Hi-Hat': -5, 'Becken': -5}
 TONAL = {'808', 'Bass', 'Reese', 'Lead', 'Pluck', 'Keys', 'Pad', 'Strings', 'Orgel', 'Gitarre'}
 
 def halton(i, b):

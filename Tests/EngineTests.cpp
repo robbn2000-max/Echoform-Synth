@@ -462,6 +462,7 @@ static void snapshots (const juce::File& dir)
 
 #include "PackTest.inc"
 #include "LibraryCheck.inc"
+#include "LibraryQa.inc"
 
 static void testKeyMapping()
 {
@@ -493,6 +494,8 @@ static void testKeyMapping()
     p.startMatching (0);
     while (p.getMatcher().running()) juce::Thread::sleep (20);
     p.applyMatchResult (0);
+    if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_MAPPING", {}).isNotEmpty())
+        for (auto& d : paramDefs()) if (std::abs (p.getParamValue (d.id) - d.def) > 1e-4f) std::cout << "    " << d.id << " " << p.getParamValue (d.id) << "\n";
     for (int note : { 26, 33, 38 })
     {
         const float f = playAndMeasure (p, note, sr);
@@ -705,8 +708,12 @@ static void testCrtMouse()
 int main()
 {
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_LIBCHECK", {}); d.isNotEmpty()) { libcheck::run (juce::File (d)); return 0; }
+    if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_LIBQA", {}); d.isNotEmpty()) { libqa::run (juce::File (d)); return 0; }
+    if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_LIBALIAS", {}); d.isNotEmpty()) { libqa::runAlias (juce::File (d)); return 0; }
+    if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_LIBCPU", {}); d.isNotEmpty()) { libqa::runCpu (juce::File (d)); return 0; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_LIBSNAP", {}); d.isNotEmpty()) { libcheck::snapshotsOfPage (juce::File (d)); return 0; }
-    if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_LIBTEST", {}).isNotEmpty()) { libcheck::testPresetLibrary(); return failures; }
+    if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_LIBTEST", {}).isNotEmpty()) { libcheck::testPresetLibrary(); libcheck::testBlockBoundaries(); libcheck::testSoundChange(); return failures; }
+    if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_MAPPING", {}).isNotEmpty()) { testKeyMapping(); return failures; }
     if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_CRT", {}).isNotEmpty()) { testCrtMouse(); return failures; }
     if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_PARAMS", {}).isNotEmpty()) { testEveryParam(); std::cout << (failures == 0 ? "\nALL TESTS PASSED\n" : "\nFAILURES\n"); return failures; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_COMPARE", {}); d.isNotEmpty()) { comparePairs (juce::File (d)); return 0; }
@@ -731,6 +738,8 @@ int main()
     testKeyMapping();
     testLoopAndPreset();
     libcheck::testPresetLibrary();
+    libcheck::testBlockBoundaries();
+    libcheck::testSoundChange();
     testStereo();
     testEveryParam();
     testCrtMouse();

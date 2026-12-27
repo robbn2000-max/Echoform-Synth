@@ -47,6 +47,30 @@ private:
     int burstPos = 0;                        // samples since the note started (hit series)
     int ctrlCounter = 0;
     float incA = 0, incB = 0, incSub = 0;
+    // control-rate values live across render calls and glide to their next value sample by sample:
+    // a block boundary or a MIDI event in the middle of a note must not leave a mark in the sound
+    struct Ramp
+    {
+        float v = 0, inc = 0;
+        void to (float target, int steps, bool snap) { if (snap) { v = target; inc = 0; } else inc = (target - v) / (float) steps; }
+        inline float next() { const float x = v; v += inc; return x; }
+    };
+    // FM, warping and drive create partials far above the audible range. Those stages run at four times the rate
+    // and are filtered before they come back down, otherwise the surplus folds into the sound as inharmonic grit.
+    struct Decimator
+    {
+        static constexpr int taps = 64;
+        float hist[2 * taps] {}; int pos = 0;
+        void clear() { std::fill (std::begin (hist), std::end (hist), 0.0f); pos = 0; }
+        inline void push (float x) { hist[pos] = hist[pos + taps] = x; if (++pos == taps) pos = 0; }
+        float read() const;
+    };
+    Decimator decL, decR;
+    int over = 1;                            // 1 or 4, decided when a note starts
+    Ramp waveR, mixR, fmR, tremR;
+    bool fresh = true;                       // no control tick since the voice started from silence
+    float lfoSmooth = 0, velNow = 0;
+    float dcL = 0, dcR = 0;                  // DC blocker (FM and asymmetric tables carry an offset)
     Adsr amp, mod;
     Svf f1, f2, f1R, f2R;
     FastRandom rng;
@@ -63,6 +87,7 @@ public:
     void handleMidi (const juce::MidiMessage& m);
     void render (juce::AudioBuffer<float>& buffer, int start, int num);
     void allNotesOff();
+    void killAll() { allNotesOff(); for (auto& v : voices) v.kill(); }     // silent at once (after a fade by the caller)
     ModState mod;
     int activeVoiceCount() const;
 

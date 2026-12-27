@@ -35,7 +35,8 @@ static float playAndMeasure (EchoformProcessor& p, int note, double sr, std::vec
     std::vector<float> mono; mono.reserve ((size_t) total);
     if (keepStereo) keepStereo->setSize (2, ((total + block - 1) / block) * block);
     juce::MidiBuffer midi;
-    // flush anything still ringing
+    // the note before may have a release of many seconds: measure this one on its own, not mixed with its tail
+    p.prepareToPlay (sr, block);
     for (int i = 0; i < 40; ++i) { midi.clear(); if (i == 0) midi.addEvent (juce::MidiMessage::allNotesOff (1), 0); b.clear(); p.processBlock (b, midi); }
     for (int pos = 0; pos < total; pos += block)
     {

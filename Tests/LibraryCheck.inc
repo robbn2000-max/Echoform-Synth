@@ -3,6 +3,7 @@
 // Output (TSV): index, name, category, peak dB (vel 1.0), loudness dB (loudest 50 ms, high-passed), rms dB of a 4 s hold,
 //               peak dB of a 4 s hold, length s (-40 dB), centroid Hz, side/mid, pitch error ct, tail peak after release, features
 #include <thread>
+#include <CellLibrary.h>
 #include "../Source/LibraryPage.h"
 #include "../Source/WorldArt.h"
 
@@ -114,7 +115,7 @@ static void run (const juce::File& src)
     const int si = shard[0].getIntValue(), sn = std::max (1, shard[1].getIntValue());
     const juce::File wav (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_LIBWAV", {}));
     if (wav != juce::File()) wav.createDirectory();
-    EchoformProcessor p; p.setPlayConfigDetails (0, 2, sr, 512);
+    EchoformProcessor p; p.setNonRealtime (true); p.setPlayConfigDetails (0, 2, sr, 512);
     for (int i = si; i < (int) list.size(); i += sn)
     {
         auto& pr = list[(size_t) i];
@@ -191,6 +192,54 @@ static void testPresetLibrary()
     const bool was = lib.isFavourite (a.id); lib.setFavourite (a.id, ! was);
     { PL other; CHECK (other.isFavourite (a.id) == ! was, "favourites are stored"); }
     lib.setFavourite (a.id, was);
+}
+
+// The host may cut the audio into blocks of any size, and every MIDI event cuts it again: the sound must not change.
+static void testBlockBoundaries()
+{
+    std::cout << "[Voice] the sound does not depend on block boundaries\n";
+    const auto all = PresetLibrary::parseFactory (juce::String::fromUTF8 (CellLibrary::factory_json, CellLibrary::factory_jsonSize));
+    juce::ScopedJuceInitialiser_GUI init; EchoformProcessor p; p.setPlayConfigDetails (0, 2, 44100, 512); p.prepareToPlay (44100, 512);
+    float worst = 0; juce::String who;
+    for (size_t i = 0; i < all.size(); i += 9)
+    {
+        p.loadLibraryPreset (all[i]);
+        const auto sp = makeSynthParams ([&p] (const char* id) { return p.getParamValue (id); }); const int n = 12000;
+        auto render = [&] (std::initializer_list<int> sizes)
+        {
+            SynthVoice v; v.prepare (44100); v.start (all[i].note, 0.8f, -1, true, 77u); ModState m; std::vector<float> l ((size_t) n), r ((size_t) n); int pos = 0; auto it = sizes.begin(); bool off = false;
+            while (pos < n) { int len = std::min (*it, n - pos); if (pos < 5000) len = std::min (len, 5000 - pos); v.render (l.data() + pos, r.data() + pos, len, sp, m); pos += len; if (pos >= 5000 && ! off) { v.release(); off = true; } if (++it == sizes.end()) it = sizes.begin(); }
+            return l;
+        };
+        const auto a = render ({ 512 }), b = render ({ 37, 5, 128, 1, 61 });
+        float d = 0; for (int q = 0; q < n; ++q) d = std::max (d, std::abs (a[(size_t) q] - b[(size_t) q]));
+        if (d > worst) { worst = d; who = all[i].name; }
+    }
+    CHECK (worst < 1e-5f, "largest difference between block sizes: " + juce::String (worst, 7) + " " + who);
+}
+
+// Changing the sound while the old one rings: the output has to fade, not jump.
+static void testSoundChange()
+{
+    std::cout << "[Presets] changing sounds while playing\n";
+    juce::ScopedJuceInitialiser_GUI init; EchoformProcessor p; p.setPlayConfigDetails (0, 2, 44100, 256); p.prepareToPlay (44100, 256);
+    const auto all = PresetLibrary::parseFactory (juce::String::fromUTF8 (CellLibrary::factory_json, CellLibrary::factory_jsonSize));
+    std::vector<const PresetInfo*> pads; for (auto& a : all) if (a.category == "Pad" || a.category == "808" || a.category == "Orgel") pads.push_back (&a);
+    p.loadLibraryPreset (*pads[0]);
+    std::atomic<bool> stop { false }; std::vector<float> out; out.reserve (44100 * 60); std::atomic<int> notes { 0 };
+    std::thread audio ([&]
+    {
+        juce::AudioBuffer<float> b (2, 256); juce::MidiBuffer m; int seen = -1;
+        while (! stop) { b.clear(); m.clear(); if (const int k = notes.load(); k != seen) { seen = k; m.addEvent (juce::MidiMessage::allNotesOff (1), 0); m.addEvent (juce::MidiMessage::noteOn (1, 48, 0.8f), 1); } p.processBlock (b, m); out.insert (out.end(), b.getReadPointer (0), b.getReadPointer (0) + 256); std::this_thread::sleep_for (std::chrono::microseconds (700)); }
+    });
+    juce::Thread::sleep (100);
+    for (int i = 1; i <= 24; ++i) { p.loadLibraryPreset (*pads[(size_t) (i * 7) % pads.size()]); ++notes; juce::Thread::sleep (60); }
+    stop = true; audio.join();
+    bool finite = true; float peak = 0; for (auto v : out) { if (! std::isfinite (v)) finite = false; peak = std::max (peak, std::abs (v)); }
+    // the swap must reach real silence between two sounds
+    int silences = 0; size_t run = 0; bool in = false; for (auto v : out) { if (v == 0.0f) { if (++run > 40 && ! in) { ++silences; in = true; } } else { run = 0; in = false; } }
+    CHECK (finite && peak < 1.0f && peak > 0.01f, "finite and never above full scale (peak " + juce::String (peak, 2) + ")");
+    CHECK (silences >= 20, "clean gaps between the sounds: " + juce::String (silences) + " of 24");
 }
 
 // Pictures of the library page in several states: ECHOFORM_LIBSNAP=<dir>

@@ -104,6 +104,13 @@ void EchoformProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         }
     }
 
+    lastBlockTime.store (juce::Time::getMillisecondCounter());
+    int swap = swapState.load();
+    if (swap == swapStart)
+    {
+        synth.killAll(); sampler.killAll(); bass.killAll(); fx.reset();
+        swapState.compare_exchange_strong (swap, swapNone); swap = swapNone;
+    }
     keyboardState.processNextMidiBuffer (midi, 0, n, true);
 
     double bpm = 120.0;
@@ -216,6 +223,8 @@ void EchoformProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     }
 
     fx.process (st, makeFxParams (g), bpm);
+    if (swap == swapFadeOut) { st.applyGainRamp (0, n, 1.0f, 0.0f); swapState.compare_exchange_strong (swap, swapMuted); }
+    else if (swap == swapMuted) st.clear();
 
     if (out.getNumChannels() == 1)
     {
@@ -387,6 +396,16 @@ void EchoformProcessor::setCurrentPreset (const juce::String& id, const juce::St
     if (onPresetLoaded) onPresetLoaded();
 }
 
+EchoformProcessor::SwapGuard::SwapGuard (EchoformProcessor& o) : p (o)
+{
+    if (p.swapDepth++ > 0) return;
+    // only when something is sounding right now; a stopped host never answers
+    if (p.isNonRealtime() || p.outputLevel.load() < 1.0e-4f || juce::Time::getMillisecondCounter() - p.lastBlockTime.load() > 200) return;
+    p.swapState.store (swapFadeOut);
+    for (int i = 0; i < 30 && p.swapState.load() != swapMuted; ++i) juce::Thread::sleep (2);
+}
+EchoformProcessor::SwapGuard::~SwapGuard() { if (--p.swapDepth == 0 && p.swapState.load() != swapNone) p.swapState.store (swapStart); }
+
 void EchoformProcessor::useWavetable (Wavetable::Ptr t)
 {
     { const juce::SpinLock::ScopedLockType l (sampleLock); pendingTable = t; tablePending = true; }
@@ -403,6 +422,7 @@ void EchoformProcessor::resetPatch()
 
 bool EchoformProcessor::loadLibraryPreset (const PresetInfo& preset)
 {
+    const SwapGuard guard (*this);
     if (! preset.isFactory())
     {
         if (! loadUserPreset (preset.file)) return false;
@@ -461,6 +481,7 @@ bool EchoformProcessor::saveUserPreset (const juce::File& f, const PresetInfo* m
 
 bool EchoformProcessor::loadUserPreset (const juce::File& f)
 {
+    const SwapGuard guard (*this);
     auto xml = juce::XmlDocument::parse (f);
     if (xml == nullptr || ! xml->hasTagName ("ECHOFORM_PRESET")) return false;
     pushUndoSnapshot();

@@ -104,6 +104,14 @@ public:
     static juce::File userPresetFolder();
 
     std::atomic<float> outputLevel { 0.0f };
+    // A whole new sound arrives: fade out, swap every parameter in silence, start clean. Otherwise the tail of the
+    // old sound would be bent through all half-loaded settings in between.
+    struct SwapGuard
+    {
+        explicit SwapGuard (EchoformProcessor&);
+        ~SwapGuard();
+        EchoformProcessor& p;
+    };
     juce::String lastLoadMessage;
     std::function<void()> onPresetLoaded;
 
@@ -125,6 +133,10 @@ private:
     ef::SampleData::Ptr bassSample, pendingBassSmp;
     bool bassSmpPending = false;
     ef::Wavetable::Ptr customTable, pendingTable, audioTable;
+    enum Swap { swapNone, swapFadeOut, swapMuted, swapStart };
+    std::atomic<int> swapState { swapNone };
+    std::atomic<juce::uint32> lastBlockTime { 0 };
+    int swapDepth = 0;
     bool tablePending = false;
     juce::ReferenceCountedArray<ef::Wavetable> tableKeepAlive;
     static ef::SampleData::Ptr makeSample (const juce::AudioBuffer<float>& audio, double sr, const juce::String& name, const juce::String& path);
