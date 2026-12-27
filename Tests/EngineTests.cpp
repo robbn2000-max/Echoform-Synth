@@ -428,8 +428,8 @@ static void snapshots (const juce::File& dir)
     p.applyBassPreset (2);
     std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
     ed->setSize (1200, 900);
-    const char* tabs[] = { "Synth", "Bass-Labor", "Sampler", "Klang-Import", "Sample-Finder", "Effekte" };
-    for (int i = 0; i < 6; ++i)
+    const char* tabs[] = { "Library", "Synth", "Bass-Labor", "Sampler", "Klang-Import", "Sample-Finder", "Effekte" };
+    for (int i = 0; i < juce::numElementsInArray (tabs); ++i)
     {
         if (auto* b = findButton (*ed, juce::String::fromUTF8 (tabs[i]))) b->onClick();
         auto* edc = dynamic_cast<EchoformEditor*> (ed.get());
@@ -705,6 +705,8 @@ static void testCrtMouse()
 int main()
 {
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_LIBCHECK", {}); d.isNotEmpty()) { libcheck::run (juce::File (d)); return 0; }
+    if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_LIBSNAP", {}); d.isNotEmpty()) { libcheck::snapshotsOfPage (juce::File (d)); return 0; }
+    if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_LIBTEST", {}).isNotEmpty()) { libcheck::testPresetLibrary(); return failures; }
     if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_CRT", {}).isNotEmpty()) { testCrtMouse(); return failures; }
     if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_PARAMS", {}).isNotEmpty()) { testEveryParam(); std::cout << (failures == 0 ? "\nALL TESTS PASSED\n" : "\nFAILURES\n"); return failures; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_COMPARE", {}); d.isNotEmpty()) { comparePairs (juce::File (d)); return 0; }
@@ -728,6 +730,7 @@ int main()
     testBassGlide();
     testKeyMapping();
     testLoopAndPreset();
+    libcheck::testPresetLibrary();
     testStereo();
     testEveryParam();
     testCrtMouse();

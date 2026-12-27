@@ -14,7 +14,8 @@ struct PresetInfo
 {
     juce::String id;                 // stable key for favourites: "cell/<category>/<name>" or "file/<relative path>"
     juce::String name, category, bank;
-    juce::StringArray genres, tags;
+    juce::StringArray genres, tags;  // every sound is filed in all orders: category, genre, world and classic
+    juce::StringArray worlds, classics;
     int note = 60;                   // key that shows the sound best
     float hold = 0.6f;               // seconds the audition key is held
     float brightness = 0, length = 0;   // measured (centroid in Hz, seconds), used by the sound map
@@ -33,6 +34,15 @@ public:
 
     static const juce::StringArray& categories();
     static const juce::StringArray& genres();
+    static const juce::StringArray& worlds();                         // curated sound worlds
+    static const juce::StringArray& classics();                       // classic patch categories
+    static juce::String worldText (const juce::String& world);        // one-line description
+    struct Group { juce::String name; juce::StringArray categories; };
+    static const std::vector<Group>& groups();                        // Drums, Bass, Synths ... -> categories
+    static juce::String groupOf (const juce::String& category);
+    static juce::String unsorted();
+    // files saved without (or with unknown) metadata still have to show up in every order
+    static void fileInEveryOrder (PresetInfo& p);
     static juce::String factoryBank() { return "CELL"; }
     static juce::String ownBank();
 

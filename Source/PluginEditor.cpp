@@ -1,5 +1,6 @@
 #include "PluginEditor.h"
 #include "SampleLibrary.h"
+#include "LibraryPage.h"
 #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
 
 namespace
@@ -910,8 +911,8 @@ public:
     {
         auto* e = selectedEntry(); if (e == nullptr) return;
         juce::File f (e->path); juce::String err; bool ok = true;
-        if (how == 0) { ok = proc.loadSamplerFile (f, err); if (ok) showPage (2); }
-        else if (how == 1) { ok = proc.loadKickFile (f, err); if (ok) showPage (1); }
+        if (how == 0) { ok = proc.loadSamplerFile (f, err); if (ok) showPage (3); }
+        else if (how == 1) { ok = proc.loadKickFile (f, err); if (ok) showPage (2); }
         else if (onImport) onImport (f);
         if (! ok) juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "CELL", err);
     }
@@ -1276,17 +1277,17 @@ void SoundMap::paint (juce::Graphics& g)
 class EchoformEditor::Content : public juce::Component, public juce::DragAndDropContainer
 {
 public:
-    enum Page { pSynth, pBass, pSampler, pImport, pFinder, pFx };
+    enum Page { pLibrary, pSynth, pBass, pSampler, pImport, pFinder, pFx };
     Content (EchoformProcessor& p)
-        : proc (p), synthPage (p), bassPage (p), samplerPage (p), importPage (p),
+        : proc (p), libraryPage (p), synthPage (p), bassPage (p), samplerPage (p), importPage (p),
           finderPage (p, [this] (int i) { showPage (i); }), fxPage (p.apvts),
           keyboard (p),
           scaleOn (p.apvts, *findDef ("scaleOn"), Colours::synth), scaleRoot (p.apvts, *findDef ("scaleRoot"), Colours::synth),
           scaleType (p.apvts, *findDef ("scaleType"), Colours::synth), scaleMode (p.apvts, *findDef ("scaleMode"), Colours::synth)
     {
-        const char* names[] = { "Synth", "Bass-Labor", "Sampler", "Klang-Import", "Sample-Finder", "Effekte" };
-        const juce::Colour cols[] = { Colours::synth, Colours::sampler, Colours::sampler, Colours::import, Colours::fx, Colours::fx };
-        for (int i = 0; i < 6; ++i)
+        const char* names[] = { "Library", "Synth", "Bass-Labor", "Sampler", "Klang-Import", "Sample-Finder", "Effekte" };
+        const juce::Colour cols[] = { Colours::amber, Colours::synth, Colours::sampler, Colours::sampler, Colours::import, Colours::fx, Colours::fx };
+        for (int i = 0; i < juce::numElementsInArray (names); ++i)
         {
             auto* b = tabs.add (new juce::TextButton (T (names[i])));
             b->setRadioGroupId (77);
@@ -1300,7 +1301,7 @@ public:
         powers.add (new ModulePower (p.apvts, "bassOn", Colours::sampler, T ("Bass-Labor")));
         powers.add (new ModulePower (p.apvts, "smpOn", Colours::sampler, T ("Sampler")));
         for (auto* pw : powers) addAndMakeVisible (pw);
-        pages = { &synthPage, &bassPage, &samplerPage, &importPage, &finderPage, &fxPage };
+        pages = { &libraryPage, &synthPage, &bassPage, &samplerPage, &importPage, &finderPage, &fxPage };
         for (auto* pg : pages) addChildComponent (pg);
         importPage.onSentToSampler = [this] { showPage (pSampler); };
         finderPage.onImport = [this] (const juce::File& f) { showPage (pImport); importPage.load (f); };
@@ -1308,13 +1309,12 @@ public:
 
         // ---- header
         title.setText ({}, juce::dontSendNotification);   // the CELL logo is painted in paint()
-        addAndMakeVisible (presetBox);
-        presetBox.setTextWhenNothingSelected ("Preset");
-        presetBox.onChange = [this] { presetChosen(); };
-        rebuildPresetList();
-        prevButton.onClick = [this] { stepPreset (-1); };
-        nextButton.onClick = [this] { stepPreset (1); };
-        saveButton.onClick = [this] { savePreset(); };
+        addAndMakeVisible (presetDisplay);
+        presetDisplay.setTooltip (T ("Geladener Sound. Ein Klick öffnet die Library, der Stern merkt den Sound als Favorit."));
+        presetDisplay.onOpen = [this] { showPage (pLibrary); };
+        prevButton.onClick = [this] { libraryPage.step (-1); };
+        nextButton.onClick = [this] { libraryPage.step (1); };
+        saveButton.onClick = [this] { showPage (pLibrary); libraryPage.openSavePanel(); };
         mutateAmount.setSliderStyle (juce::Slider::LinearHorizontal);
         mutateAmount.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
         mutateAmount.setRange (0.02, 1.0); mutateAmount.setValue (0.25);
@@ -1336,9 +1336,8 @@ public:
             addAndMakeVisible (c);
         keyboard.setAvailableRange (24, 108);
         keyboard.setOctaveForMiddleC (3);   // Cubase/Yamaha convention: C3 = MIDI 60
-        proc.onPresetLoaded = [this] { syncPresetBox(); };
-        showPage (0);
-        syncPresetBox();
+        proc.onPresetLoaded = [this] { libraryPage.syncToProcessor(); presetDisplay.repaint(); };
+        showPage (pSynth);
         keyboard.checkScale();
     }
     ~Content() override { proc.onPresetLoaded = nullptr; }
@@ -1359,52 +1358,6 @@ public:
         for (int k = 0; k < (int) pages.size(); ++k) pages[(size_t) k]->setVisible (k == i);
         tabs[i]->setToggleState (true, juce::dontSendNotification);
         repaint();
-    }
-
-    void rebuildPresetList()
-    {
-        presetBox.clear (juce::dontSendNotification);
-        const auto& fp = factoryPresets();
-        presetBox.addSectionHeading (T ("Werkspresets"));
-        for (int i = 0; i < (int) fp.size(); ++i) presetBox.addItem (T (fp[(size_t) i].name), i + 1);
-        userFiles = EchoformProcessor::userPresetFolder().findChildFiles (juce::File::findFiles, false, "*.efpreset");
-        userFiles.sort();
-        if (! userFiles.isEmpty())
-        {
-            presetBox.addSectionHeading (T ("Eigene Presets"));
-            for (int i = 0; i < userFiles.size(); ++i) presetBox.addItem (userFiles[i].getFileNameWithoutExtension(), 1000 + i);
-        }
-    }
-    void syncPresetBox() { presetBox.setSelectedId (proc.getCurrentProgram() + 1, juce::dontSendNotification); }
-    void presetChosen()
-    {
-        const int id = presetBox.getSelectedId();
-        if (id <= 0) return;
-        proc.pushUndoSnapshot();
-        if (id >= 1000) proc.loadUserPreset (userFiles[id - 1000]);
-        else proc.setCurrentProgram (id - 1);
-    }
-    void stepPreset (int d)
-    {
-        const int n = presetBox.getNumItems();
-        if (n == 0) return;
-        int idx = presetBox.indexOfItemId (presetBox.getSelectedId());
-        idx = (idx + d + n) % n;
-        presetBox.setSelectedItemIndex (idx, juce::sendNotification);
-    }
-    void savePreset()
-    {
-        chooser = std::make_unique<juce::FileChooser> (T ("Preset speichern"), EchoformProcessor::userPresetFolder().getChildFile ("Mein Klang.efpreset"), "*.efpreset");
-        chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
-            [this] (const juce::FileChooser& fc)
-            {
-                auto f = fc.getResult();
-                if (f == juce::File()) return;
-                proc.saveUserPreset (f.withFileExtension ("efpreset"));
-                rebuildPresetList();
-                const int i = userFiles.indexOf (f.withFileExtension ("efpreset"));
-                if (i >= 0) presetBox.setSelectedId (1000 + i, juce::dontSendNotification);
-            });
     }
 
     void paint (juce::Graphics& g) override
@@ -1456,7 +1409,7 @@ public:
         }
 
         // header console: night-blue strip with 80s tri-stripes in the colour of the open page
-        const juce::Colour cols[] = { Colours::synth, Colours::sampler, Colours::sampler, Colours::import, Colours::fx, Colours::fx };
+        const juce::Colour cols[] = { Colours::amber, Colours::synth, Colours::sampler, Colours::sampler, Colours::import, Colours::fx, Colours::fx };
         auto hdr = juce::Rectangle<float> (0, 0, (float) getWidth(), 56);
         juce::ColourGradient hg (Colours::shadow.interpolatedWith (Theme::ambient, 0.35f).brighter (0.1f), 0, 0, Colours::shadow.interpolatedWith (Theme::ambient, 0.2f).darker (0.15f), 0, 50, false);
         g.setGradientFill (hg); g.fillRect (hdr);
@@ -1522,7 +1475,7 @@ public:
         title.setBounds (header.removeFromLeft (170).withTrimmedBottom (12));
         header.removeFromLeft (40);
         prevButton.setBounds (header.removeFromLeft (32)); header.removeFromLeft (4);
-        presetBox.setBounds (header.removeFromLeft (200)); header.removeFromLeft (4);
+        presetDisplay.setBounds (header.removeFromLeft (200)); header.removeFromLeft (4);
         nextButton.setBounds (header.removeFromLeft (32)); header.removeFromLeft (8);
         saveButton.setBounds (header.removeFromLeft (92)); header.removeFromLeft (16);
         mutateAmount.setBounds (header.removeFromLeft (90)); header.removeFromLeft (6);
@@ -1551,7 +1504,7 @@ public:
         for (auto* b : tabs) { b->setBounds (tabRow.removeFromLeft (150)); tabRow.removeFromLeft (6); }
         for (int i = 0; i < powers.size(); ++i)
         {
-            auto tb = tabs[i]->getBounds();
+            auto tb = tabs[pSynth + i]->getBounds();
             powers[i]->setBounds (juce::Rectangle<int> (24, 24).withCentre ({ tb.getRight() - 17, tb.getCentreY() }));
         }
         r = r.reduced (8, 2);
@@ -1575,13 +1528,13 @@ public:
         return ! files.isEmpty();
     }
 
-    SynthPage synthPage; BassPage bassPage; SamplerPage samplerPage; ImportPage importPage; SampleFinderPage finderPage; FxPage fxPage;
+    LibraryPage libraryPage; SynthPage synthPage; BassPage bassPage; SamplerPage samplerPage; ImportPage importPage; SampleFinderPage finderPage; FxPage fxPage;
     std::vector<juce::Component*> pages;
     juce::OwnedArray<juce::TextButton> tabs;
     juce::OwnedArray<ModulePower> powers;
     int current = 0;
     juce::Label title;
-    juce::ComboBox presetBox;
+    PresetDisplay presetDisplay { proc };
     juce::TextButton prevButton { "<" }, nextButton { ">" }, saveButton { T ("Speichern") };
     juce::Slider mutateAmount;
     juce::TextButton mutateButton { T ("Mutieren") }, randomButton { T ("Zufall") }, undoButton { T ("Zurück") };
@@ -1593,8 +1546,6 @@ public:
     ScaleKeyboard keyboard;
     ParamControl scaleOn, scaleRoot, scaleType, scaleMode;
     juce::Rectangle<int> scaleStrip;
-    juce::Array<juce::File> userFiles;
-    std::unique_ptr<juce::FileChooser> chooser;
 };
 
 // =====================================================================================

@@ -14,6 +14,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from recipes import R, L
 from names import WORDS, CLUSTER
+from taxonomy import place, WORLDS, CLASSICS
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 OUT = os.path.join(ROOT, 'Resources', 'Library', 'factory.json')
@@ -23,10 +24,10 @@ PRIMES = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67
 # loudness target (loudest 50 ms, dB) and highest peak at full velocity (dB) per category
 DRUM = {'Kick', 'Snare', 'Clap', 'Hi-Hat', 'Becken', 'Percussion'}
 LOUD = {'Kick': -11, 'Snare': -13, 'Clap': -14, 'Hi-Hat': -20, 'Becken': -20, 'Percussion': -15, '808': -11, 'Bass': -13, 'Reese': -13,
-        'Lead': -16, 'Pluck': -17, 'Keys': -18, 'Glocken': -18, 'Pad': -21, 'Strings & Chor': -20, 'Brass & Stab': -17, 'Rhythmisch': -18,
+        'Lead': -16, 'Pluck': -17, 'Keys': -18, 'Glocken': -18, 'Pad': -21, 'Strings': -20, 'Stimmen & Chor': -20, 'Orgel': -19, 'Gitarre': -17, 'Brass & Stab': -17, 'Rhythmisch': -18,
         'FX': -16, 'Riser & Impact': -14, 'Atmosphäre': -21}
 PEAK = {'Kick': -1.5, 'Snare': -1.5, 'Clap': -1.5, '808': -2, 'Bass': -3, 'Reese': -3, 'Riser & Impact': -2, 'Percussion': -2, 'FX': -3, 'Hi-Hat': -4, 'Becken': -4}
-TONAL = {'808', 'Bass', 'Reese', 'Lead', 'Pluck', 'Keys', 'Pad', 'Strings & Chor'}
+TONAL = {'808', 'Bass', 'Reese', 'Lead', 'Pluck', 'Keys', 'Pad', 'Strings', 'Orgel', 'Gitarre'}
 
 def halton(i, b):
     f, r = 1.0, 0.0
@@ -77,9 +78,10 @@ def main():
     os.makedirs(work, exist_ok=True)
     cand = []
     for ri, r in enumerate(R):
+        w, s = place(r['noun'], r['genres'])
         for i in range(math.ceil(r['n'] * OVERSAMPLE)):
             p = draw(r, ri, i); p['synthLevel'] = -14.0
-            cand.append(dict(ri=ri, j=dict(n=f"{r['noun']} {ri}-{i}", c=r['cat'], g='|'.join(r['genres']), t=r['tags'], k=r['note'], h=r['hold'], b=0, l=0, p=p)))
+            cand.append(dict(ri=ri, j=dict(n=f"{r['noun']} {ri}-{i}", c=r['cat'], g='|'.join(r['genres']), w=w, s=s, t=r['tags'], k=r['note'], h=r['hold'], b=0, l=0, p=p)))
     raw = os.path.join(work, 'raw.json')
     log = []
     for step in range(3):
@@ -97,7 +99,7 @@ def main():
             if not x['finite']: why = 'not finite'
             elif x['loud'] < LOUD[r['cat']] - (14 if r['cat'] in DRUM else 9): why = f"too quiet {x['loud']:.1f}"
             elif x['holdPeak'] > -0.5: why = f"clips {x['holdPeak']:.1f}"
-            elif x['holdPeak'] > x['peak'] + 6 and r['cat'] not in ('Pad', 'Riser & Impact', 'Atmosphäre', 'Strings & Chor', 'Rhythmisch', 'FX'): why = 'swells while held'
+            elif x['holdPeak'] > x['peak'] + 6 and r['cat'] not in ('Pad', 'Riser & Impact', 'Atmosphäre', 'Strings', 'Stimmen & Chor', 'Rhythmisch', 'FX'): why = 'swells while held'
             elif r['cat'] in TONAL and x['cents'] < 9000:
                 e = x['cents'] % 100; e = min(e, 100 - e)
                 if e > 28: why = f"out of tune {x['cents']:.0f} ct"
@@ -125,6 +127,8 @@ def main():
     write(OUT, out)
     open(os.path.join(work, 'log.tsv'), 'w').write('\n'.join(log))
     print(f"{len(cand)} candidates, {len(out)} presets, {len(log)} log entries -> {OUT}")
+    for title, key, names in (('Klangwelten', 'w', WORLDS), ('Klassisch', 's', CLASSICS)):
+        print(title + ': ' + ', '.join(f"{x} {sum(x in p[key].split('|') for p in out)}" for x in names))
     for cat in dict.fromkeys(r['cat'] for r in R):
         s = [c for c in chosen if c['j']['c'] == cat]
         print(f"{cat:16s} {len(s):4d}  loud {np.median([c['m']['loud'] for c in s]):6.1f}  spread {np.ptp([c['m']['loud'] for c in s]):5.1f}  max peak {max(c['m']['holdPeak'] for c in s):5.1f}")

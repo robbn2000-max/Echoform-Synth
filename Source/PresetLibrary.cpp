@@ -4,11 +4,94 @@
 
 namespace ef
 {
+const std::vector<PresetLibrary::Group>& PresetLibrary::groups()
+{
+    static const std::vector<Group> g {
+        { "Drums",       { "Kick", "Snare", "Clap", "Hi-Hat", "Becken", "Percussion" } },
+        { "Bass",        { "808", "Bass", "Reese" } },
+        { "Synths",      { "Lead", "Pluck", "Brass & Stab", "Rhythmisch" } },
+        { "Instrumente", { "Keys", "Orgel", "Glocken", "Gitarre", "Strings", "Stimmen & Chor" } },
+        { T ("Flächen"), { "Pad", T ("Atmosphäre") } },
+        { "Effekte",     { "FX", "Riser & Impact" } } };
+    return g;
+}
+
 const juce::StringArray& PresetLibrary::categories()
 {
-    static const juce::StringArray c { "Kick", "Snare", "Clap", "Hi-Hat", "Becken", "Percussion", "808", "Bass", "Reese", "Lead",
-                                       "Pluck", "Keys", "Glocken", "Pad", "Strings & Chor", "Brass & Stab", "Rhythmisch", "FX", "Riser & Impact", T ("Atmosphäre") };
+    static const juce::StringArray c = [] { juce::StringArray all; for (auto& g : groups()) all.addArray (g.categories); return all; }();
     return c;
+}
+
+juce::String PresetLibrary::groupOf (const juce::String& category)
+{
+    for (auto& g : groups()) if (g.categories.contains (category)) return g.name;
+    return {};
+}
+
+juce::String PresetLibrary::unsorted() { return "Unsortiert"; }
+
+// the two lists below are mirrored in tools/library/taxonomy.py
+static const char* const worldTable[][2] = {
+    { "Spannungswerk",   "Analoge Oszillatoren, atmende Filter, Strom aus alten Trafos" },
+    { "Glasfaser",       "Digital, metallisch und klar wie frisch geschliffenes Glas" },
+    { "Bandsalat",       "Lo-Fi, leiernde Bänder und der Charme alter Kassetten" },
+    { "Studio A",        "Fertig für den Mix: Hip-Hop, Trap, Pop und EDM" },
+    { "Kellerlabor",     "Schräge Synthese für alles, was noch keinen Namen hat" },
+    { "Starkstrom",      "Hart, verzerrt und durchsetzungsstark" },
+    { "Strobo",          "Pumpend und tanzbar, gebaut für vier Viertel" },
+    { "Schwerelos",      "Ruhige Flächen und weite Räume ohne Boden" },
+    { "Biotop",          "Holz, Saite, Fell und Atem, aus Oszillatoren gezüchtet" },
+    { "Glut",            "Dunkel, weich und warm, mit runden Höhen" },
+    { "Neonleinwand",    "Elektronische Spannung für Film, Trailer und Games" },
+    { "Kammerspiel",     "Streicher, Chöre und Orgeln für die große Szene" },
+    { "Petrischale",     "Gestrichenes, Gekratztes und Obertöne unter dem Mikroskop" },
+    { "Instrumentarium", "Spielbare Instrumente von der Gitarre bis zum Gamelan" },
+    { "Rampenlicht",     "Tasten, Leads und Flächen, die auf der Bühne tragen" },
+    { "Stimmlabor",      "Chöre, Vokale und Kehlklang" },
+    { "Schaltkreis",     "Riser, Sweeps, Laser und durchgebrannte Platinen" },
+    { "Rohmaterie",      "Schläge auf Holz und Metall, Gongs und Reibung" } };
+
+const juce::StringArray& PresetLibrary::worlds()
+{
+    static const juce::StringArray w = [] { juce::StringArray a; for (auto& t : worldTable) a.add (T (t[0])); return a; }();
+    return w;
+}
+
+juce::String PresetLibrary::worldText (const juce::String& world)
+{
+    const int i = worlds().indexOf (world);
+    return i >= 0 ? T (worldTable[i][1]) : juce::String();
+}
+
+const juce::StringArray& PresetLibrary::classics()
+{
+    static const juce::StringArray c { "Arp + BPM", "Bells + Vibes", "Bowed Colors", "Distortion", "Electro Perc", "Electronic Chaos", "Ethnic World", "Guitars", "Hits + Stabs",
+                                       "Human Voices", "Keyboards", "Noisescapes", "Organs", "Pads + Strings", "Percussive Organic", "Retro", "String Machines", "Synth Bass",
+                                       "Synth Long", "Synth Mono", "Synth Poly", "Synth Short", "Textures Playable", "Textures Soundscapes", "Transition Effects", "Tape Keys" };
+    return c;
+}
+
+void PresetLibrary::fileInEveryOrder (PresetInfo& p)
+{
+    // where a sound of this category belongs when its file does not say so
+    struct Home { const char *category, *world, *classic; };
+    static const Home homes[] = {
+        { "Kick", "Studio A", "Electro Perc" }, { "Snare", "Studio A", "Electro Perc" }, { "Clap", "Studio A", "Electro Perc" }, { "Hi-Hat", "Studio A", "Electro Perc" },
+        { "Becken", "Studio A", "Electro Perc" }, { "Percussion", "Biotop", "Percussive Organic" }, { "808", "Studio A", "Synth Bass" }, { "Bass", "Spannungswerk", "Synth Bass" },
+        { "Reese", "Starkstrom", "Synth Bass" }, { "Lead", "Spannungswerk", "Synth Mono" }, { "Pluck", "Strobo", "Synth Short" }, { "Brass & Stab", "Studio A", "Hits + Stabs" },
+        { "Rhythmisch", "Strobo", "Arp + BPM" }, { "Keys", "Rampenlicht", "Keyboards" }, { "Orgel", "Rampenlicht", "Organs" }, { "Glocken", "Instrumentarium", "Bells + Vibes" },
+        { "Gitarre", "Instrumentarium", "Guitars" }, { "Strings", "Kammerspiel", "Pads + Strings" }, { "Stimmen & Chor", "Stimmlabor", "Human Voices" }, { "Pad", "Schwerelos", "Pads + Strings" },
+        { "Atmosph\xc3\xa4re", "Schwerelos", "Textures Soundscapes" }, { "FX", "Schaltkreis", "Electronic Chaos" }, { "Riser & Impact", "Schaltkreis", "Transition Effects" } };
+    auto keepKnown = [] (juce::StringArray& a, const juce::StringArray& known) { for (int i = a.size(); --i >= 0;) if (! known.contains (a[i])) a.remove (i); };
+    keepKnown (p.worlds, worlds()); keepKnown (p.classics, classics()); keepKnown (p.genres, genres());
+    if (! categories().contains (p.category)) p.category = unsorted();
+    for (auto& h : homes)
+        if (p.category == T (h.category))
+        {
+            if (p.worlds.isEmpty()) p.worlds.add (h.world);
+            if (p.classics.isEmpty()) p.classics.add (h.classic);
+        }
+    for (auto* a : { &p.worlds, &p.classics, &p.genres }) if (a->isEmpty()) a->add (unsorted());
 }
 
 const juce::StringArray& PresetLibrary::genres()
@@ -40,7 +123,8 @@ juce::File PresetLibrary::favouritesFile()
 
 static void finish (PresetInfo& p)
 {
-    p.haystack = (p.name + " " + p.category + " " + p.genres.joinIntoString (" ") + " " + p.tags.joinIntoString (" ") + " " + p.bank).toLowerCase();
+    PresetLibrary::fileInEveryOrder (p);
+    p.haystack = (p.name + " " + p.category + " " + PresetLibrary::groupOf (p.category) + " " + p.worlds.joinIntoString (" ") + " " + p.classics.joinIntoString (" ") + " " + p.genres.joinIntoString (" ") + " " + p.tags.joinIntoString (" ") + " " + p.bank).toLowerCase();
 }
 
 std::vector<PresetInfo> PresetLibrary::parseFactory (const juce::String& json)
@@ -55,6 +139,8 @@ std::vector<PresetInfo> PresetLibrary::parseFactory (const juce::String& json)
         PresetInfo p;
         p.name = v["n"].toString(); p.category = v["c"].toString(); p.bank = factoryBank();
         p.genres = juce::StringArray::fromTokens (v["g"].toString(), "|", "");
+        p.worlds = juce::StringArray::fromTokens (v["w"].toString(), "|", "");
+        p.classics = juce::StringArray::fromTokens (v["s"].toString(), "|", "");
         p.tags = juce::StringArray::fromTokens (v["t"].toString(), " ", "");
         p.note = (int) v["k"]; p.hold = (float) v["h"];
         p.brightness = (float) v["b"]; p.length = (float) v["l"];
@@ -90,6 +176,8 @@ bool PresetLibrary::readHeader (const juce::File& f, PresetInfo& p)
     p.name = xml->getStringAttribute ("name", f.getFileNameWithoutExtension());
     p.category = xml->getStringAttribute ("category");
     p.genres = juce::StringArray::fromTokens (xml->getStringAttribute ("genres"), "|", ""); p.genres.removeEmptyStrings();
+    p.worlds = juce::StringArray::fromTokens (xml->getStringAttribute ("worlds"), "|", "");
+    p.classics = juce::StringArray::fromTokens (xml->getStringAttribute ("classics"), "|", "");
     p.tags = juce::StringArray::fromTokens (xml->getStringAttribute ("tags"), " ", ""); p.tags.removeEmptyStrings();
     p.note = juce::jlimit (0, 127, xml->getIntAttribute ("note", 60));
     p.hold = (float) xml->getDoubleAttribute ("hold", 0.6);

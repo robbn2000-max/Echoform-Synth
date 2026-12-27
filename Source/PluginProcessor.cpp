@@ -428,6 +428,8 @@ bool EchoformProcessor::saveUserPreset (const juce::File& f, const PresetInfo* m
         t.setProperty ("name", meta->name, nullptr);
         t.setProperty ("category", meta->category, nullptr);
         t.setProperty ("genres", meta->genres.joinIntoString ("|"), nullptr);
+        t.setProperty ("worlds", meta->worlds.joinIntoString ("|"), nullptr);
+        t.setProperty ("classics", meta->classics.joinIntoString ("|"), nullptr);
         if (! meta->tags.isEmpty()) t.setProperty ("tags", meta->tags.joinIntoString (" "), nullptr);
         t.setProperty ("note", meta->note, nullptr);
         t.setProperty ("hold", meta->hold, nullptr);

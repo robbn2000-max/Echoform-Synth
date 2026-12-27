@@ -3,6 +3,8 @@
 // Output (TSV): index, name, category, peak dB (vel 1.0), loudness dB (loudest 50 ms, high-passed), rms dB of a 4 s hold,
 //               peak dB of a 4 s hold, length s (-40 dB), centroid Hz, side/mid, pitch error ct, tail peak after release, features
 #include <thread>
+#include "../Source/LibraryPage.h"
+#include "../Source/WorldArt.h"
 
 namespace libcheck
 {
@@ -129,5 +131,102 @@ static void run (const juce::File& src)
             writeWavStereo (wav.getChildFile (juce::File::createLegalFileName (juce::String (i).paddedLeft ('0', 4) + " " + pr.category + " - " + pr.name) + ".wav"), b, sr);
         }
     }
+}
+
+// Every sound has to be findable in every order of the browser, and no entry of the browser may be empty.
+static void testPresetLibrary()
+{
+    std::cout << "[Presets] every sound filed in all orders, loading, undo, own presets, favourites\n";
+    juce::ScopedJuceInitialiser_GUI init;
+    using PL = PresetLibrary;
+    PL lib;
+    std::map<juce::String, int> world, classic, genre, category; std::set<juce::String> ids; int factory = 0, homeless = 0;
+    juce::StringArray unknownParams;
+    for (auto& p : lib.all())
+    {
+        bool ok = PL::groupOf (p.category).isNotEmpty() || p.category == PL::unsorted();
+        for (auto [list, known] : { std::pair (&p.worlds, &PL::worlds()), std::pair (&p.classics, &PL::classics()), std::pair (&p.genres, &PL::genres()) })
+        {
+            if (list->isEmpty()) ok = false;
+            for (auto& x : *list) if (! known->contains (x) && (p.isFactory() || x != PL::unsorted())) ok = false;
+        }
+        if (p.isFactory())
+        {
+            ++factory; if (p.category == PL::unsorted()) ok = false;
+            for (auto& [id, v] : p.values) if (findDef (id) == nullptr || v < findDef (id)->min - 1e-3f || v > findDef (id)->max + 1e-3f) unknownParams.addIfNotAlreadyThere (id);
+            ++category[p.category]; for (auto& x : p.worlds) ++world[x]; for (auto& x : p.classics) ++classic[x]; for (auto& x : p.genres) ++genre[x];
+        }
+        if (! ok) { ++homeless; std::cout << "    not filed everywhere: " << p.id << "\n"; }
+        ids.insert (p.id);
+    }
+    CHECK (factory >= 1500, "factory sounds: " + juce::String (factory));
+    CHECK (homeless == 0, "sounds missing in one of the orders: " + juce::String (homeless));
+    CHECK (ids.size() == lib.all().size(), "preset ids are unique");
+    CHECK (unknownParams.isEmpty(), "all stored values name a parameter and lie in its range " + unknownParams.joinIntoString (" "));
+    int thin = 0;
+    for (auto [names, count] : { std::pair (&PL::worlds(), &world), std::pair (&PL::classics(), &classic), std::pair (&PL::genres(), &genre), std::pair (&PL::categories(), &category) })
+        for (auto& n : *names) if ((*count)[n] < 20) { ++thin; std::cout << "    only " << (*count)[n] << " sounds in " << n << "\n"; }
+    CHECK (thin == 0, "every world, classic category, genre and sound type holds at least 20 sounds");
+
+    EchoformProcessor p; p.setPlayConfigDetails (0, 2, 44100, 512); p.prepareToPlay (44100, 512);
+    p.setParamValue ("bassOn", 1); p.setParamValue ("cutoff", 1234.0f);
+    const auto& a = lib.all()[10];
+    CHECK (p.loadLibraryPreset (a) && p.currentPresetId() == a.id && p.getParamValue ("bassOn") < 0.5f && p.getParamValue ("synthOn") > 0.5f, "factory sound loads and plays the synth only");
+    bool same = true; for (auto& [id, v] : a.values) if (std::abs (p.getParamValue (id) - v) > 0.02f * std::max (1.0f, std::abs (v))) { same = false; std::cout << "    " << id << " " << p.getParamValue (id) << " != " << v << "\n"; }
+    CHECK (same, "all values of the sound arrive");
+    CHECK (p.undo() && std::abs (p.getParamValue ("cutoff") - 1234.0f) < 5 && p.getParamValue ("bassOn") > 0.5f, "undo brings the former sound back");
+
+    auto dir = juce::File::createTempFile ("celllib"); dir.createDirectory(); const auto f = dir.getChildFile ("Mein Klang.efpreset");
+    p.loadLibraryPreset (a);
+    PresetInfo m (a); m.name = "Mein Klang"; m.genres = { "Trap", "Drill" };
+    PresetInfo r;
+    CHECK (p.saveUserPreset (f, &m) && PL::readHeader (f, r) && r.name == m.name && r.category == a.category && r.genres == m.genres && r.worlds == a.worlds && r.classics == a.classics && r.note == a.note, "own sound keeps name and orders");
+    p.loadLibraryPreset (lib.all()[900]);
+    CHECK (p.loadUserPreset (f), "own sound loads"); same = true; for (auto& [id, v] : a.values) if (std::abs (p.getParamValue (id) - v) > 0.02f * std::max (1.0f, std::abs (v))) same = false;
+    CHECK (same, "own sound equals the saved one");
+    CHECK (p.saveUserPreset (f), "saving without metadata"); PresetInfo bare; PL::readHeader (f, bare); PL::fileInEveryOrder (bare);
+    CHECK (bare.category == PL::unsorted() && bare.worlds.size() == 1 && bare.classics.size() == 1 && bare.genres.size() == 1, "a sound without metadata still appears in every order");
+    dir.deleteRecursively();
+
+    const bool was = lib.isFavourite (a.id); lib.setFavourite (a.id, ! was);
+    { PL other; CHECK (other.isFavourite (a.id) == ! was, "favourites are stored"); }
+    lib.setFavourite (a.id, was);
+}
+
+// Pictures of the library page in several states: ECHOFORM_LIBSNAP=<dir>
+static LibraryPage* findPage (juce::Component& c)
+{
+    if (auto* p = dynamic_cast<LibraryPage*> (&c)) return p;
+    for (auto* ch : c.getChildren()) if (auto* r = findPage (*ch)) return r;
+    return nullptr;
+}
+
+static void snapshotsOfPage (const juce::File& dir)
+{
+    juce::ScopedJuceInitialiser_GUI init; dir.createDirectory();
+    EchoformProcessor p; p.setPlayConfigDetails (0, 2, 44100, 512); p.prepareToPlay (44100, 512);
+    std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor()); ed->setSize (1200, 900);
+    if (auto* b = findButton (*ed, "Library")) b->onClick();
+    auto* page = findPage (*ed); auto* crt = dynamic_cast<EchoformEditor*> (ed.get())->getCrtScreen();
+    auto shot = [&] (const juce::String& name)
+    {
+        crt->showAnimationFrame (0, 1.0f);
+        auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+        juce::FileOutputStream os (dir.getChildFile (name + ".png")); os.setPosition (0); os.truncate(); juce::PNGImageFormat().writeImageToStream (img, os);
+    };
+    juce::SharedResourcePointer<PresetLibrary> lib;
+    page->showAnimationFrame (2); shot ("1-alle");
+    LibraryPage::Filter f; f.world = "Stimmlabor"; page->setFilter (f); page->step (1); page->step (1); page->showAnimationFrame (2); shot ("2-welt");
+    f = {}; f.world = "Neonleinwand"; f.genre = "Cinematic"; page->setFilter (f); page->showOrder (LibraryPage::byClassic); page->step (1); page->showAnimationFrame (0.20f); shot ("3-uebergang");
+    page->showAnimationFrame (2); shot ("4-klassisch");
+    f = {}; f.genre = "Trap"; f.category = "808"; f.world = "Studio A"; page->setFilter (f); page->showOrder (LibraryPage::byGenre); page->step (1); page->showAnimationFrame (2); shot ("5-genre");
+    page->openSavePanel(); shot ("6-speichern");
+    // all miniatures, still and at full energy
+    juce::Image sheet (juce::Image::RGB, 5 * 232, 4 * 130, true); { juce::Graphics g (sheet); for (int i = 0; i < 19; ++i) WorldArt::paint (g, juce::Rectangle<float> (224, 122).withPosition ((i % 5) * 232.0f, (i / 5) * 130.0f), i - 1, 3.1f + i * 1.37f, 0.3f); }
+    { juce::FileOutputStream os (dir.getChildFile ("welten.png")); os.setPosition (0); os.truncate(); juce::PNGImageFormat().writeImageToStream (sheet, os); }
+    // cost of one animation frame on this machine
+    const auto t0 = juce::Time::getMillisecondCounterHiRes(); juce::Image one (juce::Image::RGB, 336, 183, true);
+    for (int i = 0; i < 19; ++i) { double w0 = juce::Time::getMillisecondCounterHiRes(); juce::Graphics g (one); g.addTransform (juce::AffineTransform::scale (1.5f)); for (int k = 0; k < 10; ++k) WorldArt::paint (g, { 0, 0, 224, 122 }, i - 1, 1.0f + k * 0.03f, 0.3f); std::cout << i << ": " << (juce::Time::getMillisecondCounterHiRes() - w0) / 10 << " ms\n"; }
+    juce::ignoreUnused (t0);
 }
 } // namespace libcheck
