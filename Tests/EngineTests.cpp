@@ -428,8 +428,8 @@ static void snapshots (const juce::File& dir)
     p.applyBassPreset (2);
     std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
     ed->setSize (1200, 900);
-    const char* tabs[] = { "Synth", "Bass-Labor", "Sampler", "Klang-Import", "Sample-Finder", "Effekte" };
-    for (int i = 0; i < 6; ++i)
+    const char* tabs[] = { "Library", "Synth", "Bass-Labor", "Sampler", "Klang-Import", "Sample-Finder", "Effekte" };
+    for (int i = 0; i < juce::numElementsInArray (tabs); ++i)
     {
         if (auto* b = findButton (*ed, juce::String::fromUTF8 (tabs[i]))) b->onClick();
         auto* edc = dynamic_cast<EchoformEditor*> (ed.get());
@@ -461,6 +461,10 @@ static void snapshots (const juce::File& dir)
 }
 
 #include "PackTest.inc"
+#include "LibraryCheck.inc"
+#include "LibraryQa.inc"
+#include "BankBuilder.inc"
+#include "LayoutTest.inc"
 
 static void testKeyMapping()
 {
@@ -492,6 +496,8 @@ static void testKeyMapping()
     p.startMatching (0);
     while (p.getMatcher().running()) juce::Thread::sleep (20);
     p.applyMatchResult (0);
+    if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_MAPPING", {}).isNotEmpty())
+        for (auto& d : paramDefs()) if (std::abs (p.getParamValue (d.id) - d.def) > 1e-4f) std::cout << "    " << d.id << " " << p.getParamValue (d.id) << "\n";
     for (int note : { 26, 33, 38 })
     {
         const float f = playAndMeasure (p, note, sr);
@@ -826,6 +832,14 @@ static void leakTest()
 
 int main()
 {
+    if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_LIBCHECK", {}); d.isNotEmpty()) { libcheck::run (juce::File (d)); return 0; }
+    if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_BANK", {}); d.isNotEmpty()) { bank::build (juce::File (d)); return 0; }
+    if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_LIBQA", {}); d.isNotEmpty()) { libqa::run (juce::File (d)); return 0; }
+    if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_LIBALIAS", {}); d.isNotEmpty()) { libqa::runAlias (juce::File (d)); return 0; }
+    if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_LIBCPU", {}); d.isNotEmpty()) { libqa::runCpu (juce::File (d)); return 0; }
+    if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_LIBSNAP", {}); d.isNotEmpty()) { libcheck::snapshotsOfPage (juce::File (d)); return 0; }
+    if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_LIBTEST", {}).isNotEmpty()) { libcheck::testPresetLibrary(); libcheck::testBlockBoundaries(); libcheck::testSoundChange(); return failures; }
+    if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_MAPPING", {}).isNotEmpty()) { testKeyMapping(); return failures; }
     if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_CRT", {}).isNotEmpty()) { testCrtMouse(); return failures; }
     if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_SPIKES", {}).isNotEmpty()) { spikeTest(); return 0; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_PRESETAUDIT", {}); d.isNotEmpty()) { presetAudit (d == "1" ? juce::File() : juce::File (d)); return 0; }
@@ -839,6 +853,8 @@ int main()
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_HOLDTEST", {}); d.isNotEmpty()) { holdTest (juce::File (d)); return 0; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_ANALYSE", {}); d.isNotEmpty()) { juce::ScopedJuceInitialiser_GUI ini; double sr = 44100; auto m = readMono (juce::File (d), sr); juce::AudioBuffer<float> b (1, (int) m.size()); b.copyFrom (0, 0, m.data(), (int) m.size()); auto x = prepareMono (b, sr, 3.0); auto a = analyseSound (x, sr); std::cout << a.describe() << "\nconf " << a.pitchConfidence << " f0 " << a.f0 << "\n"; return 0; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_PACKTEST", {}); d.isNotEmpty()) { packTest (juce::File (d)); return 0; }
+    if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_UICOST", {}).isNotEmpty()) { juce::ScopedJuceInitialiser_GUI ini; uicost::report(); return 0; }
+    if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_LAYOUT", {}).isNotEmpty()) { juce::ScopedJuceInitialiser_GUI ini; layouttest::testControlsVisible(); return failures > 0 ? 1 : 0; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_SNAPSHOTS", {}); d.isNotEmpty()) { snapshots (juce::File (d)); return 0; }
     testSynthPresets();
     testSynthModes();
@@ -857,6 +873,10 @@ int main()
     testBassGlide();
     testKeyMapping();
     testLoopAndPreset();
+    libcheck::testPresetLibrary();
+    layouttest::testControlsVisible();
+    libcheck::testBlockBoundaries();
+    libcheck::testSoundChange();
     testStereo();
     testEveryParam();
     testCrtMouse();

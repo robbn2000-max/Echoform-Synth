@@ -82,6 +82,8 @@ const std::vector<ParamDef>& paramDefs()
         { "dropAmt",   "Pitch-Drop",       "Pitch-Drop", "env", P::Float, 0, 36, 0, 0, nullptr, "st", false },
         { "dropTime",  "Pitch-Drop Zeit",  "Drop-Zeit", "env", P::Float, 0.002f, 0.5f, 0.04f, 0.05f, nullptr, "s", false },
         { "dropCurve", "Pitch-Drop Kurve", "Drop-Kurve", "env", P::Float, 1, 4, 1, 0, nullptr, "", false },
+        { "burstHits", "Anschlag-Serie (Clap)", "Serie",   "env", P::Int, 1, 6, 1, 0, nullptr, "", false },
+        { "burstTime", "Anschlag-Serie Abstand", "Abstand", "env", P::Float, 4, 60, 11, 15, nullptr, "ms", false },
         // ---------------- LFO
         { "lfoWave",   "LFO Wellenform",   "Form",     "lfo", P::Choice, 0, 4, 0, 0, kWaves, "", true },
         { "lfoRate",   "LFO Rate",         "Rate",     "lfo", P::Float, 0.02f, 30, 5, 3, nullptr, "Hz", true },
@@ -361,7 +363,7 @@ SynthParams makeSynthParams (const ValueGetter& g)
     p.oscAFine = g ("oscAFine"); p.oscBFine = g ("oscBFine");
     p.oscANoise = g ("oscANoise"); p.oscBNoise = g ("oscBNoise");
     p.oscMix = g ("oscMix"); p.subLevel = g ("subLevel"); p.fmAmount = g ("fmAmount"); p.fmEnv = g ("fmEnv");
-    p.pitchEnv = g ("pitchEnv"); p.dropAmt = g ("dropAmt"); p.dropTime = g ("dropTime"); p.dropCurve = g ("dropCurve"); p.waveEnv = g ("waveEnv"); p.mixEnv = g ("mixEnv"); p.drift = g ("drift");
+    p.pitchEnv = g ("pitchEnv"); p.dropAmt = g ("dropAmt"); p.dropTime = g ("dropTime"); p.dropCurve = g ("dropCurve"); p.burstHits = (int) std::round (g ("burstHits")); p.burstTime = g ("burstTime"); p.waveEnv = g ("waveEnv"); p.mixEnv = g ("mixEnv"); p.drift = g ("drift");
     p.uniVoices = juce::jlimit (1, 7, (int) std::round (g ("uniVoices"))); p.uniDetune = g ("uniDetune"); p.uniWidth = g ("uniWidth");
     p.fltMode = (int) g ("fltMode"); p.cutoff = g ("cutoff"); p.reso = g ("reso");
     p.fltEnv = g ("fltEnv"); p.fltKey = g ("fltKey"); p.fltDrive = g ("fltDrive");

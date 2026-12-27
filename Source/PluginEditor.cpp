@@ -1,5 +1,6 @@
 #include "PluginEditor.h"
 #include "SampleLibrary.h"
+#include "LibraryPage.h"
 #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
 
 namespace
@@ -55,7 +56,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         auto r = getLocalBounds().toFloat();
-        Theme::metalPanel (g, r, Colours::panel);
+        Theme::metalPanel (g, *this, r, Colours::panel);
         Theme::labelPlate (g, { 16.0f, 6.0f, r.getWidth() - 40.0f, 19.0f }, title, accent);
         // the text runs on a small terminal screen built into the console
         auto glass = Theme::crt (g, r.reduced (6).withTrimmedTop (22).withTrimmedBottom (0));
@@ -165,12 +166,12 @@ public:
           filter (T ("Filter"), Colours::synth, p.apvts, { "fltMode", "cutoff", "reso", "fltEnv", "fltKey", "fltDrive" }),
           amp (T ("Lautstärke-Hüllkurve"), Colours::synth, p.apvts, { "ampA", "ampD", "ampS", "ampR" }, &ampView, 44),
           modEnv (T ("Modulations-Hüllkurve"), Colours::import, p.apvts, { "modA", "modD", "modS", "modR" }, &modView, 44),
-          modTargets (T ("Mod-Hüllkurve & Pitch-Drop"), Colours::import, p.apvts, { "pitchEnv", "fmEnv", "waveEnv", "mixEnv", "dropAmt", "dropTime" }),
+          modTargets (T ("Mod-Hüllkurve steuert"), Colours::import, p.apvts, { "pitchEnv", "fmEnv", "waveEnv", "mixEnv" }),
           lfo (T ("LFO"), Colours::import, p.apvts, { "lfoWave", "lfoRate", "lfoSync", "lfoDiv", "lfoPitch", "lfoFilter", "lfoAmp", "lfoDelay" }),
           voice (T ("Stimme & Spielweise"), Colours::fx, p.apvts, { "synthOn", "voiceMode", "glide", "velSens", "bendRange", "wheelTarget", "wheelAmount", "synthChan", "synthLevel" }),
-          tip (T ("Tipp"), T ("Typ „Wavetable“: „Form/Pos.“ fährt durch die Tabelle, „> Form“ moduliert die Position per Hüllkurve. Warp verbiegt die Phase. Doppelklick setzt Regler zurück; die Gruppe „Schnellzugriff“ enthält die wichtigsten Regler in Achter-Seiten (z. B. für Komplete Kontrol)."), Colours::fx)
+          hit (T ("Anschlag: Pitch-Drop & Clap-Serie"), Colours::import, p.apvts, { "dropAmt", "dropTime", "dropCurve", "burstHits", "burstTime" })
     {
-        for (auto* c : std::initializer_list<juce::Component*> { &oscA, &oscB, &mix, &filter, &amp, &modEnv, &modTargets, &lfo, &voice, &tip })
+        for (auto* c : std::initializer_list<juce::Component*> { &oscA, &oscB, &mix, &filter, &amp, &modEnv, &modTargets, &lfo, &voice, &hit })
             addAndMakeVisible (c);
     }
     void resized() override
@@ -180,13 +181,12 @@ public:
         r.removeFromTop (8);
         RowLayout::layout (r.removeFromTop (rowHHeader - 6), { { &filter, sectionWidth (5, 1) }, { &amp, sectionWidth (4) }, { &modEnv, sectionWidth (4) } });
         r.removeFromTop (8);
-        RowLayout::layout (r.removeFromTop (rowH), { { &modTargets, sectionWidth (6) }, { &lfo, sectionWidth (6, 2) } });
+        RowLayout::layout (r.removeFromTop (rowH), { { &modTargets, sectionWidth (4) }, { &lfo, sectionWidth (6, 2) } });
         r.removeFromTop (8);
-        RowLayout::layout (r.removeFromTop (rowH), { { &voice, sectionWidth (6, 3) }, { &tip, 300 } });
+        RowLayout::layout (r.removeFromTop (rowH), { { &voice, sectionWidth (6, 3) }, { &hit, sectionWidth (5) } });
     }
     OscHeader headA, headB; EnvelopeView ampView, modView;
-    Section oscA, oscB, mix, filter, amp, modEnv, modTargets, lfo, voice;
-    InfoPanel tip;
+    Section oscA, oscB, mix, filter, amp, modEnv, modTargets, lfo, voice, hit;
 };
 
 // =====================================================================================
@@ -469,7 +469,7 @@ public:
     void resized() override
     {
         auto r = getLocalBounds();
-        RowLayout::layout (r.removeFromTop (rowH), { { &chorus, sectionWidth (3) }, { &delay, sectionWidth (4, 1) + 10 }, { &reverb, sectionWidth (3) }, { &master, sectionWidth (2) } });
+        RowLayout::layout (r.removeFromTop (rowH), { { &chorus, sectionWidth (3) }, { &delay, sectionWidth (5, 1) }, { &reverb, sectionWidth (3) }, { &master, sectionWidth (2) } });
         r.removeFromTop (8);
         RowLayout::layout (r.removeFromTop (rowH), { { &sidechain, sectionWidth (4, 3) }, { nullptr, 300 } });
         r.removeFromTop (8);
@@ -543,7 +543,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         auto b = getLocalBounds().toFloat();
-        Theme::metalPanel (g, b, Colours::panel);
+        Theme::metalPanel (g, *this, b, Colours::panel);
         Theme::labelPlate (g, { 14.0f, 6.0f, b.getWidth() - 28.0f, 19.0f }, T ("Charakter-Pad"), Colours::sampler);
         auto glass = Theme::crt (g, b.reduced (8).withTrimmedTop (22));
         pad = glass.reduced (10, 8);
@@ -681,7 +681,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         auto r = presetArea.toFloat();
-        Theme::metalPanel (g, r, Colours::panel, false);
+        Theme::metalPanel (g, *this, r, Colours::panel, false);
         Theme::labelPlate (g, { r.getX() + 16.0f, r.getY() + 6.0f, r.getWidth() - 40.0f, 19.0f }, T ("Bass-Presets"), Colours::sampler);
     }
     void resized() override
@@ -921,8 +921,8 @@ public:
     {
         auto* e = selectedEntry(); if (e == nullptr) return;
         juce::File f (e->path); juce::String err; bool ok = true;
-        if (how == 0) { ok = proc.loadSamplerFile (f, err); if (ok) showPage (2); }
-        else if (how == 1) { ok = proc.loadKickFile (f, err); if (ok) showPage (1); }
+        if (how == 0) { ok = proc.loadSamplerFile (f, err); if (ok) showPage (3); }
+        else if (how == 1) { ok = proc.loadKickFile (f, err); if (ok) showPage (2); }
         else if (onImport) onImport (f);
         if (! ok) juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "CELL", err);
     }
@@ -1040,13 +1040,13 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        Theme::metalPanel (g, topArea.toFloat(), Colours::panel, false);
-        Theme::metalPanel (g, padArea.toFloat(), Colours::panel);
+        Theme::metalPanel (g, *this, topArea.toFloat(), Colours::panel, false);
+        Theme::metalPanel (g, *this, padArea.toFloat(), Colours::panel);
         Theme::labelPlate (g, { padArea.getX() + 14.0f, padArea.getY() + 6.0f, padArea.getWidth() - 28.0f, 19.0f }, T ("Kategorien"), Colours::fx);
-        Theme::metalPanel (g, listArea.toFloat(), Colours::panel);
+        Theme::metalPanel (g, *this, listArea.toFloat(), Colours::panel);
         Theme::labelPlate (g, { listArea.getX() + 14.0f, listArea.getY() + 6.0f, listArea.getWidth() - 200.0f, 19.0f },
                            juce::String ((int) shown.size()) + (shown.size() == 1 ? T (" Sound") : T (" Sounds")), Colours::fx);
-        Theme::metalPanel (g, previewArea.toFloat(), Colours::panel);
+        Theme::metalPanel (g, *this, previewArea.toFloat(), Colours::panel);
         // selected sound, large
         auto info = previewArea.reduced (16, 12).removeFromLeft (290).toFloat();
         auto glass = Theme::crt (g, info);
@@ -1244,7 +1244,7 @@ void SoundMap::mouseDown (const juce::MouseEvent& e)
 void SoundMap::paint (juce::Graphics& g)
 {
     auto b = getLocalBounds().toFloat();
-    Theme::metalPanel (g, b, Colours::panel);
+    Theme::metalPanel (g, *this, b, Colours::panel);
     auto glass = Theme::crt (g, b.reduced (8).withTrimmedTop (22));
     Theme::labelPlate (g, { 14.0f, 6.0f, b.getWidth() - 28.0f, 19.0f }, T ("Sound-Karte"), Colours::import);
     const auto a = plotArea();
@@ -1287,17 +1287,17 @@ void SoundMap::paint (juce::Graphics& g)
 class EchoformEditor::Content : public juce::Component, public juce::DragAndDropContainer
 {
 public:
-    enum Page { pSynth, pBass, pSampler, pImport, pFinder, pFx };
+    enum Page { pLibrary, pSynth, pBass, pSampler, pImport, pFinder, pFx };
     Content (EchoformProcessor& p)
-        : proc (p), synthPage (p), bassPage (p), samplerPage (p), importPage (p),
+        : proc (p), libraryPage (p), synthPage (p), bassPage (p), samplerPage (p), importPage (p),
           finderPage (p, [this] (int i) { showPage (i); }), fxPage (p.apvts),
           keyboard (p),
           scaleOn (p.apvts, *findDef ("scaleOn"), Colours::synth), scaleRoot (p.apvts, *findDef ("scaleRoot"), Colours::synth),
           scaleType (p.apvts, *findDef ("scaleType"), Colours::synth), scaleMode (p.apvts, *findDef ("scaleMode"), Colours::synth)
     {
-        const char* names[] = { "Synth", "Bass-Labor", "Sampler", "Klang-Import", "Sample-Finder", "Effekte" };
-        const juce::Colour cols[] = { Colours::synth, Colours::sampler, Colours::sampler, Colours::import, Colours::fx, Colours::fx };
-        for (int i = 0; i < 6; ++i)
+        const char* names[] = { "Library", "Synth", "Bass-Labor", "Sampler", "Klang-Import", "Sample-Finder", "Effekte" };
+        const juce::Colour cols[] = { Colours::amber, Colours::synth, Colours::sampler, Colours::sampler, Colours::import, Colours::fx, Colours::fx };
+        for (int i = 0; i < juce::numElementsInArray (names); ++i)
         {
             auto* b = tabs.add (new juce::TextButton (T (names[i])));
             b->setRadioGroupId (77);
@@ -1311,7 +1311,7 @@ public:
         powers.add (new ModulePower (p.apvts, "bassOn", Colours::sampler, T ("Bass-Labor")));
         powers.add (new ModulePower (p.apvts, "smpOn", Colours::sampler, T ("Sampler")));
         for (auto* pw : powers) addAndMakeVisible (pw);
-        pages = { &synthPage, &bassPage, &samplerPage, &importPage, &finderPage, &fxPage };
+        pages = { &libraryPage, &synthPage, &bassPage, &samplerPage, &importPage, &finderPage, &fxPage };
         for (auto* pg : pages) addChildComponent (pg);
         importPage.onSentToSampler = [this] { showPage (pSampler); };
         finderPage.onImport = [this] (const juce::File& f) { showPage (pImport); importPage.load (f); };
@@ -1319,13 +1319,12 @@ public:
 
         // ---- header
         title.setText ({}, juce::dontSendNotification);   // the CELL logo is painted in paint()
-        addAndMakeVisible (presetBox);
-        presetBox.setTextWhenNothingSelected ("Preset");
-        presetBox.onChange = [this] { presetChosen(); };
-        rebuildPresetList();
-        prevButton.onClick = [this] { stepPreset (-1); };
-        nextButton.onClick = [this] { stepPreset (1); };
-        saveButton.onClick = [this] { savePreset(); };
+        addAndMakeVisible (presetDisplay);
+        presetDisplay.setTooltip (T ("Geladener Sound. Ein Klick öffnet die Library, der Stern merkt den Sound als Favorit."));
+        presetDisplay.onOpen = [this] { showPage (pLibrary); };
+        prevButton.onClick = [this] { libraryPage.step (-1); };
+        nextButton.onClick = [this] { libraryPage.step (1); };
+        saveButton.onClick = [this] { showPage (pLibrary); libraryPage.openSavePanel(); };
         mutateAmount.setSliderStyle (juce::Slider::LinearHorizontal);
         mutateAmount.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
         mutateAmount.setRange (0.02, 1.0); mutateAmount.setValue (0.25);
@@ -1347,9 +1346,8 @@ public:
             addAndMakeVisible (c);
         keyboard.setAvailableRange (24, 108);
         keyboard.setOctaveForMiddleC (3);   // Cubase/Yamaha convention: C3 = MIDI 60
-        proc.onPresetLoaded = [this] { syncPresetBox(); };
-        showPage (0);
-        syncPresetBox();
+        proc.onPresetLoaded = [this] { libraryPage.syncToProcessor(); presetDisplay.repaint(); };
+        showPage (pSynth);
         keyboard.checkScale();
     }
     ~Content() override { proc.onPresetLoaded = nullptr; }
@@ -1372,55 +1370,10 @@ public:
         repaint();
     }
 
-    void rebuildPresetList()
-    {
-        presetBox.clear (juce::dontSendNotification);
-        const auto& fp = factoryPresets();
-        presetBox.addSectionHeading (T ("Werkspresets"));
-        for (int i = 0; i < (int) fp.size(); ++i) presetBox.addItem (T (fp[(size_t) i].name), i + 1);
-        userFiles = EchoformProcessor::userPresetFolder().findChildFiles (juce::File::findFiles, false, "*.efpreset");
-        userFiles.sort();
-        if (! userFiles.isEmpty())
-        {
-            presetBox.addSectionHeading (T ("Eigene Presets"));
-            for (int i = 0; i < userFiles.size(); ++i) presetBox.addItem (userFiles[i].getFileNameWithoutExtension(), 1000 + i);
-        }
-    }
-    void syncPresetBox() { presetBox.setSelectedId (proc.getCurrentProgram() + 1, juce::dontSendNotification); }
-    void presetChosen()
-    {
-        const int id = presetBox.getSelectedId();
-        if (id <= 0) return;
-        proc.pushUndoSnapshot();
-        if (id >= 1000) proc.loadUserPreset (userFiles[id - 1000]);
-        else proc.setCurrentProgram (id - 1);
-    }
-    void stepPreset (int d)
-    {
-        const int n = presetBox.getNumItems();
-        if (n == 0) return;
-        int idx = presetBox.indexOfItemId (presetBox.getSelectedId());
-        idx = (idx + d + n) % n;
-        presetBox.setSelectedItemIndex (idx, juce::sendNotification);
-    }
-    void savePreset()
-    {
-        chooser = std::make_unique<juce::FileChooser> (T ("Preset speichern"), EchoformProcessor::userPresetFolder().getChildFile ("Mein Klang.efpreset"), "*.efpreset");
-        chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
-            [this] (const juce::FileChooser& fc)
-            {
-                auto f = fc.getResult();
-                if (f == juce::File()) return;
-                proc.saveUserPreset (f.withFileExtension ("efpreset"));
-                rebuildPresetList();
-                const int i = userFiles.indexOf (f.withFileExtension ("efpreset"));
-                if (i >= 0) presetBox.setSelectedId (1000 + i, juce::dontSendNotification);
-            });
-    }
-
     void paint (juce::Graphics& g) override
     {
         // station wall: petrol bulkhead plates with bevels, bolts and a light falling from above
+        Theme::cached (g, *this, getLocalBounds().toFloat(), "wall", [this] (juce::Graphics& g)
         {
             juce::ColourGradient wg (Colours::bg.brighter (0.22f), 0, 56, Colours::wallLo.darker (0.15f), 0, (float) getHeight(), false);
             g.setGradientFill (wg); g.fillAll();
@@ -1464,11 +1417,13 @@ public:
                 juce::ColourGradient st (juce::Colour (0xff10181c).withAlpha (0.10f + rs.nextFloat() * 0.08f), x, y, juce::Colours::transparentBlack, x, y + len, false);
                 g.setGradientFill (st); g.fillRect (x, y, 1.0f + rs.nextFloat() * 2.5f, len);
             }
-        }
+        });
 
         // header console: night-blue strip with 80s tri-stripes in the colour of the open page
-        const juce::Colour cols[] = { Colours::synth, Colours::sampler, Colours::sampler, Colours::import, Colours::fx, Colours::fx };
-        auto hdr = juce::Rectangle<float> (0, 0, (float) getWidth(), 56);
+        const juce::Colour cols[] = { Colours::amber, Colours::synth, Colours::sampler, Colours::sampler, Colours::import, Colours::fx, Colours::fx };
+        const auto hdr = juce::Rectangle<float> (0, 0, (float) getWidth(), 56);
+        Theme::cached (g, *this, hdr.withHeight (58), "header" + juce::String (current), [&] (juce::Graphics& g)
+        {
         juce::ColourGradient hg (Colours::shadow.interpolatedWith (Theme::ambient, 0.35f).brighter (0.1f), 0, 0, Colours::shadow.interpolatedWith (Theme::ambient, 0.2f).darker (0.15f), 0, 50, false);
         g.setGradientFill (hg); g.fillRect (hdr);
         g.setColour (juce::Colours::white.withAlpha (0.12f)); g.fillRect (hdr.withHeight (1.5f));
@@ -1493,6 +1448,7 @@ public:
             g.setColour (Colours::phosphor.withAlpha (0.85f)); g.setFont (juce::FontOptions (9.0f, juce::Font::bold));
             g.drawText (T ("BIO-SYNTH-LABOR"), 20, 40, 130, 10, juce::Justification::left);
         }
+        });
         // little beige monitor with living cells
         {
             auto mon = juce::Rectangle<float> (152, 5, 66, 42);
@@ -1502,7 +1458,7 @@ public:
         }
 
         // keyboard shelf
-        Theme::metalPanel (g, scaleStrip.toFloat().expanded (0, 1), Colours::panel, false);
+        Theme::metalPanel (g, *this, scaleStrip.toFloat().expanded (0, 1), Colours::panel, false);
         g.setColour (Colours::text); g.setFont (juce::FontOptions (11.5f, juce::Font::bold));
         g.drawText (T ("KLAVIATUR"), scaleStrip.getX() + 14, scaleStrip.getY(), 80, scaleStrip.getHeight(), juce::Justification::centredLeft);
         Theme::vents (g, { (float) scaleStrip.getRight() - 200, (float) scaleStrip.getY() + 10, 50.0f, 14.0f }, 7);
@@ -1514,6 +1470,11 @@ public:
     void paintOverChildren (juce::Graphics& g) override
     {
         // one light, one grain, one atmosphere over wall and consoles alike, so the whole scene reads as a single painting
+        Theme::cached (g, *this, getLocalBounds().toFloat(), "room", [this] (juce::Graphics& g) { paintRoomLight (g); });
+    }
+
+    void paintRoomLight (juce::Graphics& g) const
+    {
         const auto b = getLocalBounds().toFloat();
         juce::ColourGradient room (juce::Colour (0xfffff4dc).withAlpha (0.05f), 0.0f, 56.0f, Theme::ambient.darker (0.5f).withAlpha (0.16f), 0.0f, b.getBottom(), false);
         g.setGradientFill (room); g.fillRect (b.withTrimmedTop (56));
@@ -1533,7 +1494,7 @@ public:
         title.setBounds (header.removeFromLeft (170).withTrimmedBottom (12));
         header.removeFromLeft (40);
         prevButton.setBounds (header.removeFromLeft (32)); header.removeFromLeft (4);
-        presetBox.setBounds (header.removeFromLeft (200)); header.removeFromLeft (4);
+        presetDisplay.setBounds (header.removeFromLeft (200)); header.removeFromLeft (4);
         nextButton.setBounds (header.removeFromLeft (32)); header.removeFromLeft (8);
         saveButton.setBounds (header.removeFromLeft (92)); header.removeFromLeft (16);
         mutateAmount.setBounds (header.removeFromLeft (90)); header.removeFromLeft (6);
@@ -1562,7 +1523,7 @@ public:
         for (auto* b : tabs) { b->setBounds (tabRow.removeFromLeft (150)); tabRow.removeFromLeft (6); }
         for (int i = 0; i < powers.size(); ++i)
         {
-            auto tb = tabs[i]->getBounds();
+            auto tb = tabs[pSynth + i]->getBounds();
             powers[i]->setBounds (juce::Rectangle<int> (24, 24).withCentre ({ tb.getRight() - 17, tb.getCentreY() }));
         }
         r = r.reduced (8, 2);
@@ -1586,13 +1547,13 @@ public:
         return ! files.isEmpty();
     }
 
-    SynthPage synthPage; BassPage bassPage; SamplerPage samplerPage; ImportPage importPage; SampleFinderPage finderPage; FxPage fxPage;
+    LibraryPage libraryPage; SynthPage synthPage; BassPage bassPage; SamplerPage samplerPage; ImportPage importPage; SampleFinderPage finderPage; FxPage fxPage;
     std::vector<juce::Component*> pages;
     juce::OwnedArray<juce::TextButton> tabs;
     juce::OwnedArray<ModulePower> powers;
     int current = 0;
     juce::Label title;
-    juce::ComboBox presetBox;
+    PresetDisplay presetDisplay { proc };
     juce::TextButton prevButton { "<" }, nextButton { ">" }, saveButton { T ("Speichern") };
     juce::Slider mutateAmount;
     juce::TextButton mutateButton { T ("Mutieren") }, randomButton { T ("Zufall") }, undoButton { T ("Zurück") };
@@ -1604,8 +1565,6 @@ public:
     ScaleKeyboard keyboard;
     ParamControl scaleOn, scaleRoot, scaleType, scaleMode;
     juce::Rectangle<int> scaleStrip;
-    juce::Array<juce::File> userFiles;
-    std::unique_ptr<juce::FileChooser> chooser;
 };
 
 // =====================================================================================

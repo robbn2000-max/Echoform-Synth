@@ -57,6 +57,7 @@ public:
     void handleMidi (const juce::MidiMessage& m);
     void render (juce::AudioBuffer<float>& buffer, int start, int num);
     void allNotesOff();
+    void killAll() { allNotesOff(); for (auto& v : voices) v.kill(); }     // silent at once (after a fade by the caller)
     // positions (0..1) of active voices, for the UI
     void getPlayPositions (juce::Array<float>& out) const;
 

@@ -202,6 +202,8 @@ void CrtScreen::warp (juce::Rectangle<int> area, float scale)
         }
         const bool animating = anim != Anim::none;
         const juce::uint32 seed = frameNo * 2654435761u;
+        const float lineScale256 = lineScale / 256.0f;
+        for (auto* v : { &rowX0, &rowY0, &rowGain, &rowBorder }) v->resize ((size_t) std::max (1, x1 - x0));
         for (int y = y0; y < y1; ++y)
         {
             const float ny = (y + 0.5f - hh) / hh;
@@ -214,6 +216,41 @@ void CrtScreen::warp (juce::Rectangle<int> area, float scale)
                 rowShift = jitterAmp * (((h >> 8) & 1023) / 511.5f - 1.0f) * ((h & 15) == 0 ? 2.5f : 1.0f);
             }
             auto* d = reinterpret_cast<juce::uint32*> (dst.getLinePointer (y - y0));
+            if (! animating)
+            {
+                // still picture: the whole row's geometry first (vectorised by the compiler), then the pixels
+                const int n = x1 - x0; const float gy = 1.0f / hw, edgeScale = hw * 0.5f / scale;
+                auto* gx = rowX0.data(); auto* gyA = rowY0.data(); auto* gg = rowGain.data(); auto* gb = rowBorder.data();
+                for (int i = 0; i < n; ++i)
+                {
+                    const float nx = ((float) (x0 + i) + 0.5f - hw) * gy, nx2 = nx * nx;
+                    const float sx = nx * rowX, sy = ny * (1.0f + k * nx2);
+                    const float ex = 1.0f - std::abs (sx), ey = 1.0f - std::abs (sy), edge = ex < ey ? ex : ey;
+                    const float b0 = edge * edgeScale, b1 = b0 < 1.0f ? b0 : 1.0f, b2 = b1 > 0.0f ? b1 : 0.0f;
+                    const float r2 = nx2 * 0.8f + ny * ny;
+                    gb[i] = b2; gg[i] = b2 * (1.0f - 0.22f * r2 * r2) * 256.0f;
+                    gx[i] = (sx * hw + hw - 0.5f) * 256.0f; gyA[i] = (sy * hh + hh - 0.5f) * 256.0f;
+                }
+                for (int i = 0; i < n; ++i)
+                {
+                    if (gb[i] <= 0.0f) { d[i] = 0xff07090f; continue; }
+                    const int qx = juce::jlimit (0, (pw - 1) * 256 - 1, (int) gx[i]), qy = juce::jlimit (0, (ph - 1) * 256 - 1, (int) gyA[i]);
+                    const juce::uint32 fx = (juce::uint32) (qx & 255), fy = (juce::uint32) (qy & 255);
+                    const auto* r0 = reinterpret_cast<const juce::uint32*> (src.data + (qy >> 8) * src.lineStride) + (qx >> 8);
+                    const auto* r1 = reinterpret_cast<const juce::uint32*> (reinterpret_cast<const juce::uint8*> (r0) + src.lineStride);
+                    // all four channels at once in one 64-bit word
+                    auto wide = [] (juce::uint32 p) { return ((juce::uint64) (p & 0xff00ff00u) << 24) | (p & 0x00ff00ffu); };
+                    const juce::uint64 mask = 0x00ff00ff00ff00ffull;
+                    const juce::uint64 t = ((wide (r0[0]) * (256 - fx) + wide (r0[1]) * fx) >> 8) & mask, u2 = ((wide (r1[0]) * (256 - fx) + wide (r1[1]) * fx) >> 8) & mask;
+                    juce::uint64 v = ((t * (256 - fy) + u2 * fy) >> 8) & mask;
+                    v = ((v * std::min (254u, (juce::uint32) (gg[i] * lineGain[((int) (gyA[i] * lineScale256)) & 63]))) >> 8) & mask;
+                    juce::uint32 pix = (juce::uint32) (v & 0x00ff00ffu) | ((juce::uint32) (v >> 24) & 0x0000ff00u);
+                    if (gb[i] < 1.0f) { const juce::uint32 bg = (juce::uint32) ((1.0f - gb[i]) * 15.0f); pix += (bg / 2 << 16) + ((bg / 2 + 1) << 8) + bg; }
+                    else pix += 0x100;
+                    d[i] = 0xff000000u | pix;
+                }
+                continue;
+            }
             for (int x = x0; x < x1; ++x)
             {
                 const float nx = (x + 0.5f - hw) / hw;

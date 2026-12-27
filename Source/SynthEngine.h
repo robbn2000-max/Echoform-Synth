@@ -44,8 +44,44 @@ private:
     float lfoPhase = 0, lfoValue = 0, lfoSh = 0, lfoTime = 0;
     float driftValue = 0, driftTarget = 0;
     float dropT = 0;                         // time since the note started (pitch drop)
+    int burstGap = 1, burstLen = 0; bool burstNew = true;   // fixed at the note start, a series cannot restart in a held note
+    int burstPos = 0;                        // samples since the note started (hit series)
     int ctrlCounter = 0;
     float incA = 0, incB = 0, incSub = 0;
+    // control-rate values live across render calls and glide to their next value sample by sample:
+    // a block boundary or a MIDI event in the middle of a note must not leave a mark in the sound
+    struct Ramp
+    {
+        float v = 0, inc = 0;
+        void to (float target, int steps, bool snap) { if (snap) { v = target; inc = 0; } else inc = (target - v) / (float) steps; }
+        inline float next() { const float x = v; v += inc; return x; }
+    };
+    // FM, warping and drive create partials far above the audible range. Those stages run at four times the rate
+    // and are filtered before they come back down, otherwise the surplus folds into the sound as inharmonic grit.
+    struct Decimator
+    {
+        static constexpr int taps = 64;
+        float hist[2 * taps] {}; int pos = 0;
+        void clear() { std::fill (std::begin (hist), std::end (hist), 0.0f); pos = 0; }
+        inline void push (float x) { hist[pos] = hist[pos + taps] = x; if (++pos == taps) pos = 0; }
+        float read() const;
+    };
+    // Knob values themselves glide for a few milliseconds, so that automation, MIDI controllers and the wheel do
+    // not step from block to block. At a note start they are exact, a static sound is not changed.
+    struct Soft
+    {
+        float a = 0, v = 0;                  // two stages: neither the value nor its slope jumps
+        float to (float target, float coef, bool snap) { if (snap) a = v = target; else { a += (target - a) * coef; v += (a - v) * coef; } return v; }
+    };
+    Soft kWaveA, kWaveB, kFm, kMix, kVib, kWheel, kBend, kFineA, kFineB, kWarpA, kWarpB, kNoiseA, kNoiseB, kSub, kDrive, kCut, kReso, kFltEnv, kTrem, kFade, kDetune, kVel;
+    Ramp waveBR, warpAR, warpBR, noiseAR, noiseBR, subR, driveR;
+    Decimator decL, decR;
+    int over = 1;                            // 1 or 4, decided when a note starts
+    Ramp waveR, mixR, fmR, tremR, velR;
+    float uRatio[maxUnison] {}; float detuneShown = -1; int unisonShown = 0;
+    bool fresh = true;                       // no control tick since the voice started from silence
+    float lfoSmooth = 0;
+    float dcL = 0, dcR = 0;                  // DC blocker (FM and asymmetric tables carry an offset)
     Adsr amp, mod;
     Svf f1, f2, f1R, f2R;
     FastRandom rng;
@@ -62,6 +98,7 @@ public:
     void handleMidi (const juce::MidiMessage& m);
     void render (juce::AudioBuffer<float>& buffer, int start, int num);
     void allNotesOff();
+    void killAll() { allNotesOff(); for (auto& v : voices) v.kill(); }     // silent at once (after a fade by the caller)
     ModState mod;
     int activeVoiceCount() const;
 
@@ -74,6 +111,7 @@ private:
     void noteOff (int note);
     SynthVoice* findVoiceFor (int note);
 
+    ChannelGate gate;
     SynthParams params;
     SynthVoice voices[maxVoices];
     std::vector<int> heldNotes;

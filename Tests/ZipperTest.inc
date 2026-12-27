@@ -16,12 +16,15 @@ static ZipStat zipRender (Context c, const juce::String& id, bool ramp, float fr
     const int blocks = (int) (2.0 * kSr / kBlock);
     juce::AudioBuffer<float> b (2, kBlock); juce::MidiBuffer m;
     std::vector<float> out; out.reserve ((size_t) (blocks * kBlock));
+    // another key (ECHOFORM_ZIPNOTE) tells real steps from a waveform that happens to lie in step with the blocks
+    const int forced = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_ZIPNOTE", "0").getIntValue();
+    const int note = forced > 0 ? forced : (c.events.empty() ? 48 : c.events[0].second.getNoteNumber());
     for (int k = 0; k < blocks; ++k)
     {
         const float t = juce::jlimit (0.0f, 1.0f, (float) (k * kBlock / kSr - 0.3) / 1.5f);
         prm->setValueNotifyingHost (ramp ? from + (to - from) * t : 0.5f * (from + to));
         m.clear(); b.clear();
-        if (k == 0) m.addEvent (juce::MidiMessage::noteOn (1, c.events.empty() ? 48 : c.events[0].second.getNoteNumber(), 0.8f), 0);
+        if (k == 0) m.addEvent (juce::MidiMessage::noteOn (1, note, 0.8f), 0);
         p.processBlock (b, m);
         for (int i = 0; i < kBlock; ++i) out.push_back (b.getSample (0, i));
     }

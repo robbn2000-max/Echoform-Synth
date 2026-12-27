@@ -1,4 +1,5 @@
 #pragma once
+#include <vector>
 #include <juce_gui_basics/juce_gui_basics.h>
 
 namespace ef
@@ -75,6 +76,7 @@ private:
     juce::Component& stage;
     juce::Image cache;      // stage pixels (physical resolution)
     juce::Image out;        // warped pixels
+    std::vector<float> rowX0, rowY0, rowGain, rowBorder;   // geometry of one row
     float cacheScale = 0;
     bool forwarding = false;
 };
