@@ -5,7 +5,11 @@
 // (in einer DAW = Knackser/Aussetzer). Treibt den Prozessor direkt mit zufälligen Noten und
 // Parametersprüngen und ordnet jede Spitze den Parametern zu, die kurz davor geändert wurden.
 #include <ctime>
+#if JUCE_WINDOWS
+static double spikeCpu() { return juce::Time::getMillisecondCounterHiRes() * 0.001; }      // no thread clock here
+#else
 static double spikeCpu() { timespec ts {}; clock_gettime (CLOCK_THREAD_CPUTIME_ID, &ts); return ts.tv_sec + ts.tv_nsec * 1.0e-9; }
+#endif
 
 static void spikeTest()
 {
