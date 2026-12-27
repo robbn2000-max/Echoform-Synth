@@ -10,7 +10,7 @@ CrtScreen::CrtScreen (juce::Component& s) : stage (s)
     setMouseClickGrabsKeyboardFocus (false);     // clicks give focus to the control underneath, not to the glass
 }
 
-void CrtScreen::resized() { cache = {}; out = {}; repaint(); }
+void CrtScreen::resized() { cache = {}; out = {}; stageHeld = false; repaint(); }
 
 juce::Point<float> CrtScreen::toStage (juce::Point<float> q) const
 {
@@ -88,7 +88,9 @@ void CrtScreen::paint (juce::Graphics& g)
             }
         }
         const auto need = juce::Rectangle<float>::leftTopRightBottom (minX, minY, maxX, maxY);
-        renderStage (fresh ? getLocalBounds() : need.getSmallestIntegerContainer().expanded (2), scale);
+        // while the picture tears or opens, the page underneath stands still: it is painted once per animation
+        if (fresh || ! stageHeld) renderStage (fresh || anim != Anim::none ? getLocalBounds() : need.getSmallestIntegerContainer().expanded (2), scale);
+        stageHeld = anim != Anim::none;
     }
 
     // 2. warp: every display pixel samples the stage through the tube curve
@@ -205,15 +207,15 @@ void CrtScreen::paint (juce::Graphics& g)
 }
 
 // ----------------------------------------------------------------- animations
-void CrtScreen::playPowerOn()       { anim = Anim::powerOn; animStart = juce::Time::getMillisecondCounterHiRes(); animT = 0; startTimerHz (60); repaint(); }
-void CrtScreen::playChannelSwitch() { if (anim == Anim::powerOn) return; anim = Anim::channel; animStart = juce::Time::getMillisecondCounterHiRes(); animT = 0; startTimerHz (60); repaint(); }
+void CrtScreen::playPowerOn()       { stageHeld = false; anim = Anim::powerOn; animStart = juce::Time::getMillisecondCounterHiRes(); animT = 0; startTimerHz (60); repaint(); }
+void CrtScreen::playChannelSwitch() { if (anim == Anim::powerOn) return; stageHeld = false; anim = Anim::channel; animStart = juce::Time::getMillisecondCounterHiRes(); animT = 0; startTimerHz (60); repaint(); }
 
 void CrtScreen::timerCallback()
 {
     const double len = anim == Anim::powerOn ? 750.0 : 260.0;
     animT = (float) juce::jlimit (0.0, 1.0, (juce::Time::getMillisecondCounterHiRes() - animStart) / len);
     ++frameNo;
-    if (animT >= 1.0f) { anim = Anim::none; stopTimer(); }
+    if (animT >= 1.0f) { anim = Anim::none; stageHeld = false; stopTimer(); }
     repaint();
 }
 

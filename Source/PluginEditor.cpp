@@ -56,7 +56,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         auto r = getLocalBounds().toFloat();
-        Theme::metalPanel (g, r, Colours::panel);
+        Theme::metalPanel (g, *this, r, Colours::panel);
         Theme::labelPlate (g, { 16.0f, 6.0f, r.getWidth() - 40.0f, 19.0f }, title, accent);
         // the text runs on a small terminal screen built into the console
         auto glass = Theme::crt (g, r.reduced (6).withTrimmedTop (22).withTrimmedBottom (0));
@@ -543,7 +543,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         auto b = getLocalBounds().toFloat();
-        Theme::metalPanel (g, b, Colours::panel);
+        Theme::metalPanel (g, *this, b, Colours::panel);
         Theme::labelPlate (g, { 14.0f, 6.0f, b.getWidth() - 28.0f, 19.0f }, T ("Charakter-Pad"), Colours::sampler);
         auto glass = Theme::crt (g, b.reduced (8).withTrimmedTop (22));
         pad = glass.reduced (10, 8);
@@ -670,7 +670,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         auto r = presetArea.toFloat();
-        Theme::metalPanel (g, r, Colours::panel, false);
+        Theme::metalPanel (g, *this, r, Colours::panel, false);
         Theme::labelPlate (g, { r.getX() + 16.0f, r.getY() + 6.0f, r.getWidth() - 40.0f, 19.0f }, T ("Bass-Presets"), Colours::sampler);
     }
     void resized() override
@@ -1029,13 +1029,13 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        Theme::metalPanel (g, topArea.toFloat(), Colours::panel, false);
-        Theme::metalPanel (g, padArea.toFloat(), Colours::panel);
+        Theme::metalPanel (g, *this, topArea.toFloat(), Colours::panel, false);
+        Theme::metalPanel (g, *this, padArea.toFloat(), Colours::panel);
         Theme::labelPlate (g, { padArea.getX() + 14.0f, padArea.getY() + 6.0f, padArea.getWidth() - 28.0f, 19.0f }, T ("Kategorien"), Colours::fx);
-        Theme::metalPanel (g, listArea.toFloat(), Colours::panel);
+        Theme::metalPanel (g, *this, listArea.toFloat(), Colours::panel);
         Theme::labelPlate (g, { listArea.getX() + 14.0f, listArea.getY() + 6.0f, listArea.getWidth() - 200.0f, 19.0f },
                            juce::String ((int) shown.size()) + (shown.size() == 1 ? T (" Sound") : T (" Sounds")), Colours::fx);
-        Theme::metalPanel (g, previewArea.toFloat(), Colours::panel);
+        Theme::metalPanel (g, *this, previewArea.toFloat(), Colours::panel);
         // selected sound, large
         auto info = previewArea.reduced (16, 12).removeFromLeft (290).toFloat();
         auto glass = Theme::crt (g, info);
@@ -1233,7 +1233,7 @@ void SoundMap::mouseDown (const juce::MouseEvent& e)
 void SoundMap::paint (juce::Graphics& g)
 {
     auto b = getLocalBounds().toFloat();
-    Theme::metalPanel (g, b, Colours::panel);
+    Theme::metalPanel (g, *this, b, Colours::panel);
     auto glass = Theme::crt (g, b.reduced (8).withTrimmedTop (22));
     Theme::labelPlate (g, { 14.0f, 6.0f, b.getWidth() - 28.0f, 19.0f }, T ("Sound-Karte"), Colours::import);
     const auto a = plotArea();
@@ -1362,6 +1362,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         // station wall: petrol bulkhead plates with bevels, bolts and a light falling from above
+        Theme::cached (g, *this, getLocalBounds().toFloat(), "wall", [this] (juce::Graphics& g)
         {
             juce::ColourGradient wg (Colours::bg.brighter (0.22f), 0, 56, Colours::wallLo.darker (0.15f), 0, (float) getHeight(), false);
             g.setGradientFill (wg); g.fillAll();
@@ -1405,11 +1406,13 @@ public:
                 juce::ColourGradient st (juce::Colour (0xff10181c).withAlpha (0.10f + rs.nextFloat() * 0.08f), x, y, juce::Colours::transparentBlack, x, y + len, false);
                 g.setGradientFill (st); g.fillRect (x, y, 1.0f + rs.nextFloat() * 2.5f, len);
             }
-        }
+        });
 
         // header console: night-blue strip with 80s tri-stripes in the colour of the open page
         const juce::Colour cols[] = { Colours::amber, Colours::synth, Colours::sampler, Colours::sampler, Colours::import, Colours::fx, Colours::fx };
-        auto hdr = juce::Rectangle<float> (0, 0, (float) getWidth(), 56);
+        const auto hdr = juce::Rectangle<float> (0, 0, (float) getWidth(), 56);
+        Theme::cached (g, *this, hdr.withHeight (58), "header" + juce::String (current), [&] (juce::Graphics& g)
+        {
         juce::ColourGradient hg (Colours::shadow.interpolatedWith (Theme::ambient, 0.35f).brighter (0.1f), 0, 0, Colours::shadow.interpolatedWith (Theme::ambient, 0.2f).darker (0.15f), 0, 50, false);
         g.setGradientFill (hg); g.fillRect (hdr);
         g.setColour (juce::Colours::white.withAlpha (0.12f)); g.fillRect (hdr.withHeight (1.5f));
@@ -1434,6 +1437,7 @@ public:
             g.setColour (Colours::phosphor.withAlpha (0.85f)); g.setFont (juce::FontOptions (9.0f, juce::Font::bold));
             g.drawText (T ("BIO-SYNTH-LABOR"), 20, 40, 130, 10, juce::Justification::left);
         }
+        });
         // little beige monitor with living cells
         {
             auto mon = juce::Rectangle<float> (152, 5, 66, 42);
@@ -1443,7 +1447,7 @@ public:
         }
 
         // keyboard shelf
-        Theme::metalPanel (g, scaleStrip.toFloat().expanded (0, 1), Colours::panel, false);
+        Theme::metalPanel (g, *this, scaleStrip.toFloat().expanded (0, 1), Colours::panel, false);
         g.setColour (Colours::text); g.setFont (juce::FontOptions (11.5f, juce::Font::bold));
         g.drawText (T ("KLAVIATUR"), scaleStrip.getX() + 14, scaleStrip.getY(), 80, scaleStrip.getHeight(), juce::Justification::centredLeft);
         Theme::vents (g, { (float) scaleStrip.getRight() - 200, (float) scaleStrip.getY() + 10, 50.0f, 14.0f }, 7);
@@ -1455,6 +1459,11 @@ public:
     void paintOverChildren (juce::Graphics& g) override
     {
         // one light, one grain, one atmosphere over wall and consoles alike, so the whole scene reads as a single painting
+        Theme::cached (g, *this, getLocalBounds().toFloat(), "room", [this] (juce::Graphics& g) { paintRoomLight (g); });
+    }
+
+    void paintRoomLight (juce::Graphics& g) const
+    {
         const auto b = getLocalBounds().toFloat();
         juce::ColourGradient room (juce::Colour (0xfffff4dc).withAlpha (0.05f), 0.0f, 56.0f, Theme::ambient.darker (0.5f).withAlpha (0.16f), 0.0f, b.getBottom(), false);
         g.setGradientFill (room); g.fillRect (b.withTrimmedTop (56));

@@ -1,4 +1,5 @@
 #include "UiComponents.h"
+#include <map>
 #include "Wavetable.h"
 #include "BinaryData.h"
 
@@ -220,6 +221,55 @@ void metalPanel (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour base,
         rivet (g, { r.getX() + d, r.getBottom() - d }, 3.0f);
         rivet (g, { r.getRight() - d, r.getBottom() - d }, 3.0f);
     }
+}
+
+// Static scenery (wall, console faces, dust, room light) is painted once per size and then copied.
+// The picture lies exactly on device pixels, so a copy looks the same as the painting itself.
+void cached (juce::Graphics& g, const juce::Component& owner, juce::Rectangle<float> area, const juce::String& what, const std::function<void (juce::Graphics&)>& painter)
+{
+    struct Entry { juce::Image im; juce::uint32 used; };
+    static std::map<juce::String, Entry> store;
+    static size_t bytes = 0; static juce::uint32 clock = 0;
+    constexpr size_t limit = 96u << 20;
+
+    const float s = g.getInternalContext().getPhysicalPixelScaleFactor();
+    const auto* top = owner.getTopLevelComponent();
+    const auto p0 = top->getLocalPoint (&owner, area.getPosition());
+    const float own = (top->getLocalPoint (&owner, area.getPosition().translated (100.0f, 0)).x - p0.x) / 100.0f;
+    if (s < 0.25f || s > 4.0f || own <= 0 || area.isEmpty()) { painter (g); return; }
+    const float toDevice = s / own;
+    auto part = [] (float v) { const float f = std::round ((v - std::floor (v)) * 32.0f) / 32.0f; return f >= 1.0f ? 0.0f : f; };
+    const float fx = part (p0.x * toDevice), fy = part (p0.y * toDevice);
+    const int w = (int) std::ceil (area.getWidth() * s + fx) + 1, h = (int) std::ceil (area.getHeight() * s + fy) + 1;
+    const auto key = what + "/" + juce::String (w) + "x" + juce::String (h) + "/" + juce::String (s, 4) + "/" + juce::String (fx, 3) + "," + juce::String (fy, 3)
+                   + "/" + juce::String (area.getX(), 1) + "," + juce::String (area.getY(), 1) + "," + juce::String (area.getWidth(), 1) + "," + juce::String (area.getHeight(), 1);
+    auto it = store.find (key);
+    if (it == store.end())
+    {
+        juce::Image im (juce::Image::ARGB, w, h, true, juce::SoftwareImageType());
+        {
+            juce::Graphics ig (im);
+            ig.addTransform (juce::AffineTransform::translation (-area.getX(), -area.getY()).scaled (s).translated (fx, fy));
+            painter (ig);
+        }
+        const size_t size = (size_t) w * (size_t) h * 4;
+        while (! store.empty() && bytes + size > limit)
+        {
+            auto old = store.begin(); for (auto i = store.begin(); i != store.end(); ++i) if (i->second.used < old->second.used) old = i;
+            bytes -= (size_t) old->second.im.getWidth() * (size_t) old->second.im.getHeight() * 4; store.erase (old);
+        }
+        bytes += size;
+        it = store.emplace (key, Entry { im, 0 }).first;
+    }
+    it->second.used = ++clock;
+    juce::Graphics::ScopedSaveState ss (g);
+    g.setOpacity (1.0f);
+    g.drawImageTransformed (it->second.im, juce::AffineTransform::translation (-fx, -fy).scaled (1.0f / s).translated (area.getX(), area.getY()));
+}
+
+void metalPanel (juce::Graphics& g, const juce::Component& owner, juce::Rectangle<float> r, juce::Colour base, bool screws)
+{
+    cached (g, owner, r.expanded (9.0f), "panel" + base.toString() + (screws ? "s" : ""), [&] (juce::Graphics& ig) { metalPanel (ig, r, base, screws); });
 }
 
 // printed title band: navy plate with a lamp, followed by 80s racing stripes
@@ -713,7 +763,7 @@ Section::Section (const juce::String& t, juce::Colour a, juce::AudioProcessorVal
 void Section::paint (juce::Graphics& g)
 {
     auto r = getLocalBounds().toFloat();
-    Theme::metalPanel (g, r, Colours::panel);
+    Theme::metalPanel (g, *this, r, Colours::panel);
     Theme::labelPlate (g, { 16.0f, 6.0f, r.getWidth() - 40.0f, 19.0f }, title, accent);
     if (r.getWidth() > 220) Theme::vents (g, { r.getRight() - 46.0f, 9.0f, 24.0f, 12.0f }, 4);
 }

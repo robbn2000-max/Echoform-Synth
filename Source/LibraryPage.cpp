@@ -539,7 +539,7 @@ public:
     {
         g.fillAll (juce::Colour (0xff0c1024).withAlpha (0.55f));
         const auto b = box().toFloat();
-        Theme::metalPanel (g, b, Colours::panel);
+        Theme::metalPanel (g, *this, b, Colours::panel);
         Theme::labelPlate (g, { b.getX() + 16, b.getY() + 7, b.getWidth() - 40, 19 }, T ("Eigenen Sound speichern"), Colours::import);
         g.setColour (Colours::text); g.setFont (Theme::browser (14.0f, true));
         g.drawText (T ("Genres (mehrere möglich)"), box().getX() + 22, box().getY() + 126, 300, 18, juce::Justification::centredLeft);
@@ -939,14 +939,14 @@ void LibraryPage::selectedRowsChanged (int row)
 // ---------------- layout
 void LibraryPage::paint (juce::Graphics& g)
 {
-    Theme::metalPanel (g, topArea.toFloat(), Colours::panel, false);
-    Theme::metalPanel (g, worldArea.toFloat(), Colours::panelLo, false);
-    Theme::metalPanel (g, drawerArea.toFloat(), Colours::panel, false);
-    Theme::metalPanel (g, listArea.toFloat(), Colours::panel, false);
+    Theme::metalPanel (g, *this, topArea.toFloat(), Colours::panel, false);
+    Theme::metalPanel (g, *this, worldArea.toFloat(), Colours::panelLo, false);
+    Theme::metalPanel (g, *this, drawerArea.toFloat(), Colours::panel, false);
+    Theme::metalPanel (g, *this, listArea.toFloat(), Colours::panel, false);
     const int n = juce::roundToInt (countShown);
     Theme::labelPlate (g, { listArea.getX() + 14.0f, listArea.getY() + 7.0f, listArea.getWidth() - 28.0f, 19.0f }, juce::String (n) + (n == 1 ? T (" Sound") : T (" Sounds")),
                        filter.category.isEmpty() ? Colours::synth : categoryColour (filter.category));
-    Theme::metalPanel (g, monitorArea.toFloat(), Colours::panel, false);
+    Theme::metalPanel (g, *this, monitorArea.toFloat(), Colours::panel, false);
     if (shown.empty())
     {
         g.setColour (Colours::text.withAlpha (0.7f)); g.setFont (Theme::browser (17.0f));
