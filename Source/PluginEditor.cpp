@@ -53,7 +53,7 @@ constexpr int rowH = 122, rowHHeader = 172;
 class InfoPanel : public juce::Component
 {
 public:
-    InfoPanel (juce::String t, juce::String b, juce::Colour a) : title (t), body (b), accent (a) {}
+    InfoPanel (juce::String t, juce::String b, juce::Colour a, float size = 12.5f) : title (t), body (b), accent (a), textSize (size) {}
     void paint (juce::Graphics& g) override
     {
         auto r = getLocalBounds().toFloat();
@@ -61,11 +61,11 @@ public:
         Theme::labelPlate (g, { 16.0f, 6.0f, r.getWidth() - 40.0f, 19.0f }, title, accent);
         // the text runs on a small terminal screen built into the console
         auto glass = Theme::crt (g, r.reduced (6).withTrimmedTop (22).withTrimmedBottom (0));
-        g.setColour (juce::Colour (0xffd9f3ee)); g.setFont (juce::FontOptions (12.5f));
-        g.drawFittedText (body, glass.toNearestInt().reduced (9, 6), juce::Justification::topLeft, 14, 1.0f);
+        g.setColour (juce::Colour (0xffd9f3ee)); g.setFont (juce::FontOptions (textSize));
+        g.drawFittedText (body, glass.toNearestInt().reduced (9, 6), juce::Justification::topLeft, 24, 1.0f);
         Theme::crtOverlay (g, glass);
     }
-    juce::String title, body; juce::Colour accent;
+    juce::String title, body; juce::Colour accent; float textSize;
 };
 
 class LevelMeter : public juce::Component
@@ -657,7 +657,7 @@ public:
           reverb (T ("Hall"), Colours::fx, s, { "reverbMix", "reverbSize", "reverbDamp" }),
           master (T ("Ausgang"), Colours::fx, s, { "fxWidth", "master" }),
           sidechain (T ("Sidechain / Ducking"), Colours::import, s, { "scSource", "scTarget", "scAmount", "scThreshold", "scAttack", "scRelease", "scChan" }),
-          cubase (T ("CELL in Cubase"), T ("• Sounds im Cubase-Browser: Mit der Taste unten erscheint die ganze Library in „Preset laden“ und in der MediaBay, sortiert nach Kategorie, Stil und Charakter.\n• Sidechain: Im Plug-in-Fenster oben die Sidechain-Taste drücken und die Kick-Spur als Quelle wählen. CELL hört dann von selbst darauf; Stärke und Ziel stellst du hier ein.\n• Sidechain per MIDI: Quelle „MIDI-Trigger“ wählen und eine MIDI-Spur auf den Trigger-Kanal (Standard 16) legen. Die Noten ducken, ohne zu klingen.\n• Einzelausgänge: Im VST-Instrumente-Rack „Synth“, „Sampler“, „Bass“ und „Kick“ aktivieren. Jeder Teil bekommt einen eigenen Mixerkanal, trocken und gleich laut.\n• Zwei MIDI-Spuren auf eine Instanz: Synth, Sampler und Bass-Labor auf verschiedene MIDI-Kanäle legen.\n• Delay, LFO und Wobble folgen dem Projekttempo, der Wobble auch der Taktposition.\n• Projekte und .vstpreset-Dateien enthalten auch geladene Samples."), Colours::fx)
+          cubase (T ("CELL in Cubase"), T ("• Sounds im Cubase-Browser: Mit der Taste unten erscheint die ganze Library in „Preset laden“ und in der MediaBay, sortiert nach Kategorie, Stil und Charakter.\n• Sidechain: Im Plug-in-Fenster oben die Sidechain-Taste drücken und die Kick-Spur als Quelle wählen. CELL hört dann von selbst darauf; Stärke und Ziel stellst du hier ein.\n• Sidechain per MIDI: Quelle „MIDI-Trigger“ wählen und eine MIDI-Spur auf den Trigger-Kanal (Standard 16) legen. Die Noten ducken, ohne zu klingen.\n• Einzelausgänge: Im VST-Instrumente-Rack „Synth“, „Sampler“, „Bass“ und „Kick“ aktivieren. Jeder Teil bekommt einen eigenen Mixerkanal, trocken und gleich laut.\n• Zwei MIDI-Spuren auf eine Instanz: Synth, Sampler und Bass-Labor auf verschiedene MIDI-Kanäle legen.\n• Delay, LFO und Wobble folgen dem Projekttempo, der Wobble auch der Taktposition.\n• Projekte und .vstpreset-Dateien enthalten auch geladene Samples."), Colours::fx, 15.0f)
     {
         for (auto* c : std::initializer_list<juce::Component*> { &chorus, &delay, &reverb, &master, &sidechain, &cubase, &monitor, &toBrowser }) addAndMakeVisible (c);
         toBrowser.setButtonText (HostPresets::installed() ? T ("Sounds im Cubase-Browser aktualisieren") : T ("Alle Sounds in den Cubase-Browser legen"));
