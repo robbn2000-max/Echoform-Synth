@@ -6,7 +6,7 @@ void BassVoice::start (int n, float vel, float fromPitch, const BassParams& p, u
 {
     note = n; velocity = vel; held = true; sustained = false;
     targetPitch = (float) n; currentPitch = fromPitch < 0 ? (float) n : fromPitch;
-    if (! active) { for (auto& x : ph) x = 0; subPh = 0; fl.reset(); fr.reset(); rng.seed (seed); }
+    if (! active) { for (auto& x : ph) x = 0; subPh = 0; fl.reset(); fr.reset(); rng.seed (seed); distPrevL = distPrevR = 0; }
     // randomise reese phases a little for a fresh beat pattern per note
     for (int i = 0; i < 4; ++i) ph[i] = rng.next01();
     t = 0; kickT = 0; kickPh = 0; kickPos = 0; smpPos = 0;
@@ -17,17 +17,38 @@ void BassVoice::start (int n, float vel, float fromPitch, const BassParams& p, u
     active = true;
 }
 
-static inline float distortRaw (float x, int type, float drive, float& hold, int& count)
+// Hard clip and wavefolder have sharp corners that fold back into the audio band. Both are evaluated with first-order
+// antiderivative anti-aliasing: the mean of the curve between this and the previous input instead of one point on it.
+static inline float clipF (float u) { const float a = std::abs (u); return a <= 1.0f ? 0.5f * u * u : a - 0.5f; }   // integral of clamp(u,-1,1)
+static inline float foldTri (float u) { float w = std::fmod (u + 1.0f, 4.0f); if (w < 0) w += 4.0f; return 1.0f - std::abs (w - 2.0f); }
+static inline float foldF (float u)                                                                                   // integral of foldTri
+{
+    float w = std::fmod (u + 1.0f, 4.0f); if (w < 0) w += 4.0f;
+    return w <= 2.0f ? 0.5f * w * w - w : 3.0f * w - 0.5f * w * w - 4.0f;
+}
+template <typename Fn, typename AntiFn>
+static inline float adaa (float u, float& prev, Fn fn, AntiFn anti)
+{
+    const float du = u - prev;
+    const float y = std::abs (du) > 1.0e-3f ? (anti (u) - anti (prev)) / du : fn (0.5f * (u + prev));
+    prev = u;
+    return y;
+}
+
+static inline float distortRaw (float x, int type, float drive, float& hold, int& count, float& prev)
 {
     switch (type)
     {
-        case 0: { const float g = 1.0f + drive * 9.0f; return fastTanh (x * g) / fastTanh (std::min (g, 3.0f)); }
-        case 1: { const float g = 1.0f + drive * 14.0f; return std::clamp (x * g, -1.0f, 1.0f) * 0.85f; }
+        case 0: { const float g = 1.0f + drive * 9.0f; prev = x * g; return fastTanh (x * g) / fastTanh (std::min (g, 3.0f)); }
+        case 1:
+        {
+            const float g = 1.0f + drive * 14.0f;
+            return adaa (x * g, prev, [] (float u) { return std::clamp (u, -1.0f, 1.0f); }, clipF) * 0.85f;
+        }
         case 2:
         {
-            float y = x * (1.0f + drive * 6.0f);
-            for (int k = 0; k < 4 && std::abs (y) > 1.0f; ++k) y = y > 1.0f ? 2.0f - y : -2.0f - y;
-            return y * 0.9f;
+            const float g = 1.0f + drive * 6.0f;
+            return adaa (x * g, prev, foldTri, foldF) * 0.9f;
         }
         default:
         {
@@ -40,10 +61,10 @@ static inline float distortRaw (float x, int type, float drive, float& hold, int
 }
 
 // fades the drive in over the first 5 % so turning it up from zero never jumps in level
-static inline float distort (float x, int type, float drive, float& hold, int& count)
+static inline float distort (float x, int type, float drive, float& hold, int& count, float& prev)
 {
-    if (drive <= 0.0005f) { count = 0; return x; }
-    const float y = distortRaw (x, type, drive, hold, count);
+    if (drive <= 0.0005f) { count = 0; prev = 0.0f; return x; }
+    const float y = distortRaw (x, type, drive, hold, count, prev);
     return drive >= 0.05f ? y : x + (y - x) * (drive / 0.05f);
 }
 
@@ -177,8 +198,8 @@ void BassVoice::render (float* outL, float* outR, int n, const BassParams& p, co
         float lp, bp, hp;
         fl.process (L, lp, bp, hp); L = lp;
         fr.process (R, lp, bp, hp); R = lp;
-        L = distort (L, p.distType, drive, crushHold, crushCount);
-        R = p.distType == 3 ? L : distort (R, p.distType, drive, crushHold, crushCount);
+        L = distort (L, p.distType, drive, crushHold, crushCount, distPrevL);
+        R = p.distType == 3 ? L : distort (R, p.distType, drive, crushHold, crushCount, distPrevR);
 
         // sub layer: clean, mono, after the drive
         if (p.subOn)

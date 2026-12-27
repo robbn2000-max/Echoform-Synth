@@ -35,6 +35,7 @@ private:
     double ph[4] {}, subPh = 0, kickPh = 0, kickPos = 0, layerPh = 0, smpPos = 0;
     int t = 0, kickT = 0, delaySamples = 0;
     float movePh = 0, crushHold = 0; int crushCount = 0;
+    float distPrevL = 0, distPrevR = 0;      // last shaper input per side (antiderivative anti-aliasing)
     Adsr amp;
     Svf fl, fr;
     FastRandom rng;
