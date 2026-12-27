@@ -495,6 +495,10 @@ struct Soak
 
         while (elapsedMin() < minutes)
         {
+          // a real host drains the Objective-C autorelease pool after every event; without this, everything the
+          // plug-in window releases (views, layers, backing images) would pile up on macOS and look like a leak
+          JUCE_AUTORELEASEPOOL
+          {
             pump (100);
             const double m = elapsedMin();
             auto& pick = *inst[(size_t) (rnd() * (float) inst.size()) % inst.size()];
@@ -534,6 +538,7 @@ struct Soak
                 if (inst[victim] == nullptr) { inst.erase (inst.begin() + (long) victim); }
                 ++churns; nextChurn = m + 8 + rnd() * 6;
             }
+          }
         }
 
         report (elapsedMin());
@@ -582,9 +587,18 @@ struct Soak
     }
 };
 
+#if JUCE_LINUX
+ #include <dlfcn.h>
+static int ignoreXErrors (void*, void*) { return 0; }   // headless X servers without a window manager lack some atoms
+#endif
+
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
+   #if JUCE_LINUX
+    if (auto* x = dlopen ("libX11.so.6", RTLD_NOW | RTLD_GLOBAL))
+        if (auto* fn = reinterpret_cast<void* (*) (int (*) (void*, void*))> (dlsym (x, "XSetErrorHandler"))) fn (ignoreXErrors);
+   #endif
     juce::StringArray args; for (int i = 1; i < argc; ++i) args.add (juce::String::fromUTF8 (argv[i]));
     if (args.isEmpty()) { std::printf ("Aufruf: CellSoak <CELL.vst3> [--minutes N] [--instances N] [--out DIR] [--no-editor] [--seed N]\n"); return 2; }
     auto opt = [&] (const char* name, const juce::String& def) { const int k = args.indexOf (name); return k >= 0 && k + 1 < args.size() ? args[k + 1] : def; };

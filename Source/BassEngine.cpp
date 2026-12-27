@@ -325,7 +325,7 @@ void BassEngine::render (juce::AudioBuffer<float>& buffer, int start, int num)
                       bassSample.get(), &mod);
             any = true;
         }
-    if (! any) { compEnv = 0; return; }
+    if (! any && std::abs (dcYL) + std::abs (dcYR) < 1.0e-6f) { compEnv = 0; dcYL = dcYR = dcXL = dcXR = 0; return; }
     // bus: mono low end + glue compressor ("Druck")
     {
         auto* bl = scratch.getWritePointer (0); auto* br = scratch.getWritePointer (1);
@@ -364,11 +364,15 @@ void BassEngine::render (juce::AudioBuffer<float>& buffer, int start, int num)
     }
     auto* l = buffer.getWritePointer (0, start);
     auto* r = buffer.getNumChannels() > 1 ? buffer.getWritePointer (1, start) : l;
+    const float dcR = 1.0f - kTwoPi * 5.0f / (float) sr;    // 5 Hz DC blocker on the bass body (asymmetric drive, detuned saws)
     for (int i = 0; i < num; ++i)
     {
         const float g = gain.getNextValue(), kg = kickGain.getNextValue();
-        l[i] += scratch.getSample (0, i) * g + scratch.getSample (2, i) * kg;
-        r[i] += scratch.getSample (1, i) * g + scratch.getSample (3, i) * kg;
+        const float xl = scratch.getSample (0, i), xr = scratch.getSample (1, i);
+        dcYL = xl - dcXL + dcR * dcYL; dcXL = xl;
+        dcYR = xr - dcXR + dcR * dcYR; dcXR = xr;
+        l[i] += dcYL * g + scratch.getSample (2, i) * kg;
+        r[i] += dcYR * g + scratch.getSample (3, i) * kg;
     }
 }
 

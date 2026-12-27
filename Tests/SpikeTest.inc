@@ -186,7 +186,7 @@ static void presetAudit (const juce::File& dir)
                 const float hp = x - prevX; const float hp2 = hp - prevHp; prevX = x; prevHp = hp;
                 if (i < hold) { hfE += hp2 * hp2; totE += x * x; }
             }
-            r.dc = std::max (r.dc, std::abs (dc / hold));
+            if (ni == notes.size() - 1) r.dc = std::abs (dc / hold);   // low notes leave part of a period in the window
             // momentary loudness (ITU BS.1770 K-weighting, 400 ms windows), loudest window counts
             {
                 struct Bq { double b0, b1, b2, a1, a2, z1 = 0, z2 = 0; double run (double x) { const double y = b0 * x + z1; z1 = b1 * x - a1 * y + z2; z2 = b2 * x - a2 * y; return y; } };
@@ -205,7 +205,7 @@ static void presetAudit (const juce::File& dir)
             // clicks: biggest sample step in the first 3 ms and around note-off vs the typical step of the held part
             auto stepMax = [&] (int a, int b2) { double mx = 0; for (int i = std::max (1, a); i < b2; ++i) mx = std::max (mx, (double) std::abs (L[i] - L[i - 1])); return mx; };
             // note-off click: biggest step right after release vs the steps just before it
-            const double before = stepMax (hold - (int) (0.02 * sr), hold) + 1e-6;
+            const double before = stepMax ((int) (0.3 * sr), hold) + 1e-6;   // biggest step anywhere in the held part
             r.clickOff = std::max (r.clickOff, stepMax (hold, hold + (int) (0.01 * sr)) / before);
             // note-on click: a jump at sample 0..2 that is large compared with the loudest later step
             r.clickOn = std::max (r.clickOn, stepMax (1, 3) / (stepMax (3, hold) + 1e-6));
@@ -238,7 +238,7 @@ static void presetAudit (const juce::File& dir)
         if (r.clipped > 0) warn.add ("Clipper");
         if (r.dc > 0.01) warn.add ("DC");
         if (r.clickOn > 1.5) warn.add ("Knacks-An");
-        if (r.clickOff > 2.0) warn.add ("Knacks-Aus");
+        if (r.clickOff > 1.2) warn.add ("Knacks-Aus");
         if (r.tail > -70) warn.add ("klingt-weiter");
         std::printf ("  %-28s %6.1f %6.2f %5d %6.4f %7.1f %8.1f %8.1f %6.1f %s\n", r.name.toRawUTF8(), r.lufs, r.peak, r.clipped, r.dc, r.clickOn, r.clickOff, r.tail, r.hf,
                      warn.joinIntoString (",").toRawUTF8());
