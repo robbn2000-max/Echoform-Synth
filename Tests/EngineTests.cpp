@@ -463,6 +463,7 @@ static void snapshots (const juce::File& dir)
 #include "PackTest.inc"
 #include "LibraryCheck.inc"
 #include "LibraryQa.inc"
+#include "BankBuilder.inc"
 
 static void testKeyMapping()
 {
@@ -708,6 +709,7 @@ static void testCrtMouse()
 int main()
 {
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_LIBCHECK", {}); d.isNotEmpty()) { libcheck::run (juce::File (d)); return 0; }
+    if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_BANK", {}); d.isNotEmpty()) { bank::build (juce::File (d)); return 0; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_LIBQA", {}); d.isNotEmpty()) { libqa::run (juce::File (d)); return 0; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_LIBALIAS", {}); d.isNotEmpty()) { libqa::runAlias (juce::File (d)); return 0; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_LIBCPU", {}); d.isNotEmpty()) { libqa::runCpu (juce::File (d)); return 0; }

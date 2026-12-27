@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Judges the measurements of ECHOFORM_LIBQA (Tests/LibraryQa.inc): one line per objection.
 
-    python3 tools/library/check_library.py <EchoformTests> <factory.json | preset folder> [work dir]
+    python3 tools/library/check_library.py <EchoformTests> <factory.json | preset folder> [work dir] [--judge-only] [--drop]
+--judge-only reads the measurements already in the work dir. --drop removes every sound with an objection from factory.json.
 Exit code 1 when a sound has an objection. Writes findings.tsv into the work dir.
 """
-import collections, os, subprocess, sys
+import collections, json, os, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 
 DRUM = {'Kick', 'Snare', 'Clap', 'Hi-Hat', 'Becken', 'Percussion'}
@@ -57,7 +58,7 @@ def read(path):
     return rows
 
 def main():
-    exe, src = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]); work = sys.argv[3] if len(sys.argv) > 3 else '/tmp/cell-library-qa'
+    exe, src = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]); work = sys.argv[3] if len(sys.argv) > 3 and not sys.argv[3].startswith('--') else '/tmp/cell-library-qa'
     os.makedirs(work, exist_ok=True); n = os.cpu_count()
     if '--judge-only' not in sys.argv:
         def run(i):
@@ -70,6 +71,12 @@ def main():
     open(f'{work}/findings.tsv', 'w', encoding='utf-8').write('\n'.join(out) + '\n')
     bad = len({x.split(chr(9))[0] for x in out})
     print(f"{len(rows)} sounds played, {bad} with objections: " + ', '.join(f'{k} {v}' for k, v in kinds.most_common()))
+    if out and '--drop' in sys.argv and src.endswith('.json'):
+        d = json.load(open(src, encoding='utf-8')); gone = {(x.split('\t')[2], x.split('\t')[1]) for x in out}
+        d['presets'] = [p for p in d['presets'] if (p['n'], p['c']) not in gone]
+        with open(src, 'w', encoding='utf-8') as f:       # one sound per line, like make_library.py
+            f.write('{"version":1,"presets":[\n' + ',\n'.join(json.dumps(p, ensure_ascii=False, separators=(',', ':')) for p in d['presets']) + '\n]}\n')
+        print(f"{len(d['presets'])} sounds left in {os.path.basename(src)}")
     return 1 if out else 0
 
 if __name__ == '__main__': sys.exit(main())
