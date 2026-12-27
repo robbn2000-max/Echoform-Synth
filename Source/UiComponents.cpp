@@ -332,6 +332,18 @@ void crtOverlay (juce::Graphics& g, juce::Rectangle<float> glass)
     g.fillPath (refl);
 }
 
+juce::Rectangle<float> crt (juce::Graphics& g, const juce::Component& owner, juce::Rectangle<float> r)
+{
+    cached (g, owner, r.expanded (3.0f), "crt", [r] (juce::Graphics& ig) { crt (ig, r); });
+    const auto bez = r.reduced (1.4f);
+    return bez.reduced (std::min (6.0f, bez.getHeight() * 0.1f)).reduced (2.5f);      // as in crt() above
+}
+
+void crtOverlay (juce::Graphics& g, const juce::Component& owner, juce::Rectangle<float> glass)
+{
+    cached (g, owner, glass, "tube", [glass] (juce::Graphics& ig) { crtOverlay (ig, glass); });
+}
+
 void glowPath (juce::Graphics& g, const juce::Path& p, juce::Colour c, float w)
 {
     g.setColour (c.withAlpha (0.12f)); g.strokePath (p, juce::PathStrokeType (w * 4.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));

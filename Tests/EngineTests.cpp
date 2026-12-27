@@ -764,10 +764,11 @@ static void uiIdleTest()
             juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
         }
     };
-    for (auto* tab : { "Synth", "Bass-Labor", "Sampler", "Klang-Import", "Sample-Finder", "Effekte" })
+    for (auto* tab : { "Library", "Synth", "Bass-Labor", "Sampler", "Klang-Import", "Sample-Finder", "Effekte" })
     {
         if (auto* bt = findButton (*ed, juce::String::fromUTF8 (tab))) bt->triggerClick();
-        pump (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_UIWAIT", "1.2").getDoubleValue(), false);
+        // the scenes of the library come to rest a few seconds after the last movement
+        pump (juce::String (tab) == "Library" ? 11.0 : juce::SystemStats::getEnvironmentVariable ("ECHOFORM_UIWAIT", "1.2").getDoubleValue(), false);
         for (bool play : { false, true })
         {
             crt->stats = {};

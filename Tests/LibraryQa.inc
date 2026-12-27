@@ -65,6 +65,7 @@ static void run (const juce::File& src)
         auto put = [] (const char* key, double v) { std::cout << "\t" << key << "=" << juce::String (v, 1); };
 
         put ("note", k);
+        if (p.getParamValue ("smpOn") > 0.5f) { put ("smp", 1); if (p.getParamValue ("smpLoop") > 0.5f && p.getParamValue ("smpMode") < 0.5f) put ("rec", 1); }
         // 1. held for eight seconds, then released
         {
             auto a = playNotes (p, { { k, 0.8f, 0.0, 8.0 } }, 13.0, sr);

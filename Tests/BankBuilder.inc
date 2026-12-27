@@ -37,6 +37,23 @@ static Steady steadiest (const juce::AudioBuffer<float>& a, double sr, double se
     return s;
 }
 
+// A key must sound at once: silence before the first sound is cut off, or in a loop moved behind the end, so the bar keeps its length.
+static void dropLeadIn (juce::AudioBuffer<float>& b, double sr, bool loop)
+{
+    const int hop = std::max (1, (int) (sr * 0.005)), n = b.getNumSamples();
+    const float gate = b.getMagnitude (0, n) * 0.02f;
+    int at = 0; while (at + hop < n && b.getMagnitude (at, hop) < gate) at += hop;
+    at = std::max (0, at - hop);
+    if (at < (int) (sr * 0.015)) return;
+    juce::AudioBuffer<float> x (b.getNumChannels(), loop ? n : n - at);
+    for (int ch = 0; ch < b.getNumChannels(); ++ch)
+    {
+        x.copyFrom (ch, 0, b, ch, at, n - at);
+        if (loop) x.copyFrom (ch, n - at, b, ch, 0, at);
+    }
+    b = x;
+}
+
 static int nearestTo (int target, int pitchClass)
 {
     int n = target - 6; while (((n % 12) + 12) % 12 != pitchClass) ++n;
@@ -62,7 +79,7 @@ static void build (const juce::File& plan)
         meta.classics = juce::StringArray::fromTokens (c[6], "|", ""); meta.tags = juce::StringArray::fromTokens (c[7], " ", "");
         const int pc = c[8].getIntValue(); const float loud = c[9].getFloatValue(), peak = c[10].getFloatValue();
         EchoformProcessor p; p.setNonRealtime (true); p.setPlayConfigDetails (0, 2, sr, 512); p.prepareToPlay (sr, 512);
-        juce::String err; int score = -1;
+        juce::String err; int score = -1; double recorded = 0;
         for (auto* id : { "reverbMix", "delayMix", "chorusMix" }) p.setParamValue (id, 0);
         const char* level = "synthLevel";
         if (mode == "synth")
@@ -92,13 +109,16 @@ static void build (const juce::File& plan)
                 for (int ch = 0; ch < b.getNumChannels(); ++ch) x.copyFrom (ch, 0, b, ch, s.from, s.len);
                 b = x;
             }
+            else dropLeadIn (b, rd->sampleRate, mode == "phrase");
+            recorded = b.getNumSamples() / rd->sampleRate;
+            if (const float top = b.getMagnitude (0, b.getNumSamples()); top > 0) b.applyGain (0.9f / top);     // quiet recordings use the full range
             p.setParamValue ("smpRoot", 60); p.setParamValue ("smpFine", 0);
             p.loadSamplerBuffer (b, rd->sampleRate, meta.name, {});
             p.setParamValue ("smpOn", 1); p.setParamValue ("synthOn", 0); p.setParamValue ("bassOn", 0);
             level = "smpLevel";
             // a phrase or chord is mapped by the key it is written in, a single note by its measured pitch
             int root = (int) p.getParamValue ("smpRoot");
-            if (pc >= 0 && (mode == "phrase" || root % 12 != pc)) { root = nearestTo (60, pc); p.setParamValue ("smpFine", 0); }
+            if (pc >= 0 && (mode != "shot" || root % 12 != pc)) { root = nearestTo (60, pc); p.setParamValue ("smpFine", 0); }
             p.setParamValue ("smpRoot", (float) root); meta.note = root;
             p.setParamValue ("smpStart", 0); p.setParamValue ("smpEnd", 1); p.setParamValue ("smpS", 1);
             if (mode == "phrase") { p.setParamValue ("smpLoop", 1); p.setParamValue ("smpLoopStart", 0); p.setParamValue ("smpLoopEnd", 1); p.setParamValue ("smpA", 0.003f); p.setParamValue ("smpR", 0.35f); meta.hold = 4.0f; }
@@ -114,7 +134,7 @@ static void build (const juce::File& plan)
         libcheck::Measure m {};
         for (int k = 0; k < 3; ++k)
         {
-            m = libcheck::measure (p, meta.note, meta.hold, sr);
+            m = libcheck::measure (p, meta.note, mode == "phrase" ? (float) recorded : meta.hold, sr);     // a phrase may have its loudest moment late
             if (! m.finite || k == 2) break;
             const float g = std::min (loud - m.loud, peak - std::max (m.peak, m.holdPeak));
             p.setParamValue (level, juce::jlimit (-40.0f, mode == "synth" ? 18.0f : 6.0f, p.getParamValue (level) + g));
