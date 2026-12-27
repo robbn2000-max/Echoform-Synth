@@ -168,7 +168,7 @@ public:
           modEnv (T ("Modulations-Hüllkurve"), Colours::import, p.apvts, { "modA", "modD", "modS", "modR" }, &modView, 44),
           modTargets (T ("Mod-Hüllkurve steuert"), Colours::import, p.apvts, { "pitchEnv", "fmEnv", "waveEnv", "mixEnv" }),
           lfo (T ("LFO"), Colours::import, p.apvts, { "lfoWave", "lfoRate", "lfoSync", "lfoDiv", "lfoPitch", "lfoFilter", "lfoAmp", "lfoDelay" }),
-          voice (T ("Stimme & Spielweise"), Colours::fx, p.apvts, { "synthOn", "voiceMode", "glide", "velSens", "bendRange", "wheelTarget", "wheelAmount", "synthChan", "synthLevel" }),
+          voice (T ("Stimme & Spielweise"), Colours::fx, p.apvts, { "voiceMode", "glide", "velSens", "bendRange", "wheelTarget", "wheelAmount", "synthChan", "synthLevel" }),
           hit (T ("Anschlag: Pitch-Drop & Clap-Serie"), Colours::import, p.apvts, { "dropAmt", "dropTime", "dropCurve", "burstHits", "burstTime" })
     {
         for (auto* c : std::initializer_list<juce::Component*> { &oscA, &oscB, &mix, &filter, &amp, &modEnv, &modTargets, &lfo, &voice, &hit })
@@ -195,7 +195,7 @@ class SamplerPage : public juce::Component
 public:
     SamplerPage (EchoformProcessor& p)
         : proc (p), wave (Colours::sampler),
-          play (T ("Wiedergabe"), Colours::sampler, p.apvts, { "smpOn", "smpMode", "smpRoot", "smpTune", "smpFine", "smpKeytrack", "smpReverse", "smpLoop" }),
+          play (T ("Wiedergabe"), Colours::sampler, p.apvts, { "smpMode", "smpRoot", "smpTune", "smpFine", "smpKeytrack", "smpReverse", "smpLoop" }),
           env (T ("Hüllkurve"), Colours::sampler, p.apvts, { "smpA", "smpD", "smpS", "smpR", "smpVel" }),
           grain (T ("Granular (Modus Granular)"), Colours::import, p.apvts, { "grainSize", "grainDensity", "grainPos", "grainScan", "grainSpray", "grainPitch", "grainWidth" }),
           mangle (T ("Verfremdung"), Colours::sampler, p.apvts, { "smpCrush", "smpDownsample", "smpDrive", "smpFltMode", "smpCutoff", "smpReso" }),
@@ -248,9 +248,10 @@ public:
     {
         auto r = getLocalBounds();
         auto top = r.removeFromTop (230);
-        loadButton.setBounds (top.removeFromRight (150).removeFromTop (40));
-        top.removeFromRight (8);
         wave.setBounds (top);
+        // the load button sits inside the display, bottom right (marker handles live along the top edge, the caption bottom left)
+        loadButton.setBounds (top.getRight() - 162, top.getBottom() - 46, 150, 34);
+        loadButton.toFront (false);
         r.removeFromTop (8);
         RowLayout::layout (r.removeFromTop (rowH), { { &play, sectionWidth (7, 1) }, { &env, sectionWidth (5) } });
         r.removeFromTop (8);
@@ -617,7 +618,7 @@ class BassPage : public juce::Component
 public:
     BassPage (EchoformProcessor& p)
         : proc (p),
-          bassSec (T ("Bass"), Colours::sampler, p.apvts, { "bassOn", "bassMode", "bassOct", "bassShape", "bassMono", "bassGlide", "bassGlideMode", "bassBend" }),
+          bassSec (T ("Bass"), Colours::sampler, p.apvts, { "bassMode", "bassOct", "bassShape", "bassMono", "bassGlide", "bassGlideMode", "bassBend" }),
           drop (T ("808-Pitch-Drop"), Colours::sampler, p.apvts, { "bassDrop", "bassDropTime" }),
           env (T ("Hüllkurve"), Colours::sampler, p.apvts, { "bassA", "bassDecay", "bassS", "bassR" }),
           reese (T ("Reese"), Colours::import, p.apvts, { "reeseDetune", "reeseWidth", "reeseMove" }),

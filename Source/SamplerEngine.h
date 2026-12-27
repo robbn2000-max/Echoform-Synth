@@ -39,6 +39,7 @@ private:
     bool active = false, finished = false;
     float velocity = 1, holdL = 0, holdR = 0, fadeOut = 1;
     int holdCounter = 0, untilNextGrain = 0;
+    float crushSm = -1.0f;
     Adsr amp;
     Svf fl, fr;
     FastRandom rng;
