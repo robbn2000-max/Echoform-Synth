@@ -105,6 +105,7 @@ struct Instance
     std::atomic<double> loadSum { 0 }, loadMax { 0 }, peakMax { 0 };
     std::atomic<int> loadN { 0 };
     std::atomic<int64_t> cpuOverruns { 0 }, cpuShort { 0 }; std::atomic<double> cpuMax { 0 };
+    int64_t notesSinceSound = 0, silentSamples = 0; int silentReports = 0;
     static double threadCpu()
     {
         timespec ts {}; clock_gettime (CLOCK_THREAD_CPUTIME_ID, &ts); return ts.tv_sec + ts.tv_nsec * 1.0e-9;
@@ -246,6 +247,17 @@ struct Instance
             if (bad && nanBlocks++ < 3) log.problem ("Instanz " + juce::String (id) + ": NaN/Inf im Ausgang (" + juce::String (c.sr) + " Hz, Block " + juce::String (n) + ")");
             if (peak > 4.0f && hotBlocks++ < 3) log.problem ("Instanz " + juce::String (id) + ": Pegelexplosion, Spitze " + juce::String (peak, 2));
             if (peak > peakMax.load()) peakMax = peak;
+            // a plug-in that stays silent for minutes while notes keep coming is a finding of its own
+            if (! midiPaused && ! c.offline)
+            {
+                for (const auto m : midi) if (m.getMessage().isNoteOn()) ++notesSinceSound;
+                if (peak > 1.0e-4f) { notesSinceSound = 0; silentSamples = 0; }
+                else if (notesSinceSound > 0 && (silentSamples += n) > (int64_t) (120.0 * c.sr))
+                {
+                    if (silentReports++ < 3) log.problem ("Instanz " + juce::String (id) + ": seit 2 Minuten stumm trotz " + juce::String (notesSinceSound) + " Noten");
+                    silentSamples = 0;
+                }
+            }
             if (measureTail) { tailSq = tailSq.load() + sq; tailN += n; }
 
             // a host's deadline is one hardware buffer even when it splits a block (loop seam, automation point),
@@ -291,12 +303,22 @@ struct Instance
         juce::Array<juce::AudioProcessorParameter*> params;
         // only CELL's own sound parameters: not the MIDI-CC proxies, bypass or program switch the VST3 wrapper adds
         // (bypass would pass the test's sidechain signal straight through and look like a stuck note)
+        // Also left alone: what only routes or silences (MIDI channels, key ranges, module and layer switches, levels,
+        // master). Randomising those kept modules deaf to the test's notes most of the time; the module switches are
+        // exercised separately below, a few seconds off at a time.
+        juce::Array<juce::AudioProcessorParameter*> switches;
         for (auto* q : plugin->getParameters())
         {
             const auto n = q->getName (64);
             if (n.startsWith ("MIDI CC") || n == "Bypass" || n == "Program" || q == plugin->getBypassParameter()) continue;
+            if (n.endsWith (" An")) { switches.add (q); continue; }
+            if (n.contains ("Kanal") || n.contains ("Tastatur") || n.contains ("Pegel") || n.contains (juce::String::fromUTF8 ("Lautstärke"))
+                || n.contains ("Master")) continue;
             params.add (q);
         }
+        // every module on, so every engine hears the notes
+        for (auto* q : switches) { q->beginChangeGesture(); q->setValueNotifyingHost (1.0f); q->endChangeGesture(); }
+        juce::AudioProcessorParameter* switchedOff = nullptr; int64_t switchBackUs = 0;
         struct Ramp { juce::AudioProcessorParameter* p; float from, to; int steps, i; };
         std::vector<Ramp> ramps;
         while (running)
@@ -324,11 +346,24 @@ struct Instance
                 lastJump = p->getParameterIndex(); lastJumpUs = nowUs();
                 p->beginChangeGesture(); p->setValueNotifyingHost (rnd (r)); p->endChangeGesture();
             }
+            // a module switched off for 2-4 s now and then, then back on
+            if (switchedOff == nullptr && ! switches.isEmpty() && rnd (r) < 0.0005f)
+            {
+                switchedOff = switches[(int) (rnd (r) * (float) switches.size()) % switches.size()];
+                switchedOff->beginChangeGesture(); switchedOff->setValueNotifyingHost (0.0f); switchedOff->endChangeGesture();
+                switchBackUs = nowUs() + 2000000 + (int64_t) (rnd (r) * 2000000.0f);
+            }
+            else if (switchedOff != nullptr && nowUs() > switchBackUs)
+            {
+                switchedOff->beginChangeGesture(); switchedOff->setValueNotifyingHost (1.0f); switchedOff->endChangeGesture();
+                switchedOff = nullptr;
+            }
             // transport
             if (rnd (r) < 0.002f) transport.bpm = 60.0 + rnd (r) * 140.0;
             if (rnd (r) < 0.001f) transport.playing = ! transport.playing.load();
         }
         for (auto& rp : ramps) rp.p->endChangeGesture();
+        if (switchedOff != nullptr) switchedOff->setValueNotifyingHost (1.0f);
     }
 };
 
@@ -412,10 +447,15 @@ struct Soak
 
     void stateRoundTrip (Instance& i)
     {
+        // a VST3 host hands parameter changes to the processor with the next audio block, so wait until a few blocks
+        // have run after the last automation step; only then does the plug-in's state contain every change
         i.autoPaused = true; pump (60);
+        for (const auto b0 = i.blocks.load(); i.blocks.load() < b0 + 4;) { pump (10); if (! i.running) break; }
+        const auto beforeGet = texts (*i.plugin);
         juce::MemoryBlock mb;
         i.action = Instance::getState; i.plugin->getStateInformation (mb); i.action = Instance::idle;
         const auto before = texts (*i.plugin);
+        if (before != beforeGet) log.line ("Hinweis: Parameter änderten sich während des Speicherns (Testablauf, kein Befund)");
         i.action = Instance::setState; i.plugin->setStateInformation (mb.getData(), (int) mb.getSize()); i.action = Instance::idle;
         pump (250);
         const auto after = texts (*i.plugin);
@@ -427,7 +467,11 @@ struct Soak
         if (! diffs.isEmpty())
         {
             ++stateFails;
-            if (stateFails <= 5) log.problem ("Speichern/Laden verändert Parameter: " + diffs.joinIntoString (", ").substring (0, 400));
+            if (stateFails <= 5)
+            {
+                log.problem ("Speichern/Laden verändert Parameter: " + diffs.joinIntoString (", ").substring (0, 400));
+                outDir.getChildFile ("zustand-" + juce::String (stateFails) + ".state").replaceWithData (mb.getData(), mb.getSize());
+            }
         }
         i.autoPaused = false;
     }

@@ -91,4 +91,35 @@ static void aliasTest()
         if (caseWorst > worst) { worst = caseWorst; worstName = c.name; }
     }
     std::cout << "  schlechtester Fall: " << worstName << " " << juce::String (worst, 1) << " dB\n";
+
+    // Bass-Labor: body shapes and the four distortions on C1 / C2 / C3 / C4 (Reese is left out: its detuned saws are
+    // meant to sit between the harmonics)
+    std::cout << "[Aliasing] Bass-Labor auf C1 / C2 / C3 / C4\n";
+    const char* dist[] = { "Warm", "Hart", "Fold", "Bitcrush" };
+    std::vector<Case> bass;
+    for (float shape : { 0.0f, 0.5f, 1.0f }) bass.push_back ({ "Form " + juce::String (shape, 1), { { "bassShape", shape }, { "bassDrive", 0.0f } } });
+    for (int t = 0; t < 4; ++t) for (float dr : { 0.4f, 1.0f })
+        bass.push_back ({ juce::String (dist[t]) + " " + juce::String (dr, 1), { { "bassShape", 0.5f }, { "bassDistType", (float) t }, { "bassDrive", dr } } });
+    for (auto& c : bass)
+    {
+        if (only.isNotEmpty() && ! c.name.startsWith (only)) continue;
+        juce::String line = "  " + c.name.paddedRight (' ', 26);
+        double caseWorst = -200;
+        for (int note : { 36, 48, 60, 72 })
+        {
+            EchoformProcessor p;
+            p.setPlayConfigDetails (0, 2, sr, 256); p.prepareToPlay (sr, 256);
+            for (auto& [k, v] : std::vector<std::pair<const char*, float>> { { "synthOn", 0 }, { "bassOn", 1 }, { "bassMode", 1 }, { "bassDrop", 0 }, { "bassS", 1 },
+                     { "bassDecay", 10 }, { "bassCutoff", 20000 }, { "bassReso", 0 }, { "bassFltEnv", 0 }, { "bassGlide", 0 }, { "kickOn", 0 }, { "bassComp", 0 },
+                     { "chorusMix", 0 }, { "delayMix", 0 }, { "reverbMix", 0 }, { "fxWidth", 0 }, { "bLfoAmt", 0 }, { "bsubOn", 0 } })
+                p.setParamValue (k, v);
+            for (auto& [k, v] : c.v) p.setParamValue (k, v);
+            const double r = aliasRatioDb (p, note, sr);
+            line << juce::String (r, 1).paddedLeft (' ', 8);
+            caseWorst = std::max (caseWorst, r);
+        }
+        if (caseWorst > -45) line << "   << hoerbar";
+        else if (caseWorst > -60) line << "   < leicht";
+        std::cout << line << "\n";
+    }
 }
