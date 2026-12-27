@@ -218,6 +218,13 @@ SoundAnalysis analyseSound (const std::vector<float>& x, double sr)
         if (a.pitched)
         {
             float midi = (float) (sumM / sumW);
+            // second pass, tighter: frames from the end of a pitch drop (808s) or a scoop sit a few
+            // cents off and would pull the average; the steady part of the note decides
+            {
+                double w2 = 0, m2 = 0;
+                for (auto& o : frames) { const float mo = midiOf (o.f); if (std::abs (mo - midi) < 0.12f) { w2 += o.w; m2 += o.w * mo; } }
+                if (w2 > 0.3 * sumW) midi = (float) (m2 / w2);
+            }
             const float hz = 440.0f * std::pow (2.0f, (midi - 69.0f) / 12.0f);
             const float fixedHz = correctSubharmonic (x.data(), n, sr, hz);
             if (fixedHz != hz) midi = 69.0f + 12.0f * std::log2 (fixedHz / 440.0f);
