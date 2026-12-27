@@ -99,6 +99,7 @@ void EchoformProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         {
             if (samplePending) { sampler.setSample (pendingSample); samplePending = false; }
             if (kickPending)   { bass.setKickSample (pendingKick); kickPending = false; }
+            if (bassSmpPending) { bass.setBassSample (pendingBassSmp); bassSmpPending = false; }
             if (tablePending)  { audioTable = pendingTable; tablePending = false; }
         }
     }
@@ -118,7 +119,7 @@ void EchoformProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         synth.setParams (sp);
     }
     sampler.setParams (makeSamplerParams (g));
-    bass.setParams (makeBassParams (g));
+    { auto bp = makeBassParams (g); bp.bpm = bpm; bass.setParams (bp); }
     const bool scaleOn = g ("scaleOn") > 0.5f;
     const int scaleRoot = (int) g ("scaleRoot"), scaleType = (int) g ("scaleType"), scaleMode = (int) g ("scaleMode");
 
@@ -515,6 +516,7 @@ bool EchoformProcessor::loadSamplerFile (const juce::File& f, juce::String& erro
     juce::AudioBuffer<float> buf ((int) juce::jlimit (1u, 2u, r->numChannels), len);
     r->read (&buf, 0, len, 0, true, buf.getNumChannels() > 1);
     loadSamplerBuffer (buf, r->sampleRate, f.getFileNameWithoutExtension(), f.getFullPathName());
+    setParamValue ("smpOn", 1.0f);          // a sound put into the sampler on purpose should be heard
     return true;
 }
 
@@ -532,10 +534,10 @@ void EchoformProcessor::timerCallback()
     for (int i = keepAlive.size(); --i >= 0;)
     {
         auto* o = keepAlive.getObjectPointerUnchecked (i);
-        if (o != currentSample.get() && o != kickSample.get() && o->getReferenceCount() == 1)
+        if (o != currentSample.get() && o != kickSample.get() && o != bassSample.get() && o->getReferenceCount() == 1)
         {
             const juce::SpinLock::ScopedLockType l (sampleLock);
-            if ((! samplePending || pendingSample.get() != o) && (! kickPending || pendingKick.get() != o))
+            if ((! samplePending || pendingSample.get() != o) && (! kickPending || pendingKick.get() != o) && (! bassSmpPending || pendingBassSmp.get() != o))
                 keepAlive.remove (i);
         }
     }
@@ -629,6 +631,7 @@ void EchoformProcessor::referenceToSampler()
     juce::AudioBuffer<float> b (1, (int) refMono.size());
     b.copyFrom (0, 0, refMono.data(), (int) refMono.size());
     loadSamplerBuffer (b, refRate, refName, {});
+    setParamValue ("smpOn", 1.0f);
 }
 
 void EchoformProcessor::previewReference()
@@ -674,6 +677,25 @@ bool EchoformProcessor::loadKickFile (const juce::File& f, juce::String& error)
     { const juce::SpinLock::ScopedLockType l (sampleLock); pendingKick = s; kickPending = true; }
     kickSample = s; keepAlive.add (s);
     setParamValue ("kickSource", 1.0f);
+    setParamValue ("bassOn", 1.0f);         // the kick layer lives in the Bass-Labor
+    return true;
+}
+
+bool EchoformProcessor::loadBassSampleFile (const juce::File& f, juce::String& error)
+{
+    std::unique_ptr<juce::AudioFormatReader> r (formatManager.createReaderFor (f));
+    if (r == nullptr) { error = T ("Dateiformat wird nicht unterstützt: ") + f.getFileName(); return false; }
+    const int len = (int) std::min (r->lengthInSamples, (juce::int64) (r->sampleRate * 20.0));
+    juce::AudioBuffer<float> buf ((int) juce::jlimit (1u, 2u, r->numChannels), len);
+    r->read (&buf, 0, len, 0, true, buf.getNumChannels() > 1);
+    auto s = makeSample (buf, r->sampleRate, f.getFileNameWithoutExtension(), f.getFullPathName());
+    auto mono = prepareMono (s->audio, s->sampleRate, 3.0);
+    if (! mono.empty()) { auto a = analyseSound (mono, s->sampleRate); s->pitched = a.pitched; s->detectedRoot = a.pitched ? a.midiNote : 36; }
+    { const juce::SpinLock::ScopedLockType l (sampleLock); pendingBassSmp = s; bassSmpPending = true; }
+    bassSample = s; keepAlive.add (s);
+    setParamValue ("bsmpRoot", (float) s->detectedRoot);
+    setParamValue ("bsmpOn", 1.0f);
+    setParamValue ("bassOn", 1.0f);
     return true;
 }
 
@@ -815,8 +837,10 @@ void EchoformProcessor::getStateInformation (juce::MemoryBlock& destData)
     auto state = apvts.copyState();
     state.removeChild (state.getChildWithName ("SAMPLE"), nullptr);
     state.removeChild (state.getChildWithName ("KICK"), nullptr);
+    state.removeChild (state.getChildWithName ("BASSSMP"), nullptr);
     writeSampleTree (state, "SAMPLE", currentSample.get());
     writeSampleTree (state, "KICK", kickSample.get());
+    writeSampleTree (state, "BASSSMP", bassSample.get());
     state.removeChild (state.getChildWithName ("WAVETABLE"), nullptr);
     if (customTable != nullptr)
     {
@@ -836,9 +860,11 @@ void EchoformProcessor::setStateInformation (const void* data, int sizeInBytes)
     auto tree = juce::ValueTree::fromXml (*xml);
     auto s = tree.getChildWithName ("SAMPLE");
     auto k = tree.getChildWithName ("KICK");
+    auto bsx = tree.getChildWithName ("BASSSMP");
     auto wt = tree.getChildWithName ("WAVETABLE");
     tree.removeChild (s, nullptr);
     tree.removeChild (k, nullptr);
+    tree.removeChild (bsx, nullptr);
     tree.removeChild (wt, nullptr);
     apvts.replaceState (tree);
     // make sure every parameter really takes the stored value (bool/choice parameters holding an
@@ -869,6 +895,11 @@ void EchoformProcessor::setStateInformation (const void* data, int sizeInBytes)
     {
         { const juce::SpinLock::ScopedLockType l (sampleLock); pendingKick = kk; kickPending = true; }
         kickSample = kk; keepAlive.add (kk);
+    }
+    if (auto bb = readSampleTree (bsx))
+    {
+        { const juce::SpinLock::ScopedLockType l (sampleLock); pendingBassSmp = bb; bassSmpPending = true; }
+        bassSample = bb; keepAlive.add (bb);
     }
 }
 

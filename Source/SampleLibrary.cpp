@@ -94,6 +94,7 @@ void SampleLibrary::analyseFile (LibEntry& e, juce::AudioFormatManager& fm)
     std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (juce::File (e.path)));
     if (r == nullptr || r->sampleRate <= 0) return;
     e.duration = (float) (r->lengthInSamples / r->sampleRate);
+    if (unsuitableByDuration (e.duration, e.loop)) { e.excluded = true; return; }
     const int len = (int) std::min<juce::int64> (r->lengthInSamples, (juce::int64) (r->sampleRate * 8.0));
     if (len < 256) return;
     juce::AudioBuffer<float> buf ((int) juce::jlimit (1u, 2u, r->numChannels), len);
@@ -212,12 +213,55 @@ void SampleLibrary::rescan()
     if (! isThreadRunning()) { restart = false; startThread (juce::Thread::Priority::background); }
 }
 
-std::vector<LibEntry> SampleLibrary::snapshot() const { std::lock_guard<std::mutex> l (lock); return entries; }
+std::vector<LibEntry> SampleLibrary::snapshot() const
+{
+    std::lock_guard<std::mutex> l (lock);
+    std::vector<LibEntry> out; out.reserve (entries.size());
+    for (auto& e : entries) if (! e.excluded) out.push_back (e);
+    return out;
+}
+
+// ---- what is not a production sample
+bool SampleLibrary::unsuitableByName (const juce::String& p)
+{
+    static const char* const words[] = {
+        "podcast", "episode", "folge ", "interview", "audiobook", "hoerbuch", "h\xc3\xb6rbuch", "lecture", "vorlesung", "webinar", "meeting",
+        "zoom_", "zoom ", "voice memo", "voicememo", "sprachmemo", "sprachnachricht", "whatsapp", "telegram", "ptt-", "aud-",
+        "free beat", "freebeat", "free_beat", "type beat", "typebeat", "type_beat", "beat tape", "beattape", "instrumental", "(prod", "[prod",
+        "prod.", "prod by", "prod_by", "mixtape", "full song", "full track", "final mix", "mixdown", "master_", "_master", "(master", "mastered",
+        "remix", "radio edit", "extended mix", "original mix", "album", "live at", "live set", "dj set", "dj mix", "playlist", "soundtrack",
+        "karaoke", "acapella full", "/itunes/", "/music/music/", "/podcasts/", "/voice memos/", "/sprachmemos/", "/audiobooks/",
+        "/downloads/youtube", "ytmp3", "y2mate", "youtube", "spotify", "soundcloud" };
+    // files that call themselves loops / one-shots or live in a sample manager are kept unless clearly speech
+    const auto file = p.fromLastOccurrenceOf ("/", false, false);
+    const bool sampleHint = file.contains ("loop") || file.contains ("oneshot") || file.contains ("one shot") || file.contains ("one_shot")
+                         || p.contains ("/splice/") || p.contains ("/samples/");
+    int i = 0;
+    for (auto* w : words)
+    {
+        const bool hard = i++ < 21;           // the first words (speech, recordings) always exclude
+        if ((hard || ! sampleHint) && p.contains (juce::String::fromUTF8 (w))) return true;
+    }
+    // "01 - Artist - Title" style track numbering of ripped albums
+    const auto name = p.fromLastOccurrenceOf ("/", false, false);
+    if (name.length() > 6 && juce::CharacterFunctions::isDigit (name[0]) && juce::CharacterFunctions::isDigit (name[1]) && (name.substring (2, 5) == " - " || name.substring (2, 4) == ". "))
+        return true;
+    return false;
+}
+
+bool SampleLibrary::unsuitableByDuration (float seconds, bool loopHint)
+{
+    // songs, beats and podcasts run for minutes; one-shots and loops (even 32 bars at 70 BPM) stay below that
+    if (seconds > 120.0f) return true;
+    if (seconds > 45.0f && ! loopHint) return true;
+    return false;
+}
 
 juce::String SampleLibrary::statusText() const
 {
-    size_t n; { std::lock_guard<std::mutex> l (lock); n = entries.size(); }
+    size_t n = 0, x = 0; { std::lock_guard<std::mutex> l (lock); for (auto& e : entries) (e.excluded ? x : n)++; }
     juce::String s = juce::String ((int) n) + " Samples";
+    if (x > 0) s << juce::String::fromUTF8 (" · ") << (int) x << juce::String::fromUTF8 (" Songs/Podcasts/Beats aussortiert");
     if (isThreadRunning())
         s << (phase == 1 ? juce::String::fromUTF8 (" · durchsuche Ordner …")
                          : juce::String::fromUTF8 (" · analysiere ") + juce::String (done.load()) + " / " + juce::String (total.load()));
@@ -236,8 +280,10 @@ bool SampleLibrary::skipDirectory (const juce::File& d)
     const auto n = d.getFileName().toLowerCase();
     static const juce::StringArray skip { "windows", "program files", "program files (x86)", "programdata", "$recycle.bin", "system volume information",
         "appdata", "system", "proc", "sys", "dev", "usr", "bin", "sbin", "lib", "etc", "var", "tmp", "private", "cores", "applications",
-        "node_modules", ".git", ".cache", ".trash", "library" };
+        "node_modules", ".git", ".cache", ".trash", "library",
+        "itunes", "podcasts", "voice memos", "sprachmemos", "audiobooks", "apple music", "spotify", "whatsapp", "telegram" };
     if (n.startsWith (".")) return true;
+    if (n == juce::String::fromUTF8 ("h\xc3\xb6rb\xc3\xbccher")) return true;
     if (! skip.contains (n)) return false;
     // keep the audio part of the macOS library
     return true;
@@ -274,7 +320,13 @@ void SampleLibrary::run()
                     const auto key = f.getFullPathName().toStdString();
                     const auto mt = it.getModificationTime().toMilliseconds();
                     auto o = old.find (key);
-                    if (o != old.end() && o->second.modTime == mt) { found.push_back (o->second); continue; }
+                    if (o != old.end() && o->second.modTime == mt)
+                    {
+                        auto e = o->second;     // known file: apply the current filters (older indexes had none)
+                        e.excluded = unsuitableByName (f.getFullPathName().toLowerCase().replaceCharacter ('\\', '/'))
+                                  || (e.analysed && unsuitableByDuration (e.duration, e.loop));
+                        found.push_back (std::move (e)); continue;
+                    }
                     LibEntry e;
                     e.path = f.getFullPathName(); e.name = f.getFileNameWithoutExtension();
                     e.folder = f.getParentDirectory().getFileName(); e.modTime = mt;
@@ -282,6 +334,7 @@ void SampleLibrary::run()
                     const auto lower = (e.folder + " " + e.name).toLowerCase();
                     parseName (e.name, e.bpm, e.key, e.minor, e.loop);
                     if (lower.contains ("loop")) e.loop = true;
+                    e.excluded = unsuitableByName (f.getFullPathName().toLowerCase().replaceCharacter ('\\', '/'));
                     e.category = categoryFromName (e.name.toLowerCase());
                     if (e.category.isEmpty()) e.category = categoryFromName (e.folder.toLowerCase());
                     if (e.loop && e.category == categories()[0]) {}            // a "kick loop" stays kick
@@ -303,7 +356,7 @@ void SampleLibrary::run()
         // ---- phase 2: audio analysis of new files
         phase = 2;
         std::vector<size_t> todo;
-        for (size_t i = 0; i < found.size(); ++i) if (! found[i].analysed) todo.push_back (i);
+        for (size_t i = 0; i < found.size(); ++i) if (! found[i].analysed && ! found[i].excluded) todo.push_back (i);
         total = (int) todo.size();
         int sinceSave = 0;
         for (auto i : todo)
@@ -343,6 +396,7 @@ void SampleLibrary::load()
         e.duration = (float) s->getDoubleAttribute ("d"); e.bpm = (float) s->getDoubleAttribute ("b");
         e.key = s->getIntAttribute ("k", -1); e.minor = s->getBoolAttribute ("m");
         e.brightness = (float) s->getDoubleAttribute ("br");
+        e.excluded = s->getBoolAttribute ("x");
         e.modTime = s->getStringAttribute ("t").getLargeIntValue();
         entries.push_back (std::move (e));
     }
@@ -361,6 +415,7 @@ void SampleLibrary::save() const
         s->setAttribute ("a", e.analysed); s->setAttribute ("f", e.favourite); s->setAttribute ("d", e.duration);
         s->setAttribute ("b", e.bpm); s->setAttribute ("k", e.key); s->setAttribute ("m", e.minor);
         s->setAttribute ("br", e.brightness); s->setAttribute ("t", juce::String (e.modTime));
+        if (e.excluded) s->setAttribute ("x", true);
     }
     root.writeTo (indexFile());
 }

@@ -104,7 +104,7 @@ const std::vector<ParamDef>& paramDefs()
         { "synthChan", "Synth MIDI-Kanal", "Kanal",    "voice", P::Choice, 0, 16, 0, 0, kChan, "", false },
         { "synthLevel","Synth Lautst\xc3\xa4rke", "Pegel", "voice", P::Float, -48, 18, -6, 0, nullptr, "dB", false },
         // ---------------- Sampler
-        { "smpOn",     "Sampler An",       "Sampler","smp", P::Bool, 0, 1, 1, 0, nullptr, "", false },
+        { "smpOn",     "Sampler An",       "Sampler","smp", P::Bool, 0, 1, 0, 0, nullptr, "", false },
         { "smpMode",   "Sampler Modus",    "Modus",    "smp", P::Choice, 0, 1, 0, 0, "Klassisch|Granular", "", false },
         { "smpRoot",   "Sampler Grundton", "Grundton", "smp", P::Int, 0, 127, 60, 0, nullptr, "", false },
         { "smpTune",   "Sampler Transponierung", "Transp.", "smp", P::Int, -24, 24, 0, 0, nullptr, "st", false },
@@ -166,6 +166,26 @@ const std::vector<ParamDef>& paramDefs()
         { "bassKeyLow", "Bass Tastatur von",    "Von",       "bass", P::Int, 0, 127, 0, 0, nullptr, "", false },
         { "bassKeyHigh","Bass Tastatur bis",    "Bis",       "bass", P::Int, 0, 127, 127, 0, nullptr, "", false },
         { "bassLevel",  "Bass Lautst\xc3\xa4rke", "Pegel",  "bass", P::Float, -48, 6, -6, 0, nullptr, "dB", false },
+        // sub layer: clean sine/triangle an octave below, unfiltered and undistorted
+        { "bsubOn",     "Sub-Schicht An",       "Sub",       "bass", P::Bool, 0, 1, 0, 0, nullptr, "", false },
+        { "bsubOct",    "Sub-Schicht Oktave",   "Sub-Okt.",  "bass", P::Int, -2, 0, -1, 0, nullptr, "", false },
+        { "bsubShape",  "Sub-Schicht Form",     "Sub-Form",  "bass", P::Float, 0, 1, 0, 0, nullptr, "", false },
+        { "bsubLevel",  "Sub-Schicht Pegel",    "Sub-Pegel", "bass", P::Float, 0, 1, 0.6f, 0, nullptr, "", false },
+        // sample layer: a bass sample played chromatically, through filter and drive
+        { "bsmpOn",     "Bass-Sample An",       "Sample",    "bass", P::Bool, 0, 1, 0, 0, nullptr, "", false },
+        { "bsmpLevel",  "Bass-Sample Pegel",    "Smp-Pegel", "bass", P::Float, 0, 1, 0.8f, 0, nullptr, "", false },
+        { "bsmpTune",   "Bass-Sample Tuning",   "Smp-Tune",  "bass", P::Int, -24, 24, 0, 0, nullptr, "st", false },
+        { "bsmpRoot",   "Bass-Sample Grundton", "Smp-Root",  "bass", P::Int, 0, 127, 36, 0, nullptr, "", false },
+        { "bsmpStart",  "Bass-Sample Start",    "Smp-Start", "bass", P::Float, 0, 0.5f, 0, 0, nullptr, "", false },
+        // wobble LFO on the bass filter
+        { "bLfoAmt",    "Bass Wobble Menge",    "Wobble",    "bass", P::Float, 0, 1, 0, 0, nullptr, "", false },
+        { "bLfoRate",   "Bass Wobble Rate",     "Wob-Rate",  "bass", P::Float, 0.1f, 20, 2, 2, nullptr, "Hz", false },
+        { "bLfoSync",   "Bass Wobble Tempo-Sync","Wob-Sync", "bass", P::Bool, 0, 1, 1, 0, nullptr, "", false },
+        { "bLfoDiv",    "Bass Wobble Notenwert","Wob-Takt",  "bass", P::Choice, 0, 13, 7, 0, kDivs, "", false },
+        { "bLfoShape",  "Bass Wobble Form",     "Wob-Form",  "bass", P::Choice, 0, 3, 0, 0, "Sinus|Dreieck|S\xc3\xa4ge ab|Rechteck", "", false },
+        // bus: glue compressor and mono low end
+        { "bassComp",   "Bass Druck (Kompressor)", "Druck",  "bass", P::Float, 0, 1, 0, 0, nullptr, "", false },
+        { "bassMonoLo", "Bass Mono unter",      "Mono unter","bass", P::Float, 0, 300, 0, 0, nullptr, "Hz", false },
         { "kickOn",     "Kick An",              "Kick",      "kick", P::Bool, 0, 1, 1, 0, nullptr, "", false },
         { "kickSource", "Kick Quelle",          "Quelle",    "kick", P::Choice, 0, 1, 0, 0, "Synth-Kick|Sample", "", false },
         { "kickTone",   "Kick Grundton",        "Ton",       "kick", P::Float, 30, 120, 50, 0, nullptr, "Hz", false },
@@ -397,6 +417,10 @@ BassParams makeBassParams (const ValueGetter& g)
     p.kickOn = g ("kickOn") > 0.5f; p.kickSource = (int) g ("kickSource"); p.kickTone = g ("kickTone"); p.kickPunch = g ("kickPunch");
     p.kickDecay = g ("kickDecay"); p.kickClick = g ("kickClick"); p.kickTune = (int) g ("kickTune"); p.kickLevel = g ("kickLevel");
     p.offsetMs = g ("bassOffset"); p.duck = g ("kickDuck");
+    p.subOn = g ("bsubOn") > 0.5f; p.subOct = (int) g ("bsubOct"); p.subShape = g ("bsubShape"); p.subLevel = g ("bsubLevel");
+    p.smpOn = g ("bsmpOn") > 0.5f; p.smpLevel = g ("bsmpLevel"); p.smpTune = (int) g ("bsmpTune"); p.smpRoot = (int) g ("bsmpRoot"); p.smpStart = g ("bsmpStart");
+    p.lfoAmt = g ("bLfoAmt"); p.lfoRate = g ("bLfoRate"); p.lfoSync = g ("bLfoSync") > 0.5f; p.lfoDiv = (int) g ("bLfoDiv"); p.lfoShape = (int) g ("bLfoShape");
+    p.comp = g ("bassComp"); p.monoLo = g ("bassMonoLo");
     return p;
 }
 

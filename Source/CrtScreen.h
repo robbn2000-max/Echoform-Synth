@@ -12,7 +12,7 @@ namespace ef
 // Mouse input: the real mouse only ever touches the screen. Every event is mapped through the same curve the
 // picture uses (display point -> stage point) and re-sent to the stage as a separate pointer source, so the
 // control you see under the pointer is exactly the one that reacts.
-class CrtScreen : public juce::Component, public juce::TooltipClient
+class CrtScreen : public juce::Component, public juce::TooltipClient, private juce::Timer
 {
 public:
     explicit CrtScreen (juce::Component& stageToShow);
@@ -39,11 +39,24 @@ public:
 
     float curvature = 0.035f;   // 0 = flat; 0.035 bends the edges by ~3.5 %
 
+    // tube animations: switching the set on (a bright line opens into the picture) and a short
+    // "channel change" roll with noise when the page changes
+    void playPowerOn();
+    void playChannelSwitch();
+    void showAnimationFrame (int kind, float t) { anim = kind == 1 ? Anim::powerOn : (kind == 2 ? Anim::channel : Anim::none); animT = t; ++frameNo; repaint(); }   // tests
+
 private:
     void forward (const juce::MouseEvent&, bool outside = false, bool buttonsReleased = false);
     juce::Component* hovered() const;
     juce::Rectangle<int> displayAreaFor (juce::Rectangle<int> stageArea) const;
     void renderStage (juce::Rectangle<int> stageArea, float scale);
+    void timerCallback() override;
+
+    enum class Anim { none, powerOn, channel };
+    Anim anim = Anim::none;
+    double animStart = 0;
+    float animT = 1;            // 0..1 progress of the running animation
+    juce::uint32 frameNo = 0;
 
     juce::Component& stage;
     juce::Image cache;      // stage pixels (physical resolution)

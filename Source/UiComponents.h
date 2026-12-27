@@ -78,6 +78,29 @@ public:
 };
 
 // A labelled control for one parameter: knob, combo box or toggle
+// rotary knob whose printed scale lights up smoothly on hover and while turning
+class GlowKnob : public juce::Slider, private juce::Timer
+{
+public:
+    GlowKnob() : juce::Slider (juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox) {}
+    void mouseEnter (const juce::MouseEvent& e) override { juce::Slider::mouseEnter (e); kick(); }
+    void mouseExit (const juce::MouseEvent& e) override  { juce::Slider::mouseExit (e); kick(); }
+    void mouseDown (const juce::MouseEvent& e) override  { juce::Slider::mouseDown (e); kick(); }
+    void mouseUp (const juce::MouseEvent& e) override    { juce::Slider::mouseUp (e); kick(); }
+    void valueChanged() override { flash = 1.0f; kick(); }
+    float glow = 0, flash = 0;
+private:
+    void kick() { if (! isTimerRunning()) startTimerHz (60); }
+    void timerCallback() override
+    {
+        const float target = isMouseButtonDown() ? 1.0f : (isMouseOver() ? 0.55f : 0.0f);
+        glow += (target - glow) * 0.2f;
+        flash *= 0.86f;
+        if (std::abs (target - glow) < 0.005f && flash < 0.01f) { glow = target; flash = 0; stopTimer(); }
+        repaint();
+    }
+};
+
 class ParamControl : public juce::Component, public juce::SettableTooltipClient
 {
 public:
@@ -92,7 +115,7 @@ private:
     void updateValueText();
     juce::Colour accent;
     juce::AudioProcessorValueTreeState& state;
-    std::unique_ptr<juce::Slider> slider;
+    std::unique_ptr<GlowKnob> slider;
     std::unique_ptr<juce::ComboBox> combo;
     std::unique_ptr<juce::ToggleButton> toggle;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> sa;
@@ -102,6 +125,26 @@ private:
 };
 
 // A titled panel that auto-lays-out ParamControls in a flow grid
+// power key on a module tab: decides whether the module sounds when a key is played
+class ModulePower : public juce::Component, public juce::SettableTooltipClient, private juce::Timer
+{
+public:
+    ModulePower (juce::AudioProcessorValueTreeState& s, const juce::String& paramId, juce::Colour accent, const juce::String& moduleName);
+    void paint (juce::Graphics& g) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseEnter (const juce::MouseEvent&) override { hover = true; repaint(); }
+    void mouseExit (const juce::MouseEvent&) override { hover = false; repaint(); }
+    bool isOn() const { return on; }
+private:
+    void timerCallback() override;
+    juce::RangedAudioParameter* param = nullptr;
+    std::unique_ptr<juce::ParameterAttachment> attach;
+    juce::Colour accent;
+    juce::String name;
+    bool on = false, hover = false;
+    float glow = 0;                         // animated 0..1
+};
+
 class Section : public juce::Component
 {
 public:

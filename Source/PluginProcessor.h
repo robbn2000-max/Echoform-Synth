@@ -74,6 +74,8 @@ public:
     void previewReference();
     bool previewFile (const juce::File& f);
     bool loadKickFile (const juce::File& f, juce::String& error);
+    bool loadBassSampleFile (const juce::File& f, juce::String& error);   // sample layer of the Bass-Labor (root detected)
+    ef::SampleData::Ptr getBassSample() const { return bassSample; }
     bool loadWavetableFile (const juce::File& f, juce::String& error);
     const ef::Wavetable* tableForIndex (int index) const;   // message thread (UI preview)
     juce::String customWavetableName() const { return customTable != nullptr ? customTable->name : juce::String(); }
@@ -120,6 +122,8 @@ private:
     std::atomic<float> duckDisplay { 0.0f };
     ef::SampleData::Ptr kickSample, pendingKick;
     bool kickPending = false;
+    ef::SampleData::Ptr bassSample, pendingBassSmp;
+    bool bassSmpPending = false;
     ef::Wavetable::Ptr customTable, pendingTable, audioTable;
     bool tablePending = false;
     juce::ReferenceCountedArray<ef::Wavetable> tableKeepAlive;

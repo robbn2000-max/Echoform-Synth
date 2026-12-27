@@ -108,6 +108,11 @@ struct BassParams
     float glide = 0.05f, bendRange = 12; bool mono = true, glideAlways = false; int channel = 0, keyLow = 0, keyHigh = 127; float level = -6;
     bool kickOn = true; int kickSource = 0; float kickTone = 50, kickPunch = 0.6f, kickDecay = 0.35f, kickClick = 0.3f;
     int kickTune = 0; float kickLevel = -3, offsetMs = 0, duck = 0.5f;
+    bool subOn = false; int subOct = -1; float subShape = 0, subLevel = 0.6f;
+    bool smpOn = false; float smpLevel = 0.8f; int smpTune = 0, smpRoot = 36; float smpStart = 0;
+    float lfoAmt = 0, lfoRate = 2; bool lfoSync = true; int lfoDiv = 7, lfoShape = 0;
+    float comp = 0, monoLo = 0;
+    double bpm = 120.0;                     // set by the processor (wobble sync)
 };
 BassParams makeBassParams (const ValueGetter& get);
 

@@ -1,3 +1,4 @@
+#include <set>
 // Checks every automatable parameter through the full plug-in processor (the same path Cubase uses):
 // 1. each parameter (and each option of a choice) audibly changes the output in a context where it should act,
 // 2. extreme settings stay finite and within a sane level,
@@ -43,13 +44,14 @@ struct Context
     bool sample = false;
     bool sidechainAudio = false;
     bool kickSample = false;
+    bool bassSample = false;
 };
 
 static Render render (const Context& c)
 {
     EchoformProcessor p;
     if (c.sample) { auto s = testSample(); p.loadSamplerBuffer (s, kSr, "Sweep", {}); }   // loading sets root/fine, so values come after
-    if (c.kickSample)
+    if (c.kickSample || c.bassSample)
     {
         static const juce::File wav = []
         {
@@ -59,7 +61,17 @@ static Render render (const Context& c)
             writeWavStereo (f, k, 48000);
             return f;
         }();
-        juce::String err; p.loadKickFile (wav, err);
+        juce::String err;
+        if (c.kickSample) p.loadKickFile (wav, err);
+        if (c.bassSample)
+        {
+            static const juce::File bwav = []
+            {
+                auto f = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("cell-sweep-bass.wav");
+                auto s = testSample(); writeWavStereo (f, s, kSr); return f;
+            }();
+            p.loadBassSampleFile (bwav, err);
+        }
     }
     for (auto& [k, v] : c.values) p.setParamValue (k, v);
     p.setPlayConfigDetails (0, 2, kSr, kBlock);
@@ -241,6 +253,14 @@ static Context contextFor (const juce::String& id)
     if (id == "bassS") with ({ { "bassDecay", 0.2f } });
     if (g == "kick" && id != "kickOn") with ({ { "kickOn", 1 } });
     if (id == "kickSource") c.kickSample = true;
+    // Bass-Labor layers, wobble, bus
+    if (id.startsWith ("bsub") && id != "bsubOn") with ({ { "bsubOn", 1 } });
+    if (id.startsWith ("bsmp")) { c.bassSample = true; if (id != "bsmpOn") with ({ { "bsmpOn", 1 } }); else with ({ { "bsmpOn", 0 } }); }
+    if (id.startsWith ("bLfo") && id != "bLfoAmt") with ({ { "bLfoAmt", 0.8f }, { "bassCutoff", 3000 } });
+    if (id == "bLfoRate") with ({ { "bLfoSync", 0 } });
+    if (id == "bLfoDiv") with ({ { "bLfoSync", 1 } });
+    if (id == "bLfoShape") with ({ { "bLfoSync", 1 }, { "bLfoDiv", 4 }, { "bLfoAmt", 1.0f }, { "bassMode", 2 }, { "bassCutoff", 5000 } });
+    if (id == "bassMonoLo") with ({ { "bassMode", 2 }, { "reeseWidth", 1 } });
     if (id == "smpR") c.events = noteScenario (60, 0.8f, 0.0, 0.2);
     if (id == "drift") { c.events = noteScenario (60, 0.8f, 0.0, 3.9); c.seconds = 4.0; with ({ { "oscMix", 0 }, { "ampS", 1 } }); }
     // sidechain
@@ -317,6 +337,8 @@ static void testEveryParam()
     using namespace sweep;
     std::cout << "[Regler] jeder Parameter im kompletten Plug-in\n";
     juce::ScopedJuceInitialiser_GUI init;
+    { std::set<juce::String> ids; juce::StringArray dup; for (auto& d : paramDefs()) if (! ids.insert (d.id).second) dup.add (d.id);
+      CHECK (dup.isEmpty(), "Parameter-IDs eindeutig" + (dup.isEmpty() ? juce::String() : ": doppelt " + dup.joinIntoString (", "))); }
 
     // noise floor: same settings rendered twice (drift / noise / random grains are not seeded identically)
     float floor = 0;
