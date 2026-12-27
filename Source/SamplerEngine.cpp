@@ -22,6 +22,7 @@ void SamplerVoice::start (int n, float vel, const SamplerParams& p, const Sample
     int s0, s1, l0, l1; regionFor (p, len, s0, s1, l0, l1);
     pos = p.reverse ? (double) s1 - 1 : (double) s0;
     scanOffset = 0; untilNextGrain = 0; holdCounter = 0;
+    loopA = l0; loopB = l1; loopLatched = true;
     for (auto& g : grains) g.on = false;
     fl.reset(); fr.reset();
     amp.noteOn();
@@ -75,8 +76,16 @@ void SamplerVoice::render (float* outL, float* outR, int n, const SamplerParams&
     const float driveNorm = 1.0f / fastTanh (driveGain);
 
     const bool gran = p.mode == 1;
-    const double loopLen = (double) (l1 - l0);
-    const double xf = std::min (0.01 * s.sampleRate, loopLen * 0.25);
+    if (! loopLatched) { loopA = l0; loopB = l1; loopLatched = true; }
+    // the region currently playing; switches to (l0, l1) at the loop seam
+    double la = loopA, lb = loopB;
+    double loopLen = lb - la;
+    double xf = std::min (0.01 * s.sampleRate, loopLen * 0.25);
+    auto adoptNewLoop = [&]
+    {
+        loopA = l0; loopB = l1; la = l0; lb = l1;
+        loopLen = lb - la; xf = std::min (0.01 * s.sampleRate, loopLen * 0.25);
+    };
     const float grainNorm = 1.0f / std::sqrt (std::max (1.0f, p.density * p.grainSize * 0.001f));
 
     for (int i = 0; i < n; ++i)
@@ -89,15 +98,15 @@ void SamplerVoice::render (float* outL, float* outR, int n, const SamplerParams&
                 L = hermite (dL, len, pos); R = hermite (dR, len, pos);
                 if (p.loop && xf > 1)
                 {
-                    if (! p.reverse && pos > l1 - xf)
+                    if (! p.reverse && pos > lb - xf)
                     {
-                        const float w = (float) ((pos - (l1 - xf)) / xf);
+                        const float w = (float) ((pos - (lb - xf)) / xf);
                         L = L * (1 - w) + hermite (dL, len, pos - loopLen) * w;
                         R = R * (1 - w) + hermite (dR, len, pos - loopLen) * w;
                     }
-                    else if (p.reverse && pos < l0 + xf)
+                    else if (p.reverse && pos < la + xf)
                     {
-                        const float w = (float) (((l0 + xf) - pos) / xf);
+                        const float w = (float) (((la + xf) - pos) / xf);
                         L = L * (1 - w) + hermite (dL, len, pos + loopLen) * w;
                         R = R * (1 - w) + hermite (dR, len, pos + loopLen) * w;
                     }
@@ -105,8 +114,17 @@ void SamplerVoice::render (float* outL, float* outR, int n, const SamplerParams&
                 pos += p.reverse ? -inc : inc;
                 if (p.loop)
                 {
-                    if (! p.reverse && pos >= l1) pos -= loopLen;
-                    if (p.reverse && pos < l0)   pos += loopLen;
+                    if (! p.reverse && pos >= lb)
+                    {
+                        // the crossfade has already blended into la; continue there, then take the new points
+                        pos = la + (pos - lb);
+                        if (la != l0 || lb != l1) { adoptNewLoop(); if (pos < la || pos >= lb - xf) pos = la; }
+                    }
+                    else if (p.reverse && pos < la)
+                    {
+                        pos = lb - (la - pos);
+                        if (la != l0 || lb != l1) { adoptNewLoop(); if (pos >= lb || pos < la + xf) pos = lb - 1; }
+                    }
                 }
                 else if ((! p.reverse && pos >= s1) || (p.reverse && pos < s0)) finished = true;
                 // short declick fade near region boundary
@@ -149,7 +167,11 @@ void SamplerVoice::render (float* outL, float* outR, int n, const SamplerParams&
             L = holdL; R = holdR;
         }
         if (p.crush > 0.001f) { L = std::round (L * q) / q; R = std::round (R * q) / q; }
-        if (p.drive > 0.001f) { L = fastTanh (L * driveGain) * driveNorm; R = fastTanh (R * driveGain) * driveNorm; }
+        if (p.drive > 0.0005f)
+        {
+            const float wet = std::min (1.0f, p.drive / 0.05f);   // fade in so the first notch of drive does not jump
+            L += (fastTanh (L * driveGain) * driveNorm - L) * wet; R += (fastTanh (R * driveGain) * driveNorm - R) * wet;
+        }
         if (useFilter)
         {
             float lp, bp, hp;
@@ -196,7 +218,7 @@ void SamplerEngine::getPlayPositions (juce::Array<float>& out) const
 
 void SamplerEngine::handleMidi (const juce::MidiMessage& m)
 {
-    if (params.channel > 0 && m.getChannel() != params.channel) return;
+    if (! gate.accept (m, params.channel)) return;
     if (m.isNoteOn())
     {
         const int note = m.getNoteNumber();

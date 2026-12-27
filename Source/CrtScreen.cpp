@@ -88,7 +88,14 @@ void CrtScreen::paint (juce::Graphics& g)
             }
         }
         const auto need = juce::Rectangle<float>::leftTopRightBottom (minX, minY, maxX, maxY);
-        renderStage (fresh ? getLocalBounds() : need.getSmallestIntegerContainer().expanded (2), scale);
+        // while a tube animation runs every frame covers the whole screen, but the stage itself does not change:
+        // render it once at the start, warp the cached picture for the other frames, refresh at the end
+        const bool animating = anim != Anim::none;
+        if (fresh || ! animating || ! stageReadyForAnim)
+        {
+            renderStage (fresh ? getLocalBounds() : need.getSmallestIntegerContainer().expanded (2), scale);
+            if (animating && (fresh || clip == getLocalBounds())) stageReadyForAnim = true;
+        }
     }
 
     // 2. warp: every display pixel samples the stage through the tube curve
@@ -205,8 +212,8 @@ void CrtScreen::paint (juce::Graphics& g)
 }
 
 // ----------------------------------------------------------------- animations
-void CrtScreen::playPowerOn()       { anim = Anim::powerOn; animStart = juce::Time::getMillisecondCounterHiRes(); animT = 0; startTimerHz (60); repaint(); }
-void CrtScreen::playChannelSwitch() { if (anim == Anim::powerOn) return; anim = Anim::channel; animStart = juce::Time::getMillisecondCounterHiRes(); animT = 0; startTimerHz (60); repaint(); }
+void CrtScreen::playPowerOn()       { stageReadyForAnim = false; anim = Anim::powerOn; animStart = juce::Time::getMillisecondCounterHiRes(); animT = 0; startTimerHz (60); repaint(); }
+void CrtScreen::playChannelSwitch() { if (anim == Anim::powerOn) return; stageReadyForAnim = false; anim = Anim::channel; animStart = juce::Time::getMillisecondCounterHiRes(); animT = 0; startTimerHz (60); repaint(); }
 
 void CrtScreen::timerCallback()
 {

@@ -14,6 +14,8 @@ void FxChain::prepare (double sampleRate, int blockSize)
     delaySamples.reset (sampleRate, 0.25);
     master.reset (sampleRate, 0.03);
     widthSm.reset (sampleRate, 0.05);
+    chorusDepthSm.reset (sampleRate, 0.05);
+    delayMixSm.reset (sampleRate, 0.05);
     const float ms[3] = { 4.7f, 8.3f, 12.9f };
     for (int i = 0; i < 3; ++i) ap[i].buf.assign ((size_t) std::max (1, (int) (ms[i] * 0.001 * sampleRate)), 0.0f);
     sideHp.set (150.0f, 0.0f, (float) sampleRate); sideHp2.set (150.0f, 0.0f, (float) sampleRate);
@@ -57,15 +59,26 @@ void FxChain::process (juce::AudioBuffer<float>& buffer, const FxParams& p, doub
     if (p.chorusMix > 0.001f)
     {
         chorus.setRate (p.chorusRate);
-        chorus.setDepth (0.1f + 0.6f * p.chorusDepth);
-        chorus.setCentreDelay (7.0f + 8.0f * p.chorusDepth);
         chorus.setFeedback (0.1f);
         chorus.setMix (p.chorusMix * 0.5f);
-        chorus.process (ctx);
+        chorusDepthSm.setTargetValue (p.chorusDepth);
+        // depth also moves the centre delay: glide it in short steps so automation does not zipper
+        for (int pos = 0; pos < n;)
+        {
+            const int len = chorusDepthSm.isSmoothing() ? std::min (32, n - pos) : n - pos;
+            const float d = chorusDepthSm.isSmoothing() ? chorusDepthSm.skip (len) : chorusDepthSm.getTargetValue();
+            chorus.setDepth (0.1f + 0.6f * d);
+            chorus.setCentreDelay (7.0f + 8.0f * d);
+            auto sub = block.getSubBlock ((size_t) pos, (size_t) len);
+            juce::dsp::ProcessContextReplacing<float> subCtx (sub);
+            chorus.process (subCtx);
+            pos += len;
+        }
     }
 
     // ---- delay (stereo / ping-pong, darkened feedback)
-    if (p.delayMix > 0.001f)
+    delayMixSm.setTargetValue (p.delayMix);
+    if (p.delayMix > 0.001f || delayMixSm.isSmoothing())
     {
         double ms = p.delaySync ? divisionToBeats (p.delayDiv) * 60000.0 / juce::jmax (20.0, bpm) : p.delayTime;
         ms = juce::jlimit (5.0, 4000.0, ms);
@@ -94,8 +107,9 @@ void FxChain::process (juce::AudioBuffer<float>& buffer, const FxParams& p, doub
                 dl[writePos] = inL + fbStateL * fb;
                 dr[writePos] = inR + fbStateR * fb;
             }
-            l[i] = inL + yl * p.delayMix;
-            r[i] = inR + yr * p.delayMix;
+            const float mix = delayMixSm.getNextValue();
+            l[i] = inL + yl * mix;
+            r[i] = inR + yr * mix;
             if (++writePos >= len) writePos = 0;
         }
     }

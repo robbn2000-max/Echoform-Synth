@@ -608,6 +608,7 @@ static void testStereo()
 
 #include "ParamSweep.inc"
 #include "SpikeTest.inc"
+#include "ZipperTest.inc"
 
 static ParamControl* findControl (juce::Component& c, const juce::String& id)
 {
@@ -706,6 +707,9 @@ int main()
 {
     if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_CRT", {}).isNotEmpty()) { testCrtMouse(); return failures; }
     if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_SPIKES", {}).isNotEmpty()) { spikeTest(); return 0; }
+    if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_PRESETAUDIT", {}); d.isNotEmpty()) { presetAudit (d == "1" ? juce::File() : juce::File (d)); return 0; }
+    if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_ONLY", {}) == "midi") { juce::ScopedJuceInitialiser_GUI i; testChannelSwitchNoteOff(); return failures; }
+    if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_ZIPPER", {}).isNotEmpty()) { sweep::zipperTest(); return 0; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_TAILSTATE", {}); d.isNotEmpty()) { tailStateTest (juce::File (d)); return 0; }
     if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_PARAMS", {}).isNotEmpty()) { testEveryParam(); std::cout << (failures == 0 ? "\nALL TESTS PASSED\n" : "\nFAILURES\n"); return failures; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_COMPARE", {}); d.isNotEmpty()) { comparePairs (juce::File (d)); return 0; }
@@ -716,6 +720,7 @@ int main()
     testSynthPresets();
     testSynthModes();
     testSampler();
+    testChannelSwitchNoteOff();
     testAnalysis();
     testMatcher (0, 0);
     testMatcher (0, 1);

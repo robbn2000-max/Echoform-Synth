@@ -43,7 +43,7 @@ public:
     // "channel change" roll with noise when the page changes
     void playPowerOn();
     void playChannelSwitch();
-    void showAnimationFrame (int kind, float t) { anim = kind == 1 ? Anim::powerOn : (kind == 2 ? Anim::channel : Anim::none); animT = t; ++frameNo; repaint(); }   // tests
+    void showAnimationFrame (int kind, float t) { stageReadyForAnim = false; anim = kind == 1 ? Anim::powerOn : (kind == 2 ? Anim::channel : Anim::none); animT = t; ++frameNo; repaint(); }   // tests
 
 private:
     void forward (const juce::MouseEvent&, bool outside = false, bool buttonsReleased = false);
@@ -57,6 +57,7 @@ private:
     double animStart = 0;
     float animT = 1;            // 0..1 progress of the running animation
     juce::uint32 frameNo = 0;
+    bool stageReadyForAnim = false;
 
     juce::Component& stage;
     juce::Image cache;      // stage pixels (physical resolution)
