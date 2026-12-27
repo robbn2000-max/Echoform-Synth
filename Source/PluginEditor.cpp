@@ -231,7 +231,8 @@ public:
     void refresh()
     {
         auto s = proc.getSample();
-        if (s == nullptr) { wave.setAudio (nullptr, {}); shown = nullptr; return; }
+        if (s == nullptr) { if (shown != nullptr || ! emptyShown) { wave.setAudio (nullptr, {}); emptyShown = true; } shown = nullptr; return; }
+        emptyShown = false;
         if (s.get() == shown) return;
         shown = s.get();
         juce::String cap = s->name + "   " + juce::String (s->audio.getNumSamples() / s->sampleRate, 2) + " s   "
@@ -241,8 +242,7 @@ public:
     void poll()
     {
         refresh();
-        juce::Array<float> pos; proc.getSamplerPlayPositions (pos); wave.setPlayPositions (pos);
-        wave.repaint();
+        juce::Array<float> pos; proc.getSamplerPlayPositions (pos); wave.setPlayPositions (pos);   // repaints only when something moved
     }
     void resized() override
     {
@@ -265,6 +265,7 @@ public:
     InfoPanel help;
     std::unique_ptr<juce::FileChooser> chooser;
     const SampleData* shown = nullptr;
+    bool emptyShown = false;
 };
 
 // =====================================================================================
@@ -536,9 +537,8 @@ public:
     CharacterPad (juce::AudioProcessorValueTreeState& s)
         : px (s.getParameter ("bassDrive")), py (s.getParameter ("bassCutoff"))
     {
-        ax = std::make_unique<juce::ParameterAttachment> (*px, [this] (float) { repaint(); });
-        ay = std::make_unique<juce::ParameterAttachment> (*py, [this] (float) { repaint(); });
-        startTimerHz (30);
+        ax = std::make_unique<juce::ParameterAttachment> (*px, [this] (float) { wake(); });
+        ay = std::make_unique<juce::ParameterAttachment> (*py, [this] (float) { wake(); });
     }
     void paint (juce::Graphics& g) override
     {
@@ -567,7 +567,7 @@ public:
         g.setColour (Colours::sampler.withAlpha (0.35f));
         g.drawLine (pad.getX(), p.y, pad.getRight(), p.y, 0.8f); g.drawLine (p.x, pad.getY(), p.x, pad.getBottom(), 0.8f);
     }
-    void mouseDown (const juce::MouseEvent& e) override { ax->beginGesture(); ay->beginGesture(); mouseDrag (e); }
+    void mouseDown (const juce::MouseEvent& e) override { ax->beginGesture(); ay->beginGesture(); mouseDrag (e); wake(); }
     void mouseDrag (const juce::MouseEvent& e) override
     {
         if (pad.isEmpty()) return;
@@ -585,15 +585,26 @@ private:
         const float y = juce::jlimit (0.0f, 1.0f, std::log (std::max (60.0f, cut) / 60.0f) / std::log (200.0f));
         return { pad.getX() + x * pad.getWidth(), pad.getBottom() - y * pad.getHeight() };
     }
-    void timerCallback() override
+    // the pad only animates while it is being moved (and briefly after), so it costs nothing when idle
+    void wake()
     {
-        phase += 0.12f;
-        const auto p = dotPos();
-        if (trail.empty() || trail.back().getDistanceFrom (p) > 0.5f) trail.push_back (p);
-        else if (! trail.empty()) trail.erase (trail.begin());
-        if (trail.size() > 14) trail.erase (trail.begin());
+        activeUntil = juce::Time::getMillisecondCounter() + 1200;
+        if (! isTimerRunning()) startTimerHz (30);
         repaint();
     }
+    void timerCallback() override
+    {
+        const bool active = juce::Time::getMillisecondCounter() < activeUntil || isMouseButtonDown();
+        if (active) phase += 0.12f;
+        else phase *= 0.8f;            // settle the pulse
+        const auto p = dotPos();
+        if (active && (trail.empty() || trail.back().getDistanceFrom (p) > 0.5f)) trail.push_back (p);
+        else if (! trail.empty()) trail.erase (trail.begin());
+        if (trail.size() > 14) trail.erase (trail.begin());
+        if (! active && trail.empty() && std::abs (phase) < 0.01f) { phase = 0; stopTimer(); }
+        repaint();
+    }
+    juce::uint32 activeUntil = 0;
     juce::RangedAudioParameter* px; juce::RangedAudioParameter* py;
     std::unique_ptr<juce::ParameterAttachment> ax, ay;
     juce::Rectangle<float> pad;

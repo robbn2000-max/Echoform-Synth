@@ -94,7 +94,7 @@ struct Instance
     std::unique_ptr<juce::AudioPluginInstance> plugin;
     Transport transport;
     std::thread audio, automation;
-    bool noAutomation = false, notesOnly = false;
+    bool noAutomation = false, notesOnly = false, fast = false;
     std::atomic<bool> running { false }, autoPaused { false }, midiPaused { false }, sendPanic { false };
     std::mutex procLock;   // held while processing; taken by the message thread for prepare/release
     Config cfg { 48000, 256, false };
@@ -267,7 +267,7 @@ struct Instance
                 auto& e = spikeParams[key]; ++e.first; e.second = juce::jmax (e.second, load);
             }
 
-            if (! c.offline)
+            if (! c.offline && ! fast)
             {
                 deadline += std::chrono::duration_cast<Clock::duration> (std::chrono::duration<double> (budget));
                 const auto now = Clock::now();
@@ -283,7 +283,14 @@ struct Instance
     {
         std::mt19937 r (rng());
         juce::Array<juce::AudioProcessorParameter*> params;
-        for (auto* q : plugin->getParameters()) if (! q->getName (64).startsWith ("MIDI CC")) params.add (q);
+        // only CELL's own sound parameters: not the MIDI-CC proxies, bypass or program switch the VST3 wrapper adds
+        // (bypass would pass the test's sidechain signal straight through and look like a stuck note)
+        for (auto* q : plugin->getParameters())
+        {
+            const auto n = q->getName (64);
+            if (n.startsWith ("MIDI CC") || n == "Bypass" || n == "Program" || q == plugin->getBypassParameter()) continue;
+            params.add (q);
+        }
         struct Ramp { juce::AudioProcessorParameter* p; float from, to; int steps, i; };
         std::vector<Ramp> ramps;
         while (running)
@@ -328,6 +335,7 @@ struct Soak
     Log log;
     juce::File outDir;
     std::mt19937 rng;
+    bool fast = false;
     bool editors = true, noAutomation = false, notesOnly = false, noHostOps = false;
     int nextId = 1, configIndex = 0;
     int64_t editorsOpened = 0, stateChecks = 0, stateFails = 0, tailChecks = 0, tailFails = 0, programChanges = 0, churns = 0, configChanges = 0;
@@ -345,7 +353,7 @@ struct Soak
         if (i->plugin == nullptr) { log.problem ("Instanz konnte nicht erzeugt werden: " + err); return {}; }
         i->id = nextId++;
         i->rng.seed (rng());
-        i->noAutomation = noAutomation; i->notesOnly = notesOnly;
+        i->noAutomation = noAutomation; i->notesOnly = notesOnly; i->fast = fast;
         i->plugin->enableAllBuses();
         i->plugin->setPlayHead (&i->transport);
         if (state != nullptr) i->plugin->setStateInformation (state->getData(), (int) state->getSize());
@@ -588,6 +596,7 @@ int main (int argc, char** argv)
     s.editors = ! args.contains ("--no-editor");
     s.noAutomation = args.contains ("--no-automation");
     s.notesOnly = args.contains ("--notes-only");
+    s.fast = args.contains ("--fast");   // no real-time pacing (diagnostics)
     s.noHostOps = args.contains ("--no-host-ops");   // no state/preset/config/editor activity: pure playback
     s.rng.seed ((unsigned) opt ("--seed", "1234").getIntValue());
     const int code = s.run (juce::File (args[0]), opt ("--minutes", "180").getDoubleValue(), opt ("--instances", "4").getIntValue());

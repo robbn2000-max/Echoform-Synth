@@ -5,6 +5,7 @@ namespace ef
 {
 CrtScreen::CrtScreen (juce::Component& s) : stage (s)
 {
+    setOpaque (true);
     setOpaque (true);                            // hides the stage from normal painting
     setWantsKeyboardFocus (false);
     setMouseClickGrabsKeyboardFocus (false);     // clicks give focus to the control underneath, not to the glass
@@ -51,6 +52,7 @@ void CrtScreen::renderStage (juce::Rectangle<int> area, float scale)
 {
     area = area.getIntersection (getLocalBounds());
     if (area.isEmpty()) return;
+    stats.stagePixels += (juce::int64) area.getWidth() * area.getHeight();
     juce::Graphics g (cache);
     g.addTransform (juce::AffineTransform::scale (scale));
     g.reduceClipRegion (area);
@@ -60,47 +62,119 @@ void CrtScreen::renderStage (juce::Rectangle<int> area, float scale)
 
 void CrtScreen::paint (juce::Graphics& g)
 {
+    const double t0 = juce::Time::getMillisecondCounterHiRes();
+    struct Done { CrtScreen& s; double t0; ~Done() { s.stats.ms += juce::Time::getMillisecondCounterHiRes() - t0; ++s.stats.paints; } } done { *this, t0 };
     const float scale = juce::jlimit (1.0f, 2.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
     const int pw = juce::roundToInt (getWidth() * scale), ph = juce::roundToInt (getHeight() * scale);
     if (pw <= 0 || ph <= 0) return;
     const auto clip = g.getClipBounds().getIntersection (getLocalBounds());
     if (clip.isEmpty()) return;
+    if (stats.clips.size() < 64) stats.clips.add (clip);
     const bool fresh = ! cache.isValid() || cache.getWidth() != pw || cache.getHeight() != ph || cacheScale != scale;
     if (fresh)
     {
         cache = juce::Image (juce::Image::ARGB, pw, ph, true, juce::SoftwareImageType());
         out = juce::Image (juce::Image::ARGB, pw, ph, true, juce::SoftwareImageType());
         cacheScale = scale;
+        stageDirty.clear(); outDirty.clear();
+        renderStage (getLocalBounds(), scale);
+        outDirty.add (getLocalBounds());
     }
-
-    // 1. bring the stage pixels this part of the screen shows up to date
+    else
     {
-        float minX = 1e9f, minY = 1e9f, maxX = -1e9f, maxY = -1e9f;
-        const auto fc = clip.toFloat();
-        for (int i = 0; i <= 8; ++i)
-        {
-            const float t = i / 8.0f;
-            for (auto p : { juce::Point<float> (fc.getX() + t * fc.getWidth(), fc.getY()), juce::Point<float> (fc.getX() + t * fc.getWidth(), fc.getBottom()),
-                            juce::Point<float> (fc.getX(), fc.getY() + t * fc.getHeight()), juce::Point<float> (fc.getRight(), fc.getY() + t * fc.getHeight()) })
-            {
-                const auto s = toStage (p);
-                minX = std::min (minX, s.x); minY = std::min (minY, s.y); maxX = std::max (maxX, s.x); maxY = std::max (maxY, s.y);
-            }
-        }
-        const auto need = juce::Rectangle<float>::leftTopRightBottom (minX, minY, maxX, maxY);
-        // while a tube animation runs every frame covers the whole screen, but the stage itself does not change:
-        // render it once at the start, warp the cached picture for the other frames, refresh at the end
-        const bool animating = anim != Anim::none;
-        if (fresh || ! animating || ! stageReadyForAnim)
-        {
-            renderStage (fresh ? getLocalBounds() : need.getSmallestIntegerContainer().expanded (2), scale);
-            if (animating && (fresh || clip == getLocalBounds())) stageReadyForAnim = true;
-        }
+        // 1. bring the stage picture up to date where the stage really changed (and nowhere else)
+        for (auto r : stageDirty) renderStage (r.expanded (2), scale);
+        stageDirty.clear();
+        if (! watching) { renderStage (clipToStageArea (clip), scale); outDirty.add (clip); }   // no change tracking: assume everything in the clip
     }
 
-    // 2. warp: every display pixel samples the stage through the tube curve
-    const int x0 = juce::jlimit (0, pw, (int) std::floor (clip.getX() * scale)), x1 = juce::jlimit (0, pw, (int) std::ceil (clip.getRight() * scale));
-    const int y0 = juce::jlimit (0, ph, (int) std::floor (clip.getY() * scale)), y1 = juce::jlimit (0, ph, (int) std::ceil (clip.getBottom() * scale));
+    // 2. warp: display pixels that show changed stage pixels (or all of the clip while the tube animates)
+    if (anim != Anim::none) warp (clip, scale);
+    else
+    {
+        juce::RectangleList<int> todo (outDirty);
+        todo.clipTo (clip);
+        for (auto r : todo) warp (r, scale);
+        outDirty.subtract (clip);
+    }
+    g.drawImage (out, clip.getX(), clip.getY(), clip.getWidth(), clip.getHeight(),
+                 juce::roundToInt (clip.getX() * scale), juce::roundToInt (clip.getY() * scale),
+                 juce::roundToInt (clip.getWidth() * scale), juce::roundToInt (clip.getHeight() * scale));
+
+    // 3. glass: a soft curved reflection on the tube
+    {
+        const auto b = getLocalBounds().toFloat();
+        juce::Graphics::ScopedSaveState ss (g);
+        juce::Path refl;
+        refl.startNewSubPath (b.getX() + b.getWidth() * 0.04f, b.getY() + b.getHeight() * 0.03f);
+        refl.quadraticTo (b.getCentreX(), b.getY() - b.getHeight() * 0.01f, b.getRight() - b.getWidth() * 0.06f, b.getY() + b.getHeight() * 0.03f);
+        refl.quadraticTo (b.getCentreX(), b.getY() + b.getHeight() * 0.09f, b.getX() + b.getWidth() * 0.04f, b.getY() + b.getHeight() * 0.03f);
+        juce::ColourGradient rg (juce::Colours::white.withAlpha (0.05f), b.getCentreX(), b.getY(), juce::Colours::transparentWhite, b.getCentreX(), b.getY() + b.getHeight() * 0.09f, false);
+        g.setGradientFill (rg); g.fillPath (refl);
+    }
+}
+
+juce::Rectangle<int> CrtScreen::clipToStageArea (juce::Rectangle<int> clip) const
+{
+    float minX = 1e9f, minY = 1e9f, maxX = -1e9f, maxY = -1e9f;
+    const auto fc = clip.toFloat();
+    for (int i = 0; i <= 8; ++i)
+    {
+        const float t = i / 8.0f;
+        for (auto p : { juce::Point<float> (fc.getX() + t * fc.getWidth(), fc.getY()), juce::Point<float> (fc.getX() + t * fc.getWidth(), fc.getBottom()),
+                        juce::Point<float> (fc.getX(), fc.getY() + t * fc.getHeight()), juce::Point<float> (fc.getRight(), fc.getY() + t * fc.getHeight()) })
+        {
+            const auto s = toStage (p);
+            minX = std::min (minX, s.x); minY = std::min (minY, s.y); maxX = std::max (maxX, s.x); maxY = std::max (maxY, s.y);
+        }
+    }
+    return juce::Rectangle<float>::leftTopRightBottom (minX, minY, maxX, maxY).getSmallestIntegerContainer().expanded (2);
+}
+
+// a stage component (or one of its children) asked to be repainted: refresh exactly the display pixels that show it
+void CrtScreen::stageChanged (juce::Rectangle<int> stageLocal)
+{
+    const auto r = (stageLocal + stage.getPosition()).getIntersection (getLocalBounds());
+    if (r.isEmpty()) return;
+    if (stats.stageRects.size() < 64) stats.stageRects.add (r);
+    stageDirty.add (r);
+    const auto d = displayAreaFor (r);
+    outDirty.add (d);
+    repaint (d);
+}
+
+// The stage is covered by the opaque screen, so it never paints itself. This hook sees every repaint request
+// of the stage and its children (JUCE routes them through the stage's cached image) and forwards them.
+struct CrtScreen::StageWatcher : public juce::CachedComponentImage
+{
+    explicit StageWatcher (CrtScreen& c) : crt (c) {}
+    void paint (juce::Graphics&) override {}
+    bool invalidateAll() override { crt.stageChanged (crt.stage.getLocalBounds()); return false; }
+    bool invalidate (const juce::Rectangle<int>& area) override { crt.stageChanged (area); return false; }
+    void releaseResources() override {}
+    CrtScreen& crt;
+};
+
+void CrtScreen::visibilityChanged()
+{
+    watching = isVisible();
+    stage.setCachedComponentImage (watching ? new StageWatcher (*this) : nullptr);
+    cache = {}; out = {};
+    if (! watching) stage.repaint();
+}
+
+CrtScreen::~CrtScreen()
+{
+    if (watching) stage.setCachedComponentImage (nullptr);
+}
+
+void CrtScreen::warp (juce::Rectangle<int> area, float scale)
+{
+    const int pw = out.getWidth(), ph = out.getHeight();
+    const int x0 = juce::jlimit (0, pw, (int) std::floor (area.getX() * scale)), x1 = juce::jlimit (0, pw, (int) std::ceil (area.getRight() * scale));
+    const int y0 = juce::jlimit (0, ph, (int) std::floor (area.getY() * scale)), y1 = juce::jlimit (0, ph, (int) std::ceil (area.getBottom() * scale));
+    if (x1 <= x0 || y1 <= y0) return;
+    stats.pixels += (juce::int64) (x1 - x0) * (y1 - y0);
     {
         const juce::Image::BitmapData src (cache, juce::Image::BitmapData::readOnly);
         juce::Image::BitmapData dst (out, x0, y0, x1 - x0, y1 - y0, juce::Image::BitmapData::writeOnly);
@@ -187,28 +261,6 @@ void CrtScreen::paint (juce::Graphics& g)
             }
         }
     }
-    g.drawImage (out, clip.getX(), clip.getY(), clip.getWidth(), clip.getHeight(),
-                 x0, y0, x1 - x0, y1 - y0);
-
-    // 3. glass: a soft curved reflection on the tube
-    {
-        const auto b = getLocalBounds().toFloat();
-        juce::Graphics::ScopedSaveState ss (g);
-        juce::Path refl;
-        refl.startNewSubPath (b.getX() + b.getWidth() * 0.04f, b.getY() + b.getHeight() * 0.03f);
-        refl.quadraticTo (b.getCentreX(), b.getY() - b.getHeight() * 0.01f, b.getRight() - b.getWidth() * 0.06f, b.getY() + b.getHeight() * 0.03f);
-        refl.quadraticTo (b.getCentreX(), b.getY() + b.getHeight() * 0.09f, b.getX() + b.getWidth() * 0.04f, b.getY() + b.getHeight() * 0.03f);
-        juce::ColourGradient rg (juce::Colours::white.withAlpha (0.05f), b.getCentreX(), b.getY(), juce::Colours::transparentWhite, b.getCentreX(), b.getY() + b.getHeight() * 0.09f, false);
-        g.setGradientFill (rg); g.fillPath (refl);
-    }
-
-    // 4. stage changes inside the clip show up elsewhere on the curved screen: repaint those spots once
-    if (! selfRequested.contains (clip))
-    {
-        const auto shown = displayAreaFor (clip);
-        if (! clip.contains (shown)) { selfRequested = shown; repaint (shown); return; }
-    }
-    selfRequested = {};
 }
 
 // ----------------------------------------------------------------- animations
@@ -220,7 +272,7 @@ void CrtScreen::timerCallback()
     const double len = anim == Anim::powerOn ? 750.0 : 260.0;
     animT = (float) juce::jlimit (0.0, 1.0, (juce::Time::getMillisecondCounterHiRes() - animStart) / len);
     ++frameNo;
-    if (animT >= 1.0f) { anim = Anim::none; stopTimer(); }
+    if (animT >= 1.0f) { anim = Anim::none; stopTimer(); outDirty.add (getLocalBounds()); }
     repaint();
 }
 

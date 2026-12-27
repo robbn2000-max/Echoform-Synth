@@ -703,11 +703,134 @@ static void testCrtMouse()
 }
 
 
+// ECHOFORM_UIIDLE=1: wie viel zeichnet die Oberfläche im Leerlauf und beim Spielen (pro Seite)?
+static void uiIdleTest()
+{
+    std::cout << "[Oberflaeche] Neuzeichnen im Leerlauf und beim Spielen\n";
+    juce::ScopedJuceInitialiser_GUI init;
+   #if JUCE_LINUX
+    if (auto* x = dlopen ("libX11.so.6", RTLD_NOW | RTLD_GLOBAL))
+        if (auto* fn = reinterpret_cast<void* (*) (int (*) (void*, void*))> (dlsym (x, "XSetErrorHandler"))) fn (ignoreXErrors);
+   #endif
+    EchoformProcessor p;
+    p.setPlayConfigDetails (0, 2, 48000, 480);
+    p.prepareToPlay (48000, 480);
+    std::unique_ptr<juce::AudioProcessorEditor> edp (p.createEditor());
+    auto* ed = dynamic_cast<EchoformEditor*> (edp.get());
+    ed->setSize (1200, 900);
+    ed->addToDesktop (juce::ComponentPeer::windowIsTemporary);
+    ed->setVisible (true);
+    auto* crt = ed->getCrtScreen();
+    if (crt == nullptr) { std::cout << "  keine Roehre\n"; return; }
+    juce::AudioBuffer<float> b (2, 480); juce::MidiBuffer m;
+    auto pump = [&] (double secs, bool play)
+    {
+        const auto end = juce::Time::getMillisecondCounterHiRes() + secs * 1000;
+        int k = 0;
+        while (juce::Time::getMillisecondCounterHiRes() < end)
+        {
+            if (play)
+            {
+                m.clear(); b.clear();
+                if (k % 50 == 0) m.addEvent (juce::MidiMessage::noteOn (1, 48 + (k / 50) % 12, 0.8f), 0);
+                if (k % 50 == 40) m.addEvent (juce::MidiMessage::allNotesOff (1), 0);
+                p.processBlock (b, m); ++k;
+            }
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
+        }
+    };
+    for (auto* tab : { "Synth", "Bass-Labor", "Sampler", "Klang-Import", "Sample-Finder", "Effekte" })
+    {
+        if (auto* bt = findButton (*ed, juce::String::fromUTF8 (tab))) bt->triggerClick();
+        pump (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_UIWAIT", "1.2").getDoubleValue(), false);
+        for (bool play : { false, true })
+        {
+            crt->stats = {};
+            pump (3.0, play);
+            const auto s = crt->stats;
+            std::printf ("  %-14s %-9s %5.1f Bilder/s, %6.2f MPixel/s verzerrt, %6.2f MPixel/s Buehne, %6.1f ms/s Zeichenzeit\n", tab, play ? "spielend" : "Leerlauf",
+                         s.paints / 3.0, s.pixels / 3.0e6, s.stagePixels / 3.0e6, s.ms / 3.0);
+            juce::StringArray cl; for (int i = 0; i < std::min (8, s.clips.size()); ++i) cl.add (s.clips[i].toString());
+            juce::StringArray sr; for (int i = 0; i < std::min (64, s.stageRects.size()); ++i) sr.add (s.stageRects[i].toString());
+            if (! sr.isEmpty()) std::cout << "      Buehne: " << sr.joinIntoString (" | ") << "\n";
+            if (! cl.isEmpty()) std::cout << "      " << cl.joinIntoString (" | ") << "\n";
+            // which components sit at the most frequent repaint area?
+            if (! s.clips.isEmpty())
+            {
+                const auto target = s.stageRects.isEmpty() ? s.clips.getFirst() : s.stageRects.getFirst();
+                std::function<void (juce::Component&)> walk = [&] (juce::Component& c)
+                {
+                    if (! c.isShowing()) return;
+                    const auto bb = ed->getLocalArea (&c, c.getLocalBounds());
+                    if (bb.expanded (6).contains (target) && target.expanded (40).contains (bb))
+                        std::cout << "      -> " << typeid (c).name() << " '" << c.getName() << "' " << bb.toString() << "\n";
+                    for (auto* ch : c.getChildren()) walk (*ch);
+                };
+                walk (*ed);
+                // knob ids at the repainted spots
+                juce::StringArray ids;
+                std::function<void (juce::Component&)> walk2 = [&] (juce::Component& c)
+                {
+                    if (! c.isShowing()) return;
+                    if (auto* pc = dynamic_cast<ParamControl*> (&c))
+                        for (auto& r : s.stageRects) if (ed->getLocalArea (&c, c.getLocalBounds()).intersects (r)) { ids.addIfNotAlreadyThere (pc->def.id); break; }
+                    for (auto* ch : c.getChildren()) walk2 (*ch);
+                };
+                walk2 (*ed);
+                if (! ids.isEmpty()) std::cout << "      Regler: " << ids.joinIntoString (", ") << "\n";
+            }
+        }
+    }
+}
+
+// ECHOFORM_LEAK=1: Editor und Prozessor viele Male öffnen/schließen und den Speicher beobachten
+static double rssMB()
+{
+    long pages = 0, rss = 0;
+    if (auto* f = std::fopen ("/proc/self/statm", "r")) { if (std::fscanf (f, "%ld %ld", &pages, &rss) != 2) rss = 0; std::fclose (f); }
+    return rss * (double) sysconf (_SC_PAGESIZE) / (1024.0 * 1024.0);
+}
+static void leakTest()
+{
+    std::cout << "[Speicher] Editor/Prozessor oeffnen und schliessen\n";
+    juce::ScopedJuceInitialiser_GUI init;
+   #if JUCE_LINUX
+    if (auto* x = dlopen ("libX11.so.6", RTLD_NOW | RTLD_GLOBAL))
+        if (auto* fn = reinterpret_cast<void* (*) (int (*) (void*, void*))> (dlsym (x, "XSetErrorHandler"))) fn (ignoreXErrors);
+   #endif
+    EchoformProcessor p;
+    p.setPlayConfigDetails (0, 2, 48000, 512); p.prepareToPlay (48000, 512);
+    std::vector<double> r;
+    for (int round = 0; round < 60; ++round)
+    {
+        {
+            std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
+            ed->setSize (1200, 900);
+            ed->addToDesktop (juce::ComponentPeer::windowIsTemporary);
+            ed->setVisible (true);
+            for (int k = 0; k < 15; ++k) juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+            p.setCurrentProgram (round % p.getNumPrograms());
+            juce::MemoryBlock mb; p.getStateInformation (mb); p.setStateInformation (mb.getData(), (int) mb.getSize());
+        }
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+        if (round % 10 == 9) { r.push_back (rssMB()); std::cout << "  nach " << (round + 1) << " Runden: " << juce::String (r.back(), 1) << " MB\n"; }
+    }
+    for (int round = 0; round < 40; ++round)
+    {
+        EchoformProcessor q; q.setPlayConfigDetails (0, 2, 48000, 512); q.prepareToPlay (48000, 512);
+        juce::AudioBuffer<float> b (2, 512); juce::MidiBuffer m; m.addEvent (juce::MidiMessage::noteOn (1, 60, 0.8f), 0);
+        q.processBlock (b, m);
+    }
+    std::cout << "  nach 40 Prozessoren: " << juce::String (rssMB(), 1) << " MB\n";
+}
+
 int main()
 {
     if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_CRT", {}).isNotEmpty()) { testCrtMouse(); return failures; }
     if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_SPIKES", {}).isNotEmpty()) { spikeTest(); return 0; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_PRESETAUDIT", {}); d.isNotEmpty()) { presetAudit (d == "1" ? juce::File() : juce::File (d)); return 0; }
+    if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_LEAK", {}).isNotEmpty()) { leakTest(); return 0; }
+    if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_UIIDLE", {}).isNotEmpty()) { uiIdleTest(); return 0; }
     if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_ONLY", {}) == "midi") { juce::ScopedJuceInitialiser_GUI i; testChannelSwitchNoteOff(); return failures; }
     if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_ZIPPER", {}).isNotEmpty()) { sweep::zipperTest(); return 0; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_TAILSTATE", {}); d.isNotEmpty()) { tailStateTest (juce::File (d)); return 0; }
