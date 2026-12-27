@@ -442,6 +442,8 @@ static void snapshots (const juce::File& dir)
     for (int i = 0; i < juce::numElementsInArray (tabs); ++i)
     {
         if (auto* b = findButton (*ed, juce::String::fromUTF8 (tabs[i]))) b->onClick();
+        if (juce::String::fromUTF8 (tabs[i]) == "Library")
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (1500);   // the sound list fills in the background, the counter rolls up
         if (juce::String::fromUTF8 (tabs[i]) == "Effekte")
         {
             // play a chord so the output monitor has something to show; it only runs while on screen
