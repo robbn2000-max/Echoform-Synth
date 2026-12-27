@@ -200,6 +200,31 @@ static void run()
         juce::MessageManager::getInstance()->runDispatchLoopUntil (600);
         CHECK (q.getParamValue ("scSource") == 0.0f, "bewusst ausgeschaltet bleibt aus, auch nach dem Laden");
     }
+    {   // the same across the library: a song exported twice, with the host resetting in between or simply waiting, is one and the same file
+        juce::SharedResourcePointer<PresetLibrary> lib; int tried = 0, bad[3] = {}; juce::String names;
+        std::vector<PresetInfo> some; for (size_t i = 0; i < lib->all().size(); i += 41) if (lib->all()[i].isFactory()) some.push_back (lib->all()[i]);
+        for (auto& pr : lib->all()) if (pr.name == "Schallmauer Trancepad") some.push_back (pr);
+        for (auto& pr : some)
+        {
+            EchoformProcessor p; p.setPlayConfigDetails (0, 2, 48000, 512); p.loadLibraryPreset (pr); p.prepareToPlay (48000, 512); p.setNonRealtime (true);
+            const std::vector<Ev> e { { 0, juce::MidiMessage::noteOn (1, 53, 0.8f) }, { 0, juce::MidiMessage::noteOn (1, 56, 0.8f) }, { 0, juce::MidiMessage::noteOn (1, 60, 0.8f) },
+                { 60000, juce::MidiMessage::noteOff (1, 53) }, { 60000, juce::MidiMessage::noteOff (1, 56) }, { 60000, juce::MidiMessage::noteOff (1, 60) } };
+            auto a = play (p, 512, 2.0, e);
+            p.reset(); auto b = play (p, 512, 2.0, e);                                    // host switches processing off and on
+            p.releaseResources(); p.prepareToPlay (48000, 512); auto c = play (p, 512, 2.0, e);  // host deactivates the plug-in
+            play (p, 512, 25.0, {}, {}, 960000); auto d = play (p, 512, 2.0, e);          // only silence in between
+            const double x[3] { diffDb (a, b), diffDb (a, c), diffDb (a, d) }; ++tried;
+            for (int k = 0; k < 3; ++k) if (x[k] > -60) { ++bad[k]; }
+            if (std::max ({ x[0], x[1], x[2] }) > -60) names << "\n        " << pr.name << " (" << pr.category << "): " << juce::String (x[0], 0) << " / " << juce::String (x[1], 0) << " / " << juce::String (x[2], 0) << " dB";
+        }
+        {
+            EchoformProcessor p; p.setPlayConfigDetails (0, 2, 48000, 512); p.setParamValue ("reverbMix", 0.6f); p.setParamValue ("reverbSize", 1.0f); p.prepareToPlay (48000, 512);
+            play (p, 512, 1.0, { { 0, juce::MidiMessage::noteOn (1, 60, 1.0f) }, { 24000, juce::MidiMessage::noteOff (1, 60) } });
+            double t = 0; while (t < 60 && ! p.fxIdle()) { play (p, 512, 1.0, {}, {}, 480000); ++t; }
+            CHECK (t < 40, "groesster Hall ausgeklungen, Effekte schlafen nach " + juce::String (t, 0) + " s");
+        }
+        CHECK (bad[0] + bad[1] + bad[2] == 0, juce::String (tried) + " Sounds zweimal exportiert: verschieden nach Reset " + juce::String (bad[0]) + ", nach Neustart " + juce::String (bad[1]) + ", nach Pause " + juce::String (bad[2]) + names);
+    }
     {   // audio sidechain: the release dial means what it says, as with MIDI triggers, and a bass-heavy source does not make the level flutter
         const int sr = 48000, beat = sr / 2; std::vector<float> kick ((size_t) beat * 4), g (kick.size());
         for (size_t i = 0; i < kick.size(); ++i) { const double t = (double) (i % (size_t) beat) / sr; kick[i] = (float) (0.5 * std::sin (6.2831853 * 50 * t) * std::exp (-t / 0.03)); }

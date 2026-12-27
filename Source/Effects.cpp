@@ -36,7 +36,13 @@ void FxChain::process (juce::AudioBuffer<float>& buffer, const FxParams& p, doub
     if (buffer.getNumChannels() < 2 || n == 0) return;
     const bool silentIn = buffer.getMagnitude (0, n) < 1.0e-9f;
     if (silentIn && idle) { buffer.clear(); snap = true; return; }
-    if (idle) { chorus.reset(); idle = false; silentRun = 0; }      // after a pause the chorus always starts the same way
+    if (idle)
+    {
+        // after a pause the chorus always starts the same way: first the values, then the reset, or it glides there from old ones
+        chorus.setRate (p.chorusRate); chorus.setFeedback (0.1f); chorus.setMix (p.chorusMix * 0.5f);
+        chorus.setDepth (0.1f + 0.6f * p.chorusDepth); chorus.setCentreDelay (7.0f + 8.0f * p.chorusDepth);
+        chorus.reset(); idle = false; silentRun = 0;
+    }
     if (snap)
     {
         // nothing was sounding: start with the values as they are instead of gliding there from old ones
@@ -156,9 +162,10 @@ void FxChain::process (juce::AudioBuffer<float>& buffer, const FxParams& p, doub
         }
     }
 
-    // asleep once a whole delay time (or the short lines of chorus and widener) has passed without anything to hear
-    if (silentIn && buffer.getMagnitude (0, n) < 1.0e-6f) silentRun += n; else silentRun = 0;
+    // asleep once a whole delay time (or the short lines of chorus and widener) has passed without anything to hear.
+    // The limit is -100 dB: juce::Reverb never fades out completely, its rounding keeps it ringing at about -115 dB.
+    if (silentIn && buffer.getMagnitude (0, n) < 1.0e-5f) silentRun += n; else silentRun = 0;
     const int hold = (int) (0.12 * sr) + (written > 0 ? (int) delaySamples.getTargetValue() : 0);
-    if (silentRun > hold) { idle = true; written = 0; fbStateL = fbStateR = 0; }
+    if (silentRun > hold) { idle = true; written = 0; fbStateL = fbStateR = 0; if (reverbOn) reverb.reset(); }
 }
 } // namespace ef

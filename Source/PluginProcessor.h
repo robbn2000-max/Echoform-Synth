@@ -35,6 +35,7 @@ public:
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
+    bool fxIdle() const { return fx.isIdle(); }       // nothing left to hear, effects asleep
     double getTailLengthSeconds() const override;           // follows release, delay and reverb (freeze, export, plug-in suspend)
 
     int getNumPrograms() override;
