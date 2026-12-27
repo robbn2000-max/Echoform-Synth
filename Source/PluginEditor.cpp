@@ -657,7 +657,7 @@ public:
           reverb (T ("Hall"), Colours::fx, s, { "reverbMix", "reverbSize", "reverbDamp" }),
           master (T ("Ausgang"), Colours::fx, s, { "fxWidth", "master" }),
           sidechain (T ("Sidechain / Ducking"), Colours::import, s, { "scSource", "scTarget", "scAmount", "scThreshold", "scAttack", "scRelease", "scChan" }),
-          cubase (T ("CELL in Cubase"), T ("• Sounds im Cubase-Browser: Mit der Taste unten erscheint die ganze Library in „Preset laden“ und in der MediaBay, sortiert nach Kategorie, Stil und Charakter.\n• Sidechain: Im Plug-in-Fenster oben die Sidechain-Taste drücken und die Kick-Spur als Quelle wählen. CELL hört dann von selbst darauf; Stärke und Ziel stellst du hier ein.\n• Sidechain per MIDI: Quelle „MIDI-Trigger“ wählen und eine MIDI-Spur auf den Trigger-Kanal (Standard 16) legen. Die Noten ducken, ohne zu klingen.\n• Einzelausgänge: Im VST-Instrumente-Rack „Synth“, „Sampler“, „Bass“ und „Kick“ aktivieren. Jeder Teil bekommt einen eigenen Mixerkanal, trocken und gleich laut.\n• Zwei MIDI-Spuren auf eine Instanz: Synth, Sampler und Bass-Labor auf verschiedene MIDI-Kanäle legen.\n• Delay, LFO und Wobble folgen dem Projekttempo, der Wobble auch der Taktposition.\n• Projekte und .vstpreset-Dateien enthalten auch geladene Samples."), Colours::fx, 15.0f)
+          cubase (T ("CELL in Cubase"), T ("• Sounds im Cubase-Browser: Mit der Taste unten erscheint die ganze Library im Preset-Feld oben am Plug-in-Fenster und in der MediaBay, sortiert nach Kategorie, Stil und Charakter.\n• Sidechain: Im Plug-in-Fenster oben die Sidechain-Taste drücken und die Kick-Spur als Quelle wählen. CELL hört dann von selbst darauf; Stärke und Ziel stellst du hier ein.\n• Sidechain per MIDI: Quelle „MIDI-Trigger“ wählen und eine MIDI-Spur auf den Trigger-Kanal (Standard 16) legen. Die Noten ducken, ohne zu klingen.\n• Einzelausgänge: Unter Studio › VST-Instrumente Rechtsklick auf CELL, „Ausgänge aktivieren“. Synth, Sampler, Bass und Kick bekommen je einen eigenen Mixerkanal, trocken und gleich laut.\n• Zwei MIDI-Spuren auf eine Instanz: Synth, Sampler und Bass-Labor auf verschiedene MIDI-Kanäle legen.\n• Delay, LFO und Wobble folgen dem Projekttempo, der Wobble auch der Taktposition.\n• Projekte und .vstpreset-Dateien enthalten auch geladene Samples."), Colours::fx, 15.0f)
     {
         for (auto* c : std::initializer_list<juce::Component*> { &chorus, &delay, &reverb, &master, &sidechain, &cubase, &monitor, &toBrowser }) addAndMakeVisible (c);
         toBrowser.setButtonText (HostPresets::installed() ? T ("Sounds im Cubase-Browser aktualisieren") : T ("Alle Sounds in den Cubase-Browser legen"));
@@ -667,7 +667,7 @@ public:
         {
             toBrowser.setEnabled (false); toBrowser.setButtonText (T ("Einen Moment …"));
             juce::SharedResourcePointer<PresetLibrary> lib;
-            auto base = EchoformProcessor::defaultState(); auto list = lib->all();
+            auto base = EchoformProcessor::defaultState(); auto list = lib->all(); for (auto& c : HostPresets::classics()) list.push_back (c);
             juce::Component::SafePointer<FxPage> safe (this);
             juce::Thread::launch ([base, list, safe]
             {

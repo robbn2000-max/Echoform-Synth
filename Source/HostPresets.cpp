@@ -1,5 +1,6 @@
 #include "HostPresets.h"
 #include "Params.h"
+#include "Presets.h"
 
 namespace ef
 {
@@ -13,6 +14,23 @@ juce::File HostPresets::folder()
     auto root = juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile (".vst3/presets");
    #endif
     return root.getChildFile ("CELL Audio").getChildFile ("CELL");
+}
+
+std::vector<PresetInfo> HostPresets::classics()
+{
+    static const char* const kind[][2] = { { "Warmer Pad", "Pad" }, { "Glas-Glocke", "Glocken" }, { "Sub-Bass", "Bass" }, { "Saure Linie", "Bass" }, { "Pluck", "Pluck" },
+        { "Geister-Chor", "Stimmen & Chor" }, { "Metall-Perkussion", "Percussion" }, { "Kick-Synth", "Kick" }, { "Wind", "Atmosph\xc3\xa4re" },
+        { "Lead Sync-Sweep", "Lead" }, { "Evolving Drone", "Atmosph\xc3\xa4re" } };
+    std::vector<PresetInfo> out;
+    for (auto& f : factoryPresets())
+        for (auto& k : kind)
+            if (juce::String (f.name) == k[0])
+            {
+                PresetInfo p; p.name = T (f.name); p.category = T (k[1]); p.id = "cell/" + p.category + "/" + p.name;
+                for (auto& [id, v] : f.values) p.values.push_back ({ id, v });
+                out.push_back (std::move (p));
+            }
+    return out;
 }
 
 bool HostPresets::installed() { return folder().getChildFile ("Drums").isDirectory(); }

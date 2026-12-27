@@ -168,8 +168,8 @@ static void testProcessorAndState()
     for (int blk = 0; blk < 40; ++blk) { p.processBlock (b, midi); midi.clear(); peak = std::max (peak, b.getMagnitude (0, 512)); }
     CHECK (peak > 1e-3f && peak <= 1.0f, "processBlock produces audio, peak " + juce::String (peak, 3));
 
-    for (int i = 0; i < p.getNumPrograms(); ++i) p.setCurrentProgram (i);
-    CHECK (p.getNumPrograms() >= 10, juce::String (p.getNumPrograms()) + " factory programs");
+    for (int i = 0; i < (int) factoryPresets().size(); ++i) p.applyFactorySound (i);
+    CHECK (p.getNumPrograms() == 1, "keine Programmliste: Cubase zeigt seinen Preset-Browser");
 
     juce::AudioBuffer<float> smp (1, 22050);
     for (int i = 0; i < 22050; ++i) smp.setSample (0, i, 0.4f * std::sin (kTwoPi * 330.0f * i / 44100.0f));
@@ -394,7 +394,7 @@ static void snapshots (const juce::File& dir)
     EchoformProcessor p;
     p.setPlayConfigDetails (0, 2, 44100, 512);
     p.prepareToPlay (44100, 512);
-    p.setCurrentProgram (4);
+    p.applyFactorySound (4);
     // demo audio: decaying plucked tone
     const double sr = 44100; juce::AudioBuffer<float> buf (1, (int) sr * 2);
     for (int i = 0; i < buf.getNumSamples(); ++i)
@@ -856,7 +856,7 @@ static void leakTest()
             ed->addToDesktop (juce::ComponentPeer::windowIsTemporary);
             ed->setVisible (true);
             for (int k = 0; k < 15; ++k) juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
-            p.setCurrentProgram (round % p.getNumPrograms());
+            p.applyFactorySound (round % (int) factoryPresets().size());
             juce::MemoryBlock mb; p.getStateInformation (mb); p.setStateInformation (mb.getData(), (int) mb.getSize());
         }
         juce::MessageManager::getInstance()->runDispatchLoopUntil (20);

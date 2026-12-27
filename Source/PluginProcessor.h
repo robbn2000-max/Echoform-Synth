@@ -38,10 +38,12 @@ public:
     bool fxIdle() const { return fx.isIdle(); }       // nothing left to hear, effects asleep
     double getTailLengthSeconds() const override;           // follows release, delay and reverb (freeze, export, plug-in suspend)
 
-    int getNumPrograms() override;
-    int getCurrentProgram() override { return currentProgram; }
-    void setCurrentProgram (int index) override;
-    const juce::String getProgramName (int index) override;
+    // one unnamed program: with a list of programs Cubase shows that list instead of its preset browser
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    void applyFactorySound (int index);
+    const juce::String getProgramName (int) override { return {}; }
     void changeProgramName (int, const juce::String&) override {}
 
     void getStateInformation (juce::MemoryBlock& destData) override;
@@ -197,7 +199,6 @@ private:
     ef::SynthEngine synth;
     ef::SamplerEngine sampler;
     ef::FxChain fx;
-    int currentProgram = 0;
 
     // sample handover
     juce::SpinLock sampleLock;

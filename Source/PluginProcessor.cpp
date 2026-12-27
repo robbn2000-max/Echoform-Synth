@@ -7,10 +7,11 @@ EchoformProcessor::EchoformProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)
                                        .withInput ("Input", juce::AudioChannelSet::stereo(), false)
                                        .withInput ("Sidechain", juce::AudioChannelSet::stereo(), false)
-                                       .withOutput ("Synth", juce::AudioChannelSet::stereo(), false)
-                                       .withOutput ("Sampler", juce::AudioChannelSet::stereo(), false)
-                                       .withOutput ("Bass", juce::AudioChannelSet::stereo(), false)
-                                       .withOutput ("Kick", juce::AudioChannelSet::stereo(), false)),
+                                       // full names: they become mixer channels and file names in Cubase, next to tracks called "Bass" and "Kick"
+                                       .withOutput ("CELL Synth", juce::AudioChannelSet::stereo(), false)
+                                       .withOutput ("CELL Sampler", juce::AudioChannelSet::stereo(), false)
+                                       .withOutput ("CELL Bass", juce::AudioChannelSet::stereo(), false)
+                                       .withOutput ("CELL Kick", juce::AudioChannelSet::stereo(), false)),
       apvts (*this, nullptr, "ECHOFORM", createLayout())
 {
     for (auto& d : paramDefs())
@@ -441,17 +442,9 @@ bool EchoformProcessor::isSidechainConnected() const
 }
 
 // =================================================================== programs
-int EchoformProcessor::getNumPrograms() { return (int) factoryPresets().size(); }
-const juce::String EchoformProcessor::getProgramName (int i)
-{
-    return juce::isPositiveAndBelow (i, (int) factoryPresets().size()) ? juce::String::fromUTF8 (factoryPresets()[(size_t) i].name) : juce::String();
-}
-
-void EchoformProcessor::setCurrentProgram (int index)
+void EchoformProcessor::applyFactorySound (int index)
 {
     if (! juce::isPositiveAndBelow (index, (int) factoryPresets().size())) return;
-    currentProgram = index;
-    apvts.state.setProperty ("program", index, nullptr);     // so the host shows the right name after reloading a project
     resetSynthToDefaults();
     for (auto& [id, v] : factoryPresets()[(size_t) index].values) setParamValue (id, v);
     setFxMakeup (makeupFor (getParamValue ("reverbMix")));
@@ -1125,7 +1118,7 @@ void EchoformProcessor::setStateInformation (const void* data, int sizeInBytes)
         if (! tree.hasProperty (look) && apvts.state.hasProperty (look)) tree.setProperty (look, apvts.state[look], nullptr);
     if (! tree.hasProperty ("scSeen")) tree.setProperty ("scSeen", true, nullptr);          // project from an older version: leave its sidechain alone
     apvts.replaceState (tree);
-    currentProgram = juce::jlimit (0, juce::jmax (0, getNumPrograms() - 1), (int) tree.getProperty ("program", 0));
+    tree.removeProperty ("program", nullptr);
     // make sure every parameter really takes the stored value (bool/choice parameters holding an
     // in-between normalised value would otherwise be skipped as "unchanged")
     for (auto child : tree)
@@ -1161,6 +1154,8 @@ void EchoformProcessor::setStateInformation (const void* data, int sizeInBytes)
         { const juce::SpinLock::ScopedLockType l (sampleLock); pendingBassSmp = bb; bassSmpPending = true; }
         bassSample = bb; keepAlive.add (bb);
     }
+    // a preset chosen in the host's browser: the open window shows its name at once
+    juce::MessageManager::callAsync ([this, alive = std::weak_ptr<int> (lifeToken)] { if (! alive.expired() && onPresetLoaded) onPresetLoaded(); });
 }
 
 juce::AudioProcessorEditor* EchoformProcessor::createEditor() { return new EchoformEditor (*this); }

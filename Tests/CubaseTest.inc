@@ -238,10 +238,17 @@ static void run()
         const auto mm = std::minmax_element (g.begin() + 2 * beat, g.end());
         CHECK (juce::Decibels::gainToDecibels (*mm.second / *mm.first) < 0.5f, "tiefer Dauerton (40 Hz) als Quelle: Pegel zittert " + juce::String (juce::Decibels::gainToDecibels (*mm.second / *mm.first), 2) + " dB");
     }
+    {   // a sound chosen in the host while the window is open: the window hears about it
+        EchoformProcessor a, b; a.applyFactorySound (3); juce::MemoryBlock mb; a.getStateInformation (mb);
+        int told = 0; b.onPresetLoaded = [&told] { ++told; }; b.setStateInformation (mb.getData(), (int) mb.getSize());
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (100); b.onPresetLoaded = nullptr;
+        CHECK (told >= 1, "Preset aus dem Cubase-Browser: das offene Fenster zeigt den neuen Namen");
+    }
     {   // host presets: written like Cubase writes them, and they load as the same sound
         juce::SharedResourcePointer<PresetLibrary> lib;
         auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("cellpresets", {});
         std::vector<PresetInfo> some; for (size_t i = 0; i < lib->all().size(); i += 97) if (lib->all()[i].isFactory()) some.push_back (lib->all()[i]);
+        const auto old = HostPresets::classics(); CHECK (old.size() == factoryPresets().size() - 1, "die alten Programme liegen als Presets bei"); for (auto& c : old) { for (auto& q : lib->all()) if (q.name == c.name) std::cout << "  doppelt: " << c.name << "\n"; }
         const auto t0 = juce::Time::getMillisecondCounterHiRes();
         const int n = HostPresets::write (EchoformProcessor::defaultState(), some, dir);
         const double ms = (juce::Time::getMillisecondCounterHiRes() - t0) / std::max (1, n);

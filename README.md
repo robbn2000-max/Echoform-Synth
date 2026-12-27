@@ -16,13 +16,19 @@ Es besteht aus drei Teilen, die unabhängig voneinander arbeiten:
 | **Sidechain** | Ducking über den Sidechain-Eingang (in Cubase per Sidechain-Taste) oder per MIDI-Trigger-Kanal, wahlweise für alles, Synth, Sampler oder Bass-Labor. |
 | **Effekte** | Stereo-Breite (monokompatibel, Bass bleibt in der Mitte), Chorus, Delay (Tempo-Sync, Ping-Pong), Hall, Master – gemeinsam für Synth und Sampler. |
 
-Dazu: 12 Werkspresets, eigene Presets (`Dokumente/CELL/Presets/*.efpreset`, inklusive eigener oder per Klang-Import erzeugter Wavetable), **Mutieren** (Klang zufällig variieren, Stärke einstellbar), **Zufall**, **Zurück** (Undo), skalierbare Oberfläche (50–200 %), Bildschirmtastatur.
+Dazu: eine Library mit über 1500 Sounds, eigene Presets (`Dokumente/CELL/Presets/*.efpreset`, inklusive eigener oder per Klang-Import erzeugter Wavetable), **Mutieren** (Klang zufällig variieren, Stärke einstellbar), **Zufall**, **Zurück** (Undo), skalierbare Oberfläche (50–200 %), Bildschirmtastatur.
 
 ## Cubase-spezifisch
 
 * VST3-Kategorie *Instrument | Synth | Sampler* → erscheint in Cubase unter Synth und Sampler.
 * Alle ~100 Parameter sind automatisierbar und in Gruppen sortiert (Synth Oszillatoren, Synth Filter, …, Sampler, Effekte) – so sind sie in der Automationsliste und bei der Quick-Control-Zuweisung schnell zu finden.
-* Werkspresets erscheinen in Cubases Programmliste; `.vstpreset`-Dateien und Projekte speichern den kompletten Zustand **inklusive des geladenen Samples** (als FLAC eingebettet, bis 60 s), Projekte bleiben also portabel.
+* **Preset-Browser:** Effektseite → „Alle Sounds in den Cubase-Browser legen“ schreibt die Library als `.vstpreset` in den Preset-Ordner des Systems. Danach öffnet ein Klick auf das Preset-Feld oben am Plug-in-Fenster den Cubase-Browser, gefiltert nach Kategorie, Unterkategorie, Stil und Charakter; in der MediaBay erscheinen die Sounds ebenso.
+* Projekte und `.vstpreset`-Dateien speichern den kompletten Zustand **inklusive des geladenen Samples** (als FLAC eingebettet, bis 121 s), Projekte bleiben also portabel.
+* **Sidechain:** Sidechain-Taste im Plug-in-Fenster drücken und die Kick-Spur als Quelle wählen; CELL hört dann von selbst darauf. „Release“ ist die Zeit, nach der der Klang wieder ganz da ist, beim Audio-Eingang wie bei MIDI-Triggern.
+* **Einzelausgänge:** *Studio → VST-Instrumente*, Rechtsklick auf CELL, *Ausgänge aktivieren*: „CELL Synth“, „CELL Sampler“, „CELL Bass“ und „CELL Kick“ als eigene Mixerkanäle, trocken und gleich laut wie im Mix.
+* **Automation** wird innerhalb eines Puffers in Schritten von 64 Samples interpoliert und klingt bei jeder Puffergröße gleich. Werte lassen sich eintippen, wie sie angezeigt werden: „2,5 kHz“, „350 ms“, „-6 dB“, „C#2“.
+* **Export:** zwei Exporte desselben Projekts sind identisch; zufällige Startphasen beginnen mit jedem Wiedergabestart von vorn.
+* Eine Instanz, die nichts spielt, schläft und kostet praktisch keine Rechenzeit.
 * Getrennte MIDI-Kanäle für Synth und Sampler: zwei MIDI-Spuren auf dieselbe Instanz routen.
 * LFO und Delay folgen dem Projekttempo. Notennamen nach Cubase-Konvention (C3 = MIDI 60).
 * Drag & Drop von Audiodateien aus Explorer/Finder oder der MediaBay.
