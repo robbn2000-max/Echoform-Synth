@@ -216,7 +216,11 @@ void SynthVoice::render (float* outL, float* outR, int n, const SynthParams& p, 
                     default: return 1.0f;
                 }
             };
-            const float warpFacA = warpFac (p.oscAWarpMode, sWarpA), warpFacB = warpFac (p.oscBWarpMode, sWarpB);
+            // sync runs the slave up to 8 times the note; on very high notes that would put its own fundamental past
+            // the Nyquist frequency, where it can only fold back. The amount is held where the slave stays audible.
+            syncCapA = p.oscAWarpMode == 1 ? std::clamp ((0.36f / std::max (incA, 1.0e-6f) - 1.0f) / 7.0f, 0.0f, 1.0f) : 1.0f;
+            syncCapB = p.oscBWarpMode == 1 ? std::clamp ((0.36f / std::max (incB, 1.0e-6f) - 1.0f) / 7.0f, 0.0f, 1.0f) : 1.0f;
+            const float warpFacA = warpFac (p.oscAWarpMode, std::min (sWarpA, syncCapA)), warpFacB = warpFac (p.oscBWarpMode, std::min (sWarpB, syncCapB));
             levelA = Wavetable::levelFor (incA * osInv * (1.0f + fmTarget) * warpFacA);
             levelB = Wavetable::levelFor (incB * osInv * warpFacB);
 
@@ -242,7 +246,7 @@ void SynthVoice::render (float* outL, float* outR, int n, const SynthParams& p, 
             fresh = false;
         }
         const float curWaveA = waveR.next(), curMix = mixR.next(), fmIdx = fmR.next();
-        const float waveB = waveBR.next(), warpA = warpAR.next(), warpB = warpBR.next(), noiseA = noiseAR.next(), noiseB = noiseBR.next();
+        const float waveB = waveBR.next(), warpA = std::min (warpAR.next(), syncCapA), warpB = std::min (warpBR.next(), syncCapB), noiseA = noiseAR.next(), noiseB = noiseBR.next();
         const float subGain = subR.next(), drive = driveR.next(), driveGain = 1.0f + drive * 6.0f, driveNorm = drive > 1e-5f ? 1.0f / std::sqrt (driveGain) : 1.0f;
 
         const float nzA = noiseA > 1e-5f ? rng.nextBi() * noiseA : 0.0f, nzB = noiseB > 1e-5f ? rng.nextBi() * noiseB : 0.0f;

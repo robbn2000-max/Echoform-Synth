@@ -48,6 +48,7 @@ private:
     int burstPos = 0;                        // samples since the note started (hit series)
     int ctrlCounter = 0;
     float incA = 0, incB = 0, incSub = 0;
+    float syncCapA = 1, syncCapB = 1;       // highest sync amount that keeps the slave below Nyquist
     // control-rate values live across render calls and glide to their next value sample by sample:
     // a block boundary or a MIDI event in the middle of a note must not leave a mark in the sound
     struct Ramp
