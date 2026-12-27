@@ -1,69 +1,8 @@
-name: Build CELL
-
-on:
-  push:
-  workflow_dispatch:
-
+name: Mac probe
+on: push
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            name: Windows
-          - os: macos-15
-            name: macOS
-          - os: ubuntu-24.04
-            name: Linux
+  probe:
+    strategy: { fail-fast: false, matrix: { os: [macos-14, macos-latest, macos-26, macos-15] } }
     runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Linux dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev \
-            libxext-dev libxcomposite-dev libfreetype-dev libfontconfig1-dev libgl1-mesa-dev xvfb ninja-build
-
-      - name: Configure
-        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
-
-      - name: Build
-        run: cmake --build build --config Release --parallel 4
-
-      - name: Run engine tests (Linux)
-        if: runner.os == 'Linux'
-        run: xvfb-run -a ./build/EchoformTests_artefacts/Release/EchoformTests
-
-      - name: Pack macOS bundles (keep permissions and signature)
-        if: runner.os == 'macOS'
-        run: |
-          mkdir -p dist
-          codesign --force --deep -s - build/Echoform_artefacts/Release/VST3/CELL.vst3
-          codesign --force --deep -s - build/Echoform_artefacts/Release/Standalone/CELL.app
-          lipo -info build/Echoform_artefacts/Release/VST3/CELL.vst3/Contents/MacOS/CELL
-          ditto -c -k --keepParent build/Echoform_artefacts/Release/VST3/CELL.vst3 dist/CELL-VST3-macOS.zip
-          ditto -c -k --keepParent build/Echoform_artefacts/Release/Standalone/CELL.app dist/CELL-App-macOS.zip
-
-      - name: Upload macOS
-        if: runner.os == 'macOS'
-        uses: actions/upload-artifact@v4
-        with:
-          name: CELL-macOS
-          path: dist/*.zip
-
-      - name: Upload VST3
-        if: runner.os != 'macOS'
-        uses: actions/upload-artifact@v4
-        with:
-          name: CELL-VST3-${{ matrix.name }}
-          path: build/Echoform_artefacts/Release/VST3/CELL.vst3
-
-      - name: Upload Standalone
-        if: runner.os != 'macOS'
-        uses: actions/upload-artifact@v4
-        with:
-          name: CELL-Standalone-${{ matrix.name }}
-          path: build/Echoform_artefacts/Release/Standalone
+    timeout-minutes: 3
+    steps: [ { run: "sw_vers; uname -m; sysctl -n hw.ncpu; cmake --version | head -1" } ]
