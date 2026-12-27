@@ -36,7 +36,7 @@ struct Measure { float peak, loud, holdRms, holdPeak, length, centroid, side, ce
 static Measure measure (EchoformProcessor& p, int note, float hold, double sr, Audio* keep = nullptr)
 {
     Measure r {};
-    auto a = play (p, note, 0.8f, hold, std::min (8.0, hold + 3.0), sr);
+    auto a = play (p, note, 0.8f, hold, std::max (hold + 0.5, std::min (8.0, hold + 3.0)), sr);
     if (keep) *keep = a;
     const int n = (int) a.l.size();
     std::vector<float> mono ((size_t) n); double sS = 0, sM = 0;

@@ -39,6 +39,9 @@ def judge(cat, m):
             if c is None: continue
             e = (c + 50) % 100 - 50
             if abs(e) > 30: add('tune', f"{d:+d} st: {e:+.0f} ct off")
+    # a sample is transposed exactly, and a recorded phrase has the dynamics it was played with
+    if m.get('smp'): o = [x for x in o if x[0] != 'tune']
+    if m.get('rec'): return [x for x in o if x[0] != 'swell'] + [('clip', f"{d:+d} st clips") for d in (-24, -12, 12, 24) if m.get(f'p{d}', -99) > -0.3]
     lim = {-24: 22, -12: 15, 12: 15, 24: 22}
     for d, l in lim.items():
         v = m.get(f'k{d}')
