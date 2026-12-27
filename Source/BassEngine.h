@@ -66,6 +66,7 @@ private:
     double lfoPhase = 0;
     float compEnv = 0;
     float monoLpL = 0, monoLpR = 0, monoLpL2 = 0, monoLpR2 = 0;
+    float dcXL = 0, dcXR = 0, dcYL = 0, dcYR = 0;
     double sr = 44100.0;
     uint64_t ageCounter = 0; uint32_t seed = 11;
     float lastPitch = -1, bend = 0; bool sustainPedal = false;
