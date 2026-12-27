@@ -199,6 +199,7 @@ static Context contextFor (const juce::String& id)
     if (id == "fltKey") { with ({ { "cutoff", 900 } }); c.events = noteScenario (88); }
     // envelopes
     if (id == "modA" || id == "modD" || id == "modS" || id == "modR") with ({ { "pitchEnv", 0.5f }, { "modS", id == "modS" ? 0.0f : 0.4f } });
+    if (id == "burstTime") with ({ { "burstHits", 4.0f } });
     if (id == "dropTime" || id == "dropCurve") with ({ { "dropAmt", 12.0f }, { "dropTime", id == "dropCurve" ? 0.06f : 0.04f } });
     if (id == "fmEnv") with ({ { "fmAmount", 0.2f } });
     if (id == "mixEnv") with ({ { "oscMix", 0.5f } });

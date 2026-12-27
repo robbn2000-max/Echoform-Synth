@@ -21,7 +21,7 @@ void SynthVoice::start (int n, float vel, float startPitch, bool retrigger, uint
             for (auto& ph : phaseU) ph = rng.next01();
         }
         lfoPhase = 0; lfoTime = 0; lfoSh = rng.nextBi();
-        amp.noteOn(); mod.noteOn(); dropT = 0;
+        amp.noteOn(); mod.noteOn(); dropT = 0; burstPos = 0;
     }
     active = true; ctrlCounter = 0;
 }
@@ -40,7 +40,7 @@ inline float SynthVoice::renderWave (float t, float dt, float wave) const
         v += polyBlep (t, dt);
         float t2 = t - pw; if (t2 < 0) t2 += 1.0f;
         v -= polyBlep (t2, dt);
-        return v;
+        return v - (2.0f * pw - 1.0f);   // narrow pulses carry a DC offset that would thump and eat headroom
     };
     switch (seg)
     {
@@ -94,6 +94,10 @@ void SynthVoice::render (float* outL, float* outR, int n, const SynthParams& p, 
         uR[k] = std::sqrt (1.0f + pan) * norm;
     }
     const bool stereo = U > 1;
+    // hit series (claps): short decaying hits before the main envelope is heard at full length
+    const int burstGap = std::max (1, (int) (p.burstTime * 0.001f * fsr));
+    const int burstLen = (std::clamp (p.burstHits, 1, 6) - 1) * burstGap;
+    const float burstCoef = 4.2f / (float) burstGap;
 
     for (int i = 0; i < n; ++i)
     {
@@ -221,7 +225,8 @@ void SynthVoice::render (float* outL, float* outR, int n, const SynthParams& p, 
 
         const float e = amp.next();
         mod.next();
-        const float g = e * velGain * tremolo * 0.35f;
+        float g = e * velGain * tremolo * 0.35f;
+        if (burstPos < burstLen) { g *= std::exp (-burstCoef * (float) (burstPos % burstGap)); ++burstPos; }
         if (outR != nullptr) { outL[i] += yL * g; outR[i] += yR * g; }
         else outL[i] += 0.5f * (yL + yR) * g;
         if (! amp.active()) { active = false; mod.reset(); break; }

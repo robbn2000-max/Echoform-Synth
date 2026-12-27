@@ -275,6 +275,7 @@ void EchoformProcessor::setParamValue (const juce::String& id, float realValue)
     if (auto* p = apvts.getParameter (id))
     {
         const auto norm = p->convertTo0to1 (realValue);
+        if (juce::approximatelyEqual (p->getValue(), norm)) return;   // no needless automation events
         p->beginChangeGesture();
         p->setValueNotifyingHost (norm);
         p->endChangeGesture();
@@ -297,25 +298,29 @@ std::map<juce::String, float> EchoformProcessor::synthValues() const
 // =================================================================== mutate / undo
 void EchoformProcessor::pushUndoSnapshot()
 {
-    std::vector<float> snap;
+    UndoStep step;
     for (auto& d : paramDefs())
-        if (isSynthParam (d) || juce::String (d.group) == "fx")
-            snap.push_back (apvts.getParameter (d.id)->getValue());
-    undoStack.push_back (std::move (snap));
+        if (isPatchParam (d)) step.values.push_back (apvts.getParameter (d.id)->getValue());
+    step.table = customTable; step.presetId = currentPresetId(); step.presetName = currentPresetName();
+    undoStack.push_back (std::move (step));
     if (undoStack.size() > 64) undoStack.erase (undoStack.begin());
 }
 
 bool EchoformProcessor::undo()
 {
     if (undoStack.empty()) return false;
-    auto snap = undoStack.back(); undoStack.pop_back();
+    auto step = undoStack.back(); undoStack.pop_back();
     size_t i = 0;
     for (auto& d : paramDefs())
-        if (isSynthParam (d) || juce::String (d.group) == "fx")
+        if (isPatchParam (d))
         {
             auto* p = apvts.getParameter (d.id);
-            p->beginChangeGesture(); p->setValueNotifyingHost (snap[i++]); p->endChangeGesture();
+            const float v = step.values[i++];
+            if (juce::approximatelyEqual (p->getValue(), v)) continue;
+            p->beginChangeGesture(); p->setValueNotifyingHost (v); p->endChangeGesture();
         }
+    if (step.table != nullptr && step.table != customTable) useWavetable (step.table);
+    setCurrentPreset (step.presetId, step.presetName);
     return true;
 }
 
@@ -363,23 +368,74 @@ void EchoformProcessor::randomize()
 }
 
 // =================================================================== presets on disk
-juce::File EchoformProcessor::userPresetFolder()
+juce::File EchoformProcessor::userPresetFolder() { return PresetLibrary::presetFolder(); }
+
+bool EchoformProcessor::isPatchParam (const ParamDef& d)
 {
-    const auto docs = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
-    auto f = docs.getChildFile ("CELL").getChildFile ("Presets");
-    // presets saved under the former name "Echoform" move along once
-    const auto old = docs.getChildFile ("Echoform").getChildFile ("Presets");
-    if (! f.isDirectory() && old.isDirectory()) { f.getParentDirectory().createDirectory(); old.copyDirectoryTo (f); }
-    f.createDirectory();
-    return f;
+    // MIDI channels and key zones belong to the project, not to a sound
+    static const juce::StringArray keep { "synthChan", "bassChan", "bassKeyLow", "bassKeyHigh" };
+    const juce::String g (d.group), id (d.id);
+    if (keep.contains (id)) return false;
+    return isSynthParam (d) || g == "fx" || g == "bass" || g == "kick" || id == "smpOn";
 }
 
-bool EchoformProcessor::saveUserPreset (const juce::File& f)
+void EchoformProcessor::setCurrentPreset (const juce::String& id, const juce::String& name)
+{
+    apvts.state.setProperty ("presetId", id, nullptr);
+    apvts.state.setProperty ("presetName", name, nullptr);
+    if (onPresetLoaded) onPresetLoaded();
+}
+
+void EchoformProcessor::useWavetable (Wavetable::Ptr t)
+{
+    { const juce::SpinLock::ScopedLockType l (sampleLock); pendingTable = t; tablePending = true; }
+    customTable = t; tableKeepAlive.addIfNotAlreadyThere (t);
+}
+
+void EchoformProcessor::resetPatch()
+{
+    for (auto& d : paramDefs())
+        if (isPatchParam (d)) setParamValue (d.id, d.def);
+    // a preset only plays the modules it names; without a word it is a synth sound
+    setParamValue ("synthOn", 1.0f); setParamValue ("bassOn", 0.0f); setParamValue ("smpOn", 0.0f);
+}
+
+bool EchoformProcessor::loadLibraryPreset (const PresetInfo& preset)
+{
+    if (! preset.isFactory())
+    {
+        if (! loadUserPreset (preset.file)) return false;
+        setCurrentPreset (preset.id, preset.name);
+        return true;
+    }
+    pushUndoSnapshot();
+    std::map<juce::String, float> v;
+    for (auto& d : paramDefs()) if (isPatchParam (d)) v[d.id] = d.def;
+    v["synthOn"] = 1.0f; v["bassOn"] = 0.0f; v["smpOn"] = 0.0f;
+    for (auto& [id, x] : preset.values) v[id] = x;
+    for (auto& [id, x] : v) setParamValue (id, x);
+    setCurrentPreset (preset.id, preset.name);
+    return true;
+}
+
+bool EchoformProcessor::saveUserPreset (const juce::File& f, const PresetInfo* meta)
 {
     juce::ValueTree t ("ECHOFORM_PRESET");
-    t.setProperty ("version", 1, nullptr);
+    t.setProperty ("version", 2, nullptr);
+    if (meta != nullptr)
+    {
+        t.setProperty ("name", meta->name, nullptr);
+        t.setProperty ("category", meta->category, nullptr);
+        t.setProperty ("genres", meta->genres.joinIntoString ("|"), nullptr);
+        if (! meta->tags.isEmpty()) t.setProperty ("tags", meta->tags.joinIntoString (" "), nullptr);
+        t.setProperty ("note", meta->note, nullptr);
+        t.setProperty ("hold", meta->hold, nullptr);
+        if (meta->brightness > 0) t.setProperty ("brightness", meta->brightness, nullptr);
+        if (meta->length > 0) t.setProperty ("length", meta->length, nullptr);
+    }
+    const bool withSampler = getParamValue ("smpOn") > 0.5f && currentSample != nullptr;
     for (auto& d : paramDefs())
-        if (isSynthParam (d) || juce::String (d.group) == "fx")
+        if (isPatchParam (d) || (withSampler && isSamplerParam (d) && juce::String (d.id) != "smpChan"))
         {
             juce::ValueTree p ("P"); p.setProperty ("id", d.id, nullptr); p.setProperty ("v", getParamValue (d.id), nullptr);
             t.appendChild (p, nullptr);
@@ -394,6 +450,8 @@ bool EchoformProcessor::saveUserPreset (const juce::File& f)
         SampleData::Ptr sd = makeSample (b, 44100.0, customTable->name, {});
         writeSampleTree (t, "WAVETABLE", sd.get());
     }
+    if (withSampler) writeSampleTree (t, "SAMPLE", currentSample.get());
+    if (getParamValue ("bassOn") > 0.5f && getParamValue ("kickSource") > 0.5f) writeSampleTree (t, "KICK", kickSample.get());
     if (auto xml = t.createXml()) return xml->writeTo (f);
     return false;
 }
@@ -404,13 +462,24 @@ bool EchoformProcessor::loadUserPreset (const juce::File& f)
     if (xml == nullptr || ! xml->hasTagName ("ECHOFORM_PRESET")) return false;
     pushUndoSnapshot();
     auto t = juce::ValueTree::fromXml (*xml);
-    for (auto c : t) if (c.hasType ("P")) setParamValue (c["id"].toString(), (float) c["v"]);
     if (auto w = readSampleTree (t.getChildWithName ("WAVETABLE")))
+        useWavetable (Wavetable::fromAudio (w->audio.getReadPointer (0), w->audio.getNumSamples(), 44100.0, w->name));
+    if (auto s = readSampleTree (t.getChildWithName ("SAMPLE")))
     {
-        auto tb = Wavetable::fromAudio (w->audio.getReadPointer (0), w->audio.getNumSamples(), 44100.0, w->name);
-        { const juce::SpinLock::ScopedLockType l (sampleLock); pendingTable = tb; tablePending = true; }
-        customTable = tb; tableKeepAlive.add (tb);
+        { const juce::SpinLock::ScopedLockType l (sampleLock); pendingSample = s; samplePending = true; }
+        currentSample = s; keepAlive.add (s);
     }
+    if (auto k = readSampleTree (t.getChildWithName ("KICK")))
+    {
+        { const juce::SpinLock::ScopedLockType l (sampleLock); pendingKick = k; kickPending = true; }
+        kickSample = k; keepAlive.add (k);
+    }
+    // presets from older versions list only synth and effects: everything else falls back to its default
+    resetPatch();
+    const bool old = (int) t["version"] < 2;
+    for (auto c : t)
+        if (c.hasType ("P") && ! (old && c["id"].toString() == "synthOn")) setParamValue (c["id"].toString(), (float) c["v"]);
+    setCurrentPreset ({}, t.getProperty ("name", f.getFileNameWithoutExtension()).toString());
     return true;
 }
 

@@ -8,6 +8,7 @@
 #include "Effects.h"
 #include "SoundMatcher.h"
 #include "Presets.h"
+#include "PresetLibrary.h"
 #include "BassEngine.h"
 #include "Sidechain.h"
 #include "Wavetable.h"
@@ -90,8 +91,14 @@ public:
     void randomize();
     void resetSynthToDefaults();
     void applyBassPreset (int index);
-    bool saveUserPreset (const juce::File& f);
+    // presets: complete patches (synth, bass lab, effects, which modules sound; the sampler only if it is on)
+    static bool isPatchParam (const ef::ParamDef& d);
+    bool loadLibraryPreset (const ef::PresetInfo& preset);
+    bool saveUserPreset (const juce::File& f, const ef::PresetInfo* meta = nullptr);
     bool loadUserPreset (const juce::File& f);
+    juce::String currentPresetId() const   { return apvts.state.getProperty ("presetId").toString(); }
+    juce::String currentPresetName() const { return apvts.state.getProperty ("presetName").toString(); }
+    void setCurrentPreset (const juce::String& id, const juce::String& name);
     static juce::File userPresetFolder();
 
     std::atomic<float> outputLevel { 0.0f };
@@ -148,7 +155,10 @@ private:
     juce::SpinLock previewLock;
     std::vector<float> previewBuf;
     double previewStep = 1.0, previewFrac = 0, previewRate = 44100.0;
-    std::vector<std::vector<float>> undoStack;
+    struct UndoStep { std::vector<float> values; ef::Wavetable::Ptr table; juce::String presetId, presetName; };
+    std::vector<UndoStep> undoStack;
+    void useWavetable (ef::Wavetable::Ptr t);
+    void resetPatch();
     juce::Random random;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (EchoformProcessor)

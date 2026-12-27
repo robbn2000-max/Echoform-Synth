@@ -44,6 +44,7 @@ private:
     float lfoPhase = 0, lfoValue = 0, lfoSh = 0, lfoTime = 0;
     float driftValue = 0, driftTarget = 0;
     float dropT = 0;                         // time since the note started (pitch drop)
+    int burstPos = 0;                        // samples since the note started (hit series)
     int ctrlCounter = 0;
     float incA = 0, incB = 0, incSub = 0;
     Adsr amp, mod;

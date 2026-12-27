@@ -54,6 +54,7 @@ struct SynthParams
     float oscMix = 0.0f, subLevel = 0, fmAmount = 0, fmEnv = 0;
     float pitchEnv = 0, waveEnv = 0, mixEnv = 0, drift = 0;
     float dropAmt = 0, dropTime = 0.04f, dropCurve = 1;   // curve 1 = exponential fall, higher = holds longer, then falls faster;   // 808 pitch drop: start offset (semitones) decaying with time constant dropTime
+    int   burstHits = 1; float burstTime = 11;   // clap-like series of quick hits at the note start (ms apart)
     int   uniVoices = 1; float uniDetune = 0, uniWidth = 0;   // unison on oscillator A
     int   fltMode = 0;
     float cutoff = 8000, reso = 0.1f, fltEnv = 0, fltKey = 0.5f, fltDrive = 0;
