@@ -283,7 +283,7 @@ bool SampleLibrary::skipDirectory (const juce::File& d)
         "node_modules", ".git", ".cache", ".trash", "library",
         "itunes", "podcasts", "voice memos", "sprachmemos", "audiobooks", "apple music", "spotify", "whatsapp", "telegram" };
     if (n.startsWith (".")) return true;
-    if (n == juce::String::fromUTF8 ("h\xc3\xb6rb\xc3\xbccher")) return true;
+    if (n == juce::String::fromUTF8 ("h\xc3\xb6rb\xc3\xbc" "cher")) return true;
     if (! skip.contains (n)) return false;
     // keep the audio part of the macOS library
     return true;
