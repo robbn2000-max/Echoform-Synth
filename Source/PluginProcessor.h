@@ -178,4 +178,5 @@ private:
     juce::Random random;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (EchoformProcessor)
+    std::shared_ptr<int> lifeToken = std::make_shared<int> (0);
 };

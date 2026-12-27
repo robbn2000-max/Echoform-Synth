@@ -17,6 +17,8 @@ class CrtScreen : public juce::Component, public juce::TooltipClient, private ju
 {
 public:
     explicit CrtScreen (juce::Component& stageToShow);
+    ~CrtScreen() override;
+    void visibilityChanged() override;
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -38,7 +40,11 @@ public:
     // stage point -> display point (numerical inverse of toStage)
     juce::Point<float> toDisplay (juce::Point<float> stagePoint) const;
 
-    float curvature = 0.035f;   // 0 = flat; 0.035 bends the edges by ~3.5 %
+    float curvature = 0.035f;
+
+    // repaint statistics (tests / diagnostics): number of paints and display pixels warped
+    struct Stats { juce::int64 paints = 0, pixels = 0, stagePixels = 0; double ms = 0; juce::Array<juce::Rectangle<int>> clips, stageRects; };
+    Stats stats;   // 0 = flat; 0.035 bends the edges by ~3.5 %
 
     // tube animations: switching the set on (a bright line opens into the picture) and a short
     // "channel change" roll with noise when the page changes
@@ -51,6 +57,13 @@ private:
     juce::Component* hovered() const;
     juce::Rectangle<int> displayAreaFor (juce::Rectangle<int> stageArea) const;
     void renderStage (juce::Rectangle<int> stageArea, float scale);
+    void warp (juce::Rectangle<int> displayArea, float scale);
+    juce::Rectangle<int> clipToStageArea (juce::Rectangle<int> displayClip) const;
+    void stageChanged (juce::Rectangle<int> stageLocalArea);
+    struct StageWatcher;
+    juce::RectangleList<int> stageDirty;   // stage areas whose cached pixels are stale (screen coords)
+    juce::RectangleList<int> outDirty;     // display areas whose warped pixels are stale
+    bool watching = false;
     void timerCallback() override;
 
     enum class Anim { none, powerOn, channel };
@@ -65,7 +78,6 @@ private:
     juce::Image out;        // warped pixels
     std::vector<float> rowX0, rowY0, rowGain, rowBorder;   // geometry of one row
     float cacheScale = 0;
-    juce::Rectangle<int> selfRequested;
     bool forwarding = false;
 };
 } // namespace ef

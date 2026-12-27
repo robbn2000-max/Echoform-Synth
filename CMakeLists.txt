@@ -92,7 +92,7 @@ target_link_libraries(Echoform
 if(ECHOFORM_BUILD_TESTS)
   juce_add_console_app(EchoformTests PRODUCT_NAME "EchoformTests")
   target_sources(EchoformTests PRIVATE Tests/EngineTests.cpp ${ECHOFORM_DSP_SOURCES} Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/UiComponents.cpp Source/LibraryPage.cpp Source/WorldArt.cpp Source/CrtScreen.cpp)
-  target_compile_definitions(EchoformTests PRIVATE ${ECHOFORM_DEFS} JucePlugin_Name="CELL" ECHOFORM_TEST_BUILD=1
+  target_compile_definitions(EchoformTests PRIVATE ${ECHOFORM_DEFS} JucePlugin_Name="CELL" ECHOFORM_TEST_BUILD=1 JUCE_MODAL_LOOPS_PERMITTED=1
     JucePlugin_IsSynth=1 JucePlugin_WantsMidiInput=1 JucePlugin_ProducesMidiOutput=0 JucePlugin_IsMidiEffect=0)
   target_link_libraries(EchoformTests PRIVATE EchoformFonts CellLibraryData juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
 endif()

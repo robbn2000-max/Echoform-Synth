@@ -253,9 +253,11 @@ void EchoformProcessor::setCurrentProgram (int index)
 {
     if (! juce::isPositiveAndBelow (index, (int) factoryPresets().size())) return;
     currentProgram = index;
+    apvts.state.setProperty ("program", index, nullptr);     // so the host shows the right name after reloading a project
     resetSynthToDefaults();
     for (auto& [id, v] : factoryPresets()[(size_t) index].values) setParamValue (id, v);
-    if (onPresetLoaded) juce::MessageManager::callAsync ([this] { if (onPresetLoaded) onPresetLoaded(); });
+    // the processor may be gone by the time the message arrives (host deleted the track)
+    if (onPresetLoaded) juce::MessageManager::callAsync ([this, alive = std::weak_ptr<int> (lifeToken)] { if (! alive.expired() && onPresetLoaded) onPresetLoaded(); });
 }
 
 void EchoformProcessor::resetSynthToDefaults()
@@ -890,6 +892,7 @@ void EchoformProcessor::setStateInformation (const void* data, int sizeInBytes)
     tree.removeChild (bsx, nullptr);
     tree.removeChild (wt, nullptr);
     apvts.replaceState (tree);
+    currentProgram = juce::jlimit (0, juce::jmax (0, getNumPrograms() - 1), (int) tree.getProperty ("program", 0));
     // make sure every parameter really takes the stored value (bool/choice parameters holding an
     // in-between normalised value would otherwise be skipped as "unchanged")
     for (auto child : tree)
