@@ -96,3 +96,15 @@ if(ECHOFORM_BUILD_TESTS)
     JucePlugin_IsSynth=1 JucePlugin_WantsMidiInput=1 JucePlugin_ProducesMidiOutput=0 JucePlugin_IsMidiEffect=0)
   target_link_libraries(EchoformTests PRIVATE EchoformFonts CellLibraryData juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
 endif()
+
+# Dauertest-Host: lädt CELL.vst3 wie eine DAW und testet stundenlang (Tools/SoakHost)
+option(ECHOFORM_BUILD_SOAK "Build the CellSoak VST3 soak-test host" OFF)
+if(ECHOFORM_BUILD_SOAK)
+  juce_add_console_app(CellSoak PRODUCT_NAME "CellSoak")
+  target_sources(CellSoak PRIVATE Tools/SoakHost/SoakMain.cpp)
+  target_compile_definitions(CellSoak PRIVATE
+    JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_AU=0 JUCE_MODAL_LOOPS_PERMITTED=1
+    JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_DISPLAY_SPLASH_SCREEN=0)
+  target_link_libraries(CellSoak PRIVATE juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra
+    juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
+endif()

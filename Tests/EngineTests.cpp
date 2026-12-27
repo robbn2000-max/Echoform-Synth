@@ -612,6 +612,7 @@ static void testStereo()
 }
 
 #include "ParamSweep.inc"
+#include "SpikeTest.inc"
 
 static ParamControl* findControl (juce::Component& c, const juce::String& id)
 {
@@ -717,6 +718,8 @@ int main()
     if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_LIBTEST", {}).isNotEmpty()) { libcheck::testPresetLibrary(); libcheck::testBlockBoundaries(); libcheck::testSoundChange(); return failures; }
     if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_MAPPING", {}).isNotEmpty()) { testKeyMapping(); return failures; }
     if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_CRT", {}).isNotEmpty()) { testCrtMouse(); return failures; }
+    if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_SPIKES", {}).isNotEmpty()) { spikeTest(); return 0; }
+    if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_TAILSTATE", {}); d.isNotEmpty()) { tailStateTest (juce::File (d)); return 0; }
     if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_PARAMS", {}).isNotEmpty()) { testEveryParam(); std::cout << (failures == 0 ? "\nALL TESTS PASSED\n" : "\nFAILURES\n"); return failures; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_COMPARE", {}); d.isNotEmpty()) { comparePairs (juce::File (d)); return 0; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_HOLDTEST", {}); d.isNotEmpty()) { holdTest (juce::File (d)); return 0; }
