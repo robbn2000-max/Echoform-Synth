@@ -45,7 +45,7 @@ void SynthVoice::start (int n, float vel, float startPitch, bool retrigger, uint
         if (! active)
         {
             phaseA = phaseB = phaseSub = 0; f1.reset(); f2.reset(); f1R.reset(); f2R.reset();
-            rng.seed (seed); driftValue = driftTarget = 0; lastB = 0; dcL = dcR = 0; fresh = true;
+            rng.seed (seed); driftValue = driftTarget = 0; lastB = 0; dcL = dcR = 0; drvPrevL = drvPrevR = 0; fresh = true;
             // unison voices start at random phases (no phasey "all start together" attack)
             for (auto& ph : phaseU) ph = rng.next01();
         }
@@ -53,6 +53,13 @@ void SynthVoice::start (int n, float vel, float startPitch, bool retrigger, uint
         amp.noteOn(); mod.noteOn(); dropT = 0; burstPos = 0; burstNew = true;
     }
     active = true; ctrlCounter = 0;
+}
+
+// log(cosh(u)), the antiderivative of tanh, without overflow for large |u|
+static inline float logCosh (float u)
+{
+    const float a = std::abs (u);
+    return a + std::log1p (std::exp (-2.0f * a)) - 0.69314718f;
 }
 
 inline float SynthVoice::renderWave (float t, float dt, float wave) const
@@ -115,6 +122,7 @@ void SynthVoice::render (float* outL, float* outR, int n, const SynthParams& p, 
         decL.clear(); decR.clear();
     }
     const int os = over; const float osInv = 1.0f / (float) os;
+    const Wavetable* const analog = analogMorphTable();   // band-limited Analog-Morph shapes
     const float dcCoef = 1.0f - std::exp (-kTwoPi * 4.0f / fsr);
     const float knob = 1.0f - std::exp (-(float) kCtrl / (0.003f * fsr));
     const float lfoCoef = p.lfoWave < 2 ? 1.0f : 1.0f - std::exp (-(float) kCtrl / (0.0012f * fsr));   // jumps of saw, square and random are rounded
@@ -194,8 +202,19 @@ void SynthVoice::render (float* outL, float* outR, int n, const SynthParams& p, 
             float fm = std::clamp (sFm + p.fmEnv * modEnv, 0.0f, 1.0f);
             const float fmTarget = fm * fm * 2.5f;
             fmR.to (fmTarget, kCtrl, fresh);
-            const float warpFacA = p.oscAWarpMode == 1 ? 1.0f + 7.0f * sWarpA : 1.0f;
-            const float warpFacB = p.oscBWarpMode == 1 ? 1.0f + 7.0f * sWarpB : 1.0f;
+            // a warped phase runs faster than the note in parts of the cycle (sync: everywhere, bends: up to their
+            // steepest slope); the table level has to leave room for that or the extra partials fold back
+            auto warpFac = [] (int mode, float w)
+            {
+                switch (mode)
+                {
+                    case 1:  return 1.0f + 7.0f * w;
+                    case 2: case 3: return 1.0f + 4.0f * w;
+                    case 4:  return 1.0f + 3.0f * w;
+                    default: return 1.0f;
+                }
+            };
+            const float warpFacA = warpFac (p.oscAWarpMode, sWarpA), warpFacB = warpFac (p.oscBWarpMode, sWarpB);
             levelA = Wavetable::levelFor (incA * osInv * (1.0f + fmTarget) * warpFacA);
             levelB = Wavetable::levelFor (incB * osInv * warpFacB);
 
@@ -233,17 +252,35 @@ void SynthVoice::render (float* outL, float* outR, int n, const SynthParams& p, 
         {
             // oscillator B
             const float tb = p.oscBWarpMode > 0 ? warpPhase ((float) phaseB, p.oscBWarpMode, warpB) : (float) phaseB;
-            float b = (p.oscBType == 1 && p.tableB != nullptr) ? p.tableB->lookup (tb, waveB, levelB) : renderWave (tb, sB, waveB);
+            const Wavetable* const tabB = (p.oscBType == 1 && p.tableB != nullptr) ? p.tableB : analog;
+            float b = tabB->lookup (tb, waveB, levelB);
+            if (p.oscBWarpMode == 1)
+            {
+                const float tp = (float) phaseB, dt = std::min (0.5f, sB);
+                if (tp < dt || tp > 1.0f - dt)
+                    b += 0.5f * (tabB->lookup (0.0f, waveB, levelB) - tabB->lookup (warpPhase (0.99999f, 1, warpB), waveB, levelB)) * polyBlep (tp, dt);
+            }
             if (noiseB > 1e-5f) b = b * (1.0f - noiseB) + nzB;
             phaseB += sB; if (phaseB >= 1.0) phaseB -= 1.0;
 
             // oscillator A (phase modulated by B), optionally as a unison stack
+            const Wavetable* const tabA = (p.oscAType == 1 && p.tableA != nullptr) ? p.tableA : analog;
             auto oscA = [&] (double ph, float inc)
             {
-                float ta = (float) ph + fmIdx * b;
-                ta -= std::floor (ta);
-                if (p.oscAWarpMode > 0) ta = warpPhase (ta, p.oscAWarpMode, warpA);
-                return (p.oscAType == 1 && p.tableA != nullptr) ? p.tableA->lookup (ta, curWaveA, levelA) : renderWave (ta, inc * (1.0f + fmIdx), curWaveA);
+                const float t0 = (float) ph + fmIdx * b;
+                const float ta = t0 - std::floor (t0);
+                float v = tabA->lookup (p.oscAWarpMode > 0 ? warpPhase (ta, p.oscAWarpMode, warpA) : ta, curWaveA, levelA);
+                if (p.oscAWarpMode == 1)
+                {
+                    // hard sync: the wave restarts mid-cycle at every wrap; a band-limited step smooths that jump
+                    const float dt = std::min (0.5f, inc * (1.0f + fmIdx));
+                    if (ta < dt || ta > 1.0f - dt)
+                    {
+                        const float jump = tabA->lookup (0.0f, curWaveA, levelA) - tabA->lookup (warpPhase (0.99999f, 1, warpA), curWaveA, levelA);
+                        v += 0.5f * jump * polyBlep (ta, dt);
+                    }
+                }
+                return v;
             };
             float aL = 0, aR = 0;
             if (! stereo) aL = aR = oscA (phaseA, sA);
@@ -258,15 +295,22 @@ void SynthVoice::render (float* outL, float* outR, int n, const SynthParams& p, 
             if (noiseA > 1e-5f) { aL = aL * (1.0f - noiseA) + nzA; aR = aR * (1.0f - noiseA) + nzA; }
             phaseA += sA; if (phaseA >= 1.0) phaseA -= 1.0;
 
-            auto mixDown = [&] (float a)
+            auto mixDown = [&] (float a, float& prev)
             {
                 const float x = a * (1.0f - curMix) + b * curMix + sub;
-                if (drive <= 1e-5f) return x;
-                const float shaped = fastTanh (x * driveGain) * driveNorm;
+                if (drive <= 1e-5f) { prev = 0.0f; return x; }
+                // tanh with first-order antiderivative anti-aliasing: the slope of log(cosh) between two samples
+                // instead of tanh at a point, so the hard edges of strong drive do not fold back into the audio band
+                const float u = x * driveGain, du = u - prev;
+                float sh;
+                if (std::abs (du) > 1.0e-3f) sh = (logCosh (u) - logCosh (prev)) / du;
+                else sh = fastTanh (0.5f * (u + prev));
+                prev = u;
+                const float shaped = sh * driveNorm;
                 return drive < 0.05f ? x + (shaped - x) * drive * 20.0f : shaped;     // fades in, no jump when the knob leaves zero
             };
-            xL = mixDown (aL);
-            xR = stereo ? mixDown (aR) : xL;
+            xL = mixDown (aL, drvPrevL);
+            xR = stereo ? mixDown (aR, drvPrevR) : xL;
             if (os > 1) { decL.push (xL); if (stereo) decR.push (xR); }
         }
         if (os > 1) { xL = decL.read(); if (stereo) xR = decR.read(); }

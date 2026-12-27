@@ -19,7 +19,7 @@ static std::vector<float> resampleCycle (const std::vector<float>& c)
     return out;
 }
 
-Wavetable::Ptr Wavetable::fromCycles (const std::vector<std::vector<float>>& cycles, const juce::String& nm)
+Wavetable::Ptr Wavetable::fromCycles (const std::vector<std::vector<float>>& cycles, const juce::String& nm, bool normalise)
 {
     Ptr t = new Wavetable();
     t->name = nm;
@@ -48,8 +48,11 @@ Wavetable::Ptr Wavetable::fromCycles (const std::vector<std::vector<float>>& cyc
             dst[size] = dst[0];
         }
     }
-    const float g = 1.0f / peak;
-    for (auto& v : t->data) v *= g;
+    if (normalise)
+    {
+        const float g = 1.0f / peak;
+        for (auto& v : t->data) v *= g;
+    }
     return t;
 }
 
@@ -203,7 +206,44 @@ static std::vector<Wavetable::Ptr>& builtins()
     return t;
 }
 
-void initBuiltinWavetables() { (void) builtins(); }
+const Wavetable* analogMorphTable()
+{
+    static Wavetable::Ptr t = []
+    {
+        constexpr int frames = 129;
+        std::vector<std::vector<float>> cycles;
+        for (int f = 0; f < frames; ++f)
+        {
+            const float w = (float) f / (float) (frames - 1) * 4.0f;
+            const int seg = std::min (3, (int) w);
+            const float fr = w - (float) seg;
+            std::vector<float> c (Wavetable::size);
+            for (int i = 0; i < Wavetable::size; ++i)
+            {
+                const float ph = (float) i / (float) Wavetable::size;
+                const float sine = std::sin (6.2831853f * ph);
+                const float tri = ph < 0.25f ? 4.0f * ph : (ph < 0.75f ? 2.0f - 4.0f * ph : 4.0f * ph - 4.0f);
+                float t2 = ph + 0.5f; if (t2 >= 1.0f) t2 -= 1.0f;
+                const float saw = 2.0f * t2 - 1.0f;
+                auto pulse = [ph] (float pw) { return (ph < pw ? 1.0f : -1.0f) - (2.0f * pw - 1.0f); };
+                float v;
+                switch (seg)
+                {
+                    case 0:  v = sine * (1.0f - fr) + tri * fr; break;
+                    case 1:  v = tri * (1.0f - fr) + saw * fr; break;
+                    case 2:  v = saw * (1.0f - fr) + pulse (0.5f) * fr; break;
+                    default: v = pulse (0.5f - 0.42f * fr); break;
+                }
+                c[(size_t) i] = v;
+            }
+            cycles.push_back (std::move (c));
+        }
+        return Wavetable::fromCycles (cycles, "Analog-Morph", false);
+    }();
+    return t.get();
+}
+
+void initBuiltinWavetables() { (void) builtins(); (void) analogMorphTable(); }
 
 const juce::StringArray& wavetableNames()
 {

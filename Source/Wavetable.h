@@ -13,7 +13,7 @@ public:
     static constexpr int size = 2048, levels = 10, stride = size + 1;
 
     // frames: single cycles of any length (resampled to 2048)
-    static Ptr fromCycles (const std::vector<std::vector<float>>& cycles, const juce::String& name);
+    static Ptr fromCycles (const std::vector<std::vector<float>>& cycles, const juce::String& name, bool normalise = true);
     // arbitrary audio: either 2048-sample frames (Serum/Vital style) or a sound that gets sliced into cycles
     static Ptr fromAudio (const float* data, int len, double sampleRate, const juce::String& name);
 
@@ -50,5 +50,8 @@ const juce::StringArray& wavetableNames();       // built-ins + "Eigene (importi
 int customWavetableIndex();
 const Wavetable* builtinWavetable (int index);    // thread-safe after initBuiltinWavetables()
 void initBuiltinWavetables();
+// the Analog-Morph oscillator (sine > triangle > saw > square > narrow pulse) as a band-limited table: same shapes and
+// level as the formulas, but clean up to the top octave without oversampling
+const Wavetable* analogMorphTable();
 float warpPhase (float t, int mode, float amount);
 } // namespace ef

@@ -1,6 +1,6 @@
 // ECHOFORM_ALIAS=1: aliasing of the synth oscillators. Each setting plays one high note through an open filter with
 // drift, unison and effects off; the energy that does not sit on a harmonic of the note (folded-back partials) is
-// reported relative to the whole signal. Clean digital oscillators stay below about -60 dB.
+// below 18 kHz is reported relative to the whole signal. Clean digital oscillators stay below about -60 dB.
 static double aliasRatioDb (EchoformProcessor& p, int note, double sr, double fundamentalDiv = 1.0)
 {
     const int bs = 256, len = (int) (0.8 * sr);
@@ -30,16 +30,19 @@ static double aliasRatioDb (EchoformProcessor& p, int note, double sr, double fu
     {
         std::vector<std::pair<float, int>> top; for (int k = 2; k < N / 2; ++k) top.push_back ({ d[(size_t) k], k });
         std::sort (top.rbegin(), top.rend());
-        for (int i = 0; i < 12; ++i) std::cout << "      " << juce::String (top[(size_t) i].second * binHz, 1) << " Hz  " << juce::String (juce::Decibels::gainToDecibels (top[(size_t) i].first / top[0].first), 1) << " dB  h=" << juce::String (top[(size_t) i].second * binHz / f0, 3) << "\n";
+        for (int i = 0; i < 16; ++i) std::cout << "      " << juce::String (top[(size_t) i].second * binHz, 1) << " Hz  " << juce::String (juce::Decibels::gainToDecibels (top[(size_t) i].first / top[0].first), 1) << " dB  h=" << juce::String (top[(size_t) i].second * binHz / f0, 3) << "\n";
     }
     for (int k = 2; k < N / 2; ++k)
     {
         const double f = k * binHz, pw = (double) d[(size_t) k] * d[(size_t) k];
-        if (f < 30.0) continue;
+        if (f < 30.0 || f > 18000.0) continue;   // only what can be heard; folded parts above 18 kHz are inaudible
         const double h = f / f0, dist = std::abs (h - std::round (h)) * f0;
         if (std::round (h) >= 1 && dist < 6 * binHz + f0 * 0.002) harm += pw; else rest += pw;
     }
-    return 10 * std::log10 ((rest + 1e-20) / (harm + rest + 1e-20));
+    double full = 0; for (int k = 2; k < N / 2; ++k) full += (double) d[(size_t) k] * d[(size_t) k];
+    juce::ignoreUnused (harm);
+    // relative to the whole signal, so a sound whose partials all lie above hearing (8-fold sync on C7) is judged fairly
+    return 10 * std::log10 ((rest + 1e-20) / (full + 1e-20));
 }
 
 static void aliasTest()
@@ -53,7 +56,7 @@ static void aliasTest()
     const char* tables[] = { "Klassik", "Obertoene", "Formant", "Pulsbreite", "Sync-Sweep", "FM-Glocke", "Digital", "Spektral" };
     for (int t = 0; t < 8; ++t) for (float pos : { 0.1f, 0.5f, 0.9f })
         cases.push_back ({ juce::String ("WT ") + tables[t] + " " + juce::String (pos, 1), { { "oscAType", 1 }, { "oscATable", (float) t }, { "oscAWave", pos } } });
-    const char* warps[] = { "", "Biegen+", "Biegen-", "Spiegel", "Sync", "Quantisieren" };
+    const char* warps[] = { "", "Sync", "Biegen+", "Biegen-", "Spiegeln", "Quantisieren" };
     for (int w = 1; w < 6; ++w) for (float amt : { 0.4f, 1.0f })
         cases.push_back ({ juce::String ("Warp ") + warps[w] + " " + juce::String (amt, 1), { { "oscAType", 1 }, { "oscATable", 0 }, { "oscAWave", 0.5f }, { "oscAWarpMode", (float) w }, { "oscAWarp", amt } } });
     for (float fm : { 0.3f, 0.7f, 1.0f })
@@ -63,8 +66,10 @@ static void aliasTest()
 
     std::cout << "[Aliasing] Anteil nicht-harmonischer Energie (dB) auf C5 / C6 / C7\n";
     double worst = -200; juce::String worstName;
+    const auto only = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_ALIASONLY", {});
     for (auto& c : cases)
     {
+        if (only.isNotEmpty() && ! c.name.startsWith (only)) continue;
         juce::String line = "  " + c.name.paddedRight (' ', 26);
         double caseWorst = -200;
         for (int note : { 84, 96, 108 })

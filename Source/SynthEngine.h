@@ -82,6 +82,7 @@ private:
     bool fresh = true;                       // no control tick since the voice started from silence
     float lfoSmooth = 0;
     float dcL = 0, dcR = 0;                  // DC blocker (FM and asymmetric tables carry an offset)
+    float drvPrevL = 0, drvPrevR = 0;        // last drive input (antiderivative anti-aliasing)
     Adsr amp, mod;
     Svf f1, f2, f1R, f2R;
     FastRandom rng;
