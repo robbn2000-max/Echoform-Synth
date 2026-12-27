@@ -11,6 +11,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <atomic>
+#include <iostream>
 #include <thread>
 #include <mutex>
 #include <random>
@@ -655,9 +656,38 @@ struct Soak
 static int ignoreXErrors (void*, void*) { return 0; }   // headless X servers without a window manager lack some atoms
 #endif
 
+// --inspect: what a host sees through the real VST3 interface, and whether wheel, bend and pedal arrive
+static int inspect (const juce::String& file)
+{
+    juce::AudioPluginFormatManager fm; fm.addDefaultFormats(); juce::VST3PluginFormat vst3; juce::OwnedArray<juce::PluginDescription> types; juce::String err;
+    vst3.findAllTypesForFile (types, file); if (types.isEmpty()) { std::cout << "kein Plug-in\n"; return 2; }
+    auto p = fm.createPluginInstance (*types[0], 48000, 512, err); if (p == nullptr) { std::cout << err << "\n"; return 2; }
+    int midi = 0; for (auto* q : p->getParameters()) midi += q->getName (64).startsWith ("MIDI CC") ? 1 : 0;
+    std::cout << "Parameter " << p->getParameters().size() << ", davon MIDI " << midi << "\n";
+    for (int b = 0; b < p->getBusCount (false); ++b) std::cout << "Ausgang " << b << ": " << p->getBus (false, b)->getName() << (p->getBus (false, b)->isEnabled() ? " (an)" : " (aus)") << "\n";
+    for (int b = 0; b < p->getBusCount (true); ++b) std::cout << "Eingang " << b << ": " << p->getBus (true, b)->getName() << (p->getBus (true, b)->isEnabled() ? " (an)" : " (aus)") << "\n";
+    p->prepareToPlay (48000, 512);
+    auto zeroCrossings = [&] (std::vector<juce::MidiMessage> pre)
+    {
+        juce::AudioBuffer<float> b (juce::jmax (2, p->getTotalNumInputChannels(), p->getTotalNumOutputChannels()), 512); int n = 0; float last = 0;
+        for (int i = 0; i < 160; ++i)
+        {
+            b.clear(); juce::MidiBuffer m; if (i == 0) for (auto& x : pre) m.addEvent (x, 0); if (i == 4) m.addEvent (juce::MidiMessage::noteOn (1, 60, 0.8f), 0); if (i == 100) m.addEvent (juce::MidiMessage::noteOff (1, 60), 0);
+            p->processBlock (b, m);
+            if (i >= 20 && i < 90) for (int k = 0; k < 512; ++k) { const float v = b.getSample (0, k); if (last < 0 && v >= 0) ++n; last = v; }
+        }
+        return n * 48000.0 / (70 * 512);
+    };
+    for (auto* q : p->getParameters()) if (q->getName (64) == "Osc Mischung A/B" || q->getName (64) == "Analog-Drift" || q->getName (64) == juce::String::fromUTF8 ("Osc A Wellenform / Position")) q->setValue (0);
+    const double a = zeroCrossings ({}), up = zeroCrossings ({ juce::MidiMessage::pitchWheel (1, 16383) }), back = zeroCrossings ({ juce::MidiMessage::pitchWheel (1, 8192) });
+    std::cout << "C3 " << a << " Hz, Pitchbend hoch " << up << " Hz, Mitte " << back << " Hz\n";
+    return std::abs (12 * std::log2 (up / a) - 2) < 0.2 && std::abs (back - a) < 2 && midi < 120 ? 0 : 1;
+}
+
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    if (argc > 2 && juce::String (argv[2]) == "--inspect") return inspect (juce::File::getCurrentWorkingDirectory().getChildFile (juce::String::fromUTF8 (argv[1])).getFullPathName());
    #if JUCE_LINUX
     if (auto* x = dlopen ("libX11.so.6", RTLD_NOW | RTLD_GLOBAL))
         if (auto* fn = reinterpret_cast<void* (*) (int (*) (void*, void*))> (dlsym (x, "XSetErrorHandler"))) fn (ignoreXErrors);
