@@ -607,55 +607,119 @@ public:
 };
 
 // =====================================================================================
-class SampleFinderPage : public juce::Component, public juce::TableListBoxModel, private juce::Timer
+// ---- sample browser: category pads, a sound map you can play by hovering, a big readable result list
+namespace sbrowse
+{
+inline juce::Colour categoryColour (const juce::String& c)
+{
+    static const juce::Colour cols[] = { juce::Colour (0xffd2668c), juce::Colour (0xffd88a48), juce::Colour (0xffd4b04e), juce::Colour (0xffa3b35c),
+                                         juce::Colour (0xff6fae7a), juce::Colour (0xff52aeb0), juce::Colour (0xff6290c2), juce::Colour (0xff8b88c4),
+                                         juce::Colour (0xffb57fb8), juce::Colour (0xffc46b5c), juce::Colour (0xff958f80) };
+    const int i = SampleLibrary::categories().indexOf (c);
+    return i >= 0 ? cols[i] : cols[10];
+}
+
+inline float hash01 (const juce::String& s, int salt)
+{
+    return (float) ((juce::uint32) (s.hashCode() * 2654435761u + (juce::uint32) salt * 40503u) % 10007u) / 10007.0f;
+}
+}
+
+class SampleFinderPage;
+
+// grid of big category keys
+class CategoryPads : public juce::Component
 {
 public:
-    enum Cols { cFav = 1, cName, cCat, cType, cBpm, cKey, cLen, cFolder };
-
-    SampleFinderPage (EchoformProcessor& p, std::function<void (int)> showPageFn) : proc (p), showPage (std::move (showPageFn)), wave (Colours::fx)
+    explicit CategoryPads (SampleFinderPage& p) : page (p) {}
+    void paint (juce::Graphics& g) override;
+    void mouseDown (const juce::MouseEvent& e) override;
+    void mouseMove (const juce::MouseEvent& e) override { const int h = padAt (e.position); if (h != hover) { hover = h; repaint(); } }
+    void mouseExit (const juce::MouseEvent&) override { hover = -1; repaint(); }
+private:
+    juce::Rectangle<float> padBounds (int i) const
     {
-        search.setTextToShowWhenEmpty (T ("Suchen (Name, Ordner, Kategorie, Tonart …)"), Colours::dim);
-        search.setColour (juce::TextEditor::backgroundColourId, Colours::panelHi);
-        search.setColour (juce::TextEditor::outlineColourId, juce::Colours::transparentBlack);
-        search.setColour (juce::TextEditor::textColourId, Colours::text);
+        const float w = (getWidth() - 6.0f) / 2.0f, h = (getHeight() - 5 * 6.0f) / 6.0f;
+        return { (i % 2) * (w + 6.0f), (i / 2) * (h + 6.0f), w, h };
+    }
+    int padAt (juce::Point<float> p) const { for (int i = 0; i < 12; ++i) if (padBounds (i).contains (p)) return i; return -1; }
+    SampleFinderPage& page;
+    int hover = -1;
+};
+
+// every sound as a dot: left/right = dark/bright, bottom/top = short/long. Hover to listen.
+class SoundMap : public juce::Component
+{
+public:
+    explicit SoundMap (SampleFinderPage& p) : page (p) {}
+    void paint (juce::Graphics& g) override;
+    void mouseMove (const juce::MouseEvent& e) override;
+    void mouseDrag (const juce::MouseEvent& e) override { mouseMove (e); }
+    void mouseDown (const juce::MouseEvent& e) override;
+    void mouseExit (const juce::MouseEvent&) override { if (hover >= 0) { hover = -1; repaint(); } }
+    void rebuild();
+    void resized() override { rebuild(); }
+    struct Dot { juce::Point<float> p; int row; juce::Colour c; };
+    std::vector<Dot> dots;
+    int hover = -1;
+private:
+    int dotAt (juce::Point<float> p) const;
+    juce::Rectangle<float> plotArea() const { return getLocalBounds().toFloat().reduced (8).withTrimmedTop (22).reduced (30, 28).withTrimmedBottom (14); }
+    SampleFinderPage& page;
+    juce::uint32 lastPlay = 0;
+};
+
+class SampleFinderPage : public juce::Component, public juce::ListBoxModel, private juce::Timer
+{
+public:
+    SampleFinderPage (EchoformProcessor& p, std::function<void (int)> showPageFn)
+        : proc (p), showPage (std::move (showPageFn)), pads (*this), map (*this), wave (Colours::fx)
+    {
+        search.setTextToShowWhenEmpty (T ("Sounds suchen: Name, Ordner, Tonart, BPM …"), Colours::phosphor.withAlpha (0.45f));
+        search.setColour (juce::TextEditor::backgroundColourId, Colours::slot);
+        search.setColour (juce::TextEditor::outlineColourId, Colours::ink);
+        search.setColour (juce::TextEditor::focusedOutlineColourId, Colours::import);
+        search.setColour (juce::TextEditor::textColourId, Colours::phosphor);
+        search.setColour (juce::CaretComponent::caretColourId, Colours::phosphor);
         search.onTextChange = [this] { refilter(); };
+        search.onReturnKey = [this] { list.grabKeyboardFocus(); if (shown.size() > 0 && list.getSelectedRow() < 0) list.selectRow (0); };
         search.setJustification (juce::Justification::centredLeft);
-        search.setIndents (8, 0);
-        search.setFont (juce::FontOptions (14.0f));
-        typeBox.addItemList ({ T ("Alle Typen"), T ("One-Shots"), T ("Loops") }, 1);
-        typeBox.setSelectedId (1, juce::dontSendNotification);
-        typeBox.onChange = [this] { refilter(); };
-        favOnly.setButtonText (T ("Nur Favoriten"));
-        favOnly.setColour (juce::ToggleButton::tickColourId, Colours::fx);
-        favOnly.setColour (juce::ToggleButton::textColourId, Colours::cream);
+        search.setIndents (12, 0);
+        search.setFont (Theme::browser (18.0f));
+
+        const char* types[] = { "Alle", "One-Shots", "Loops" };
+        for (int i = 0; i < 3; ++i)
+        {
+            auto* b = typeButtons.add (new juce::TextButton (T (types[i])));
+            b->setRadioGroupId (91); b->setClickingTogglesState (true);
+            b->setColour (juce::TextButton::buttonOnColourId, Colours::fx);
+            b->onClick = [this] { refilter(); };
+            addAndMakeVisible (b);
+        }
+        typeButtons[1]->setToggleState (true, juce::dontSendNotification);
+        favOnly.setClickingTogglesState (true);
+        favOnly.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffe2b84e));
         favOnly.onClick = [this] { refilter(); };
-        autoPlay.setButtonText (T ("Auto-Vorhören"));
-        autoPlay.setColour (juce::ToggleButton::tickColourId, Colours::fx);
-        autoPlay.setColour (juce::ToggleButton::textColourId, Colours::cream);
+        autoPlay.setClickingTogglesState (true);
         autoPlay.setToggleState (true, juce::dontSendNotification);
+        autoPlay.setColour (juce::TextButton::buttonOnColourId, Colours::import);
+        autoPlay.setTooltip (T ("Beim Auswählen und beim Überfahren der Sound-Karte sofort vorhören"));
+        randomButton.setTooltip (T ("Springt zu einem zufälligen Sound aus der aktuellen Auswahl"));
+        randomButton.onClick = [this] { if (! shown.empty()) { const int r = juce::Random::getSystemRandom().nextInt ((int) shown.size()); list.selectRow (r); list.scrollToEnsureRowIsOnscreen (r); } };
+        sortBox.addItemList ({ T ("Name"), T ("Kategorie"), T ("Länge"), T ("BPM"), T ("Tonart"), T ("Neueste zuerst") }, 1);
+        sortBox.setSelectedId (1, juce::dontSendNotification);
+        sortBox.onChange = [this] { refilter(); };
         folderButton.onClick = [this] { folderMenu(); };
         rescanButton.onClick = [this] { lib->rescan(); };
-        status.setColour (juce::Label::textColourId, Colours::cream.withAlpha (0.8f));
-        status.setFont (juce::FontOptions (12.0f));
+        status.setColour (juce::Label::textColourId, Colours::cream.withAlpha (0.75f));
+        status.setFont (Theme::browser (13.0f));
         status.setJustificationType (juce::Justification::centredRight);
 
-        auto& h = table.getHeader();
-        const int flags = juce::TableHeaderComponent::defaultFlags;
-        h.addColumn (juce::String::fromUTF8 ("\xe2\x98\x85"), cFav, 28, 28, 28, juce::TableHeaderComponent::notResizable | juce::TableHeaderComponent::sortable);
-        h.addColumn ("Name", cName, 300, 80, 900, flags);
-        h.addColumn ("Kategorie", cCat, 120, 60, 200, flags);
-        h.addColumn ("Typ", cType, 70, 40, 100, flags);
-        h.addColumn ("BPM", cBpm, 56, 40, 80, flags);
-        h.addColumn ("Tonart", cKey, 60, 40, 80, flags);
-        h.addColumn (T ("Länge"), cLen, 64, 40, 90, flags);
-        h.addColumn ("Ordner", cFolder, 180, 60, 600, flags);
-        h.setSortColumnId (cName, true);
-        h.setColour (juce::TableHeaderComponent::backgroundColourId, Colours::panelHi);
-        h.setColour (juce::TableHeaderComponent::textColourId, Colours::text);
-        table.setModel (this);
-        table.setColour (juce::ListBox::backgroundColourId, Colours::panel);
-        table.setRowHeight (24);
-        table.setMultipleSelectionEnabled (true);
+        list.setModel (this);
+        list.setRowHeight (40);
+        list.setMultipleSelectionEnabled (true);
+        list.setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
+        list.setColour (juce::ListBox::outlineColourId, juce::Colours::transparentBlack);
 
         playButton.onClick = [this] { if (auto* e = selectedEntry()) proc.previewFile (juce::File (e->path)); };
         stopButton.onClick = [this] { proc.stopPreview(); };
@@ -663,22 +727,13 @@ public:
         toKick.onClick = [this] { useSelected (1); };
         toImport.onClick = [this] { useSelected (2); };
         reveal.onClick = [this] { if (auto* e = selectedEntry()) juce::File (e->path).revealToUser(); };
-        wave.emptyText = T ("Sample auswählen");
+        wave.emptyText = T ("Sound wählen – Pfeiltasten blättern, Doppelklick lädt in den Sampler");
 
-        categoryList.setModel (&catModel);
-        categoryList.setRowHeight (26);
-        categoryList.setColour (juce::ListBox::backgroundColourId, Colours::panel);
-        catModel.owner = this;
-
-        for (auto* c : std::initializer_list<juce::Component*> { &search, &typeBox, &favOnly, &folderButton, &rescanButton, &status, &categoryList, &table,
-                                                                   &wave, &playButton, &stopButton, &autoPlay, &toSampler, &toKick, &toImport, &reveal, &hint })
+        for (auto* c : std::initializer_list<juce::Component*> { &search, &favOnly, &autoPlay, &randomButton, &sortBox, &folderButton, &rescanButton, &status,
+                                                                   &pads, &map, &list, &wave, &playButton, &stopButton, &toSampler, &toKick, &toImport, &reveal })
             addAndMakeVisible (c);
-        hint.setColour (juce::Label::textColourId, Colours::cream.withAlpha (0.8f));
-        hint.setFont (juce::FontOptions (12.0f));
-        hint.setText (T ("Tipp: Zeilen direkt in eine Cubase-Spur ziehen. Doppelklick lädt in den Sampler."), juce::dontSendNotification);
         startTimerHz (4);
         timerCallback();
-        if (lib->getFolders().isEmpty()) status.setText (T ("Noch keine Ordner – oben „Ordner …“ wählen."), juce::dontSendNotification);
     }
 
     // ---------------- data
@@ -688,20 +743,22 @@ public:
         status.setText (lib->getFolders().isEmpty() ? T ("Noch keine Ordner – „Ordner …“ wählen.") : lib->statusText(), juce::dontSendNotification);
     }
 
+    int typeFilter() const { for (int i = 0; i < 3; ++i) if (typeButtons[i]->getToggleState()) return i; return 0; }
+
     void refilter()
     {
         const auto q = search.getText().trim().toLowerCase();
         juce::StringArray words; words.addTokens (q, " ", "\"");
         words.removeEmptyStrings();
-        const int type = typeBox.getSelectedId();
+        const int type = typeFilter();
         juce::String selPath; if (auto* e = selectedEntry()) selPath = e->path;
         shown.clear();
         catCounts.clear();
         for (int i = 0; i < (int) all.size(); ++i)
         {
             const auto& e = all[(size_t) i];
-            if (type == 2 && e.loop) continue;
-            if (type == 3 && ! e.loop) continue;
+            if (type == 1 && e.loop) continue;
+            if (type == 2 && ! e.loop) continue;
             if (favOnly.getToggleState() && ! e.favourite) continue;
             bool ok = true;
             if (! words.isEmpty())
@@ -715,42 +772,37 @@ public:
             shown.push_back (i);
         }
         sortShown();
-        table.updateContent();
-        categoryList.updateContent(); categoryList.repaint();
-        table.deselectAllRows();
-        for (int r = 0; r < (int) shown.size(); ++r) if (all[(size_t) shown[(size_t) r]].path == selPath) { table.selectRow (r, false, true); break; }
-        table.repaint();
+        list.updateContent();
+        list.deselectAllRows();
+        for (int r = 0; r < (int) shown.size(); ++r) if (all[(size_t) shown[(size_t) r]].path == selPath) { list.selectRow (r, true, true); break; }
+        list.repaint();
+        pads.repaint();
+        map.rebuild();
     }
 
     void sortShown()
     {
-        const int col = table.getHeader().getSortColumnId();
-        const bool fwd = table.getHeader().isSortedForwards();
+        const int col = sortBox.getSelectedId();
         std::stable_sort (shown.begin(), shown.end(), [&] (int ia, int ib)
         {
             const auto& a = all[(size_t) ia]; const auto& b = all[(size_t) ib];
             int c = 0;
             switch (col)
             {
-                case cFav:    c = (int) b.favourite - (int) a.favourite; break;
-                case cCat:    c = a.category.compareNatural (b.category); break;
-                case cType:   c = (int) a.loop - (int) b.loop; break;
-                case cBpm:    c = a.bpm < b.bpm ? -1 : (a.bpm > b.bpm ? 1 : 0); break;
-                case cKey:    c = a.key - b.key; break;
-                case cLen:    c = a.duration < b.duration ? -1 : (a.duration > b.duration ? 1 : 0); break;
-                case cFolder: c = a.folder.compareNatural (b.folder); break;
-                default:      c = a.name.compareNatural (b.name); break;
+                case 2: c = a.category.compareNatural (b.category); break;
+                case 3: c = a.duration < b.duration ? -1 : (a.duration > b.duration ? 1 : 0); break;
+                case 4: c = a.bpm < b.bpm ? -1 : (a.bpm > b.bpm ? 1 : 0); break;
+                case 5: c = a.key - b.key; break;
+                case 6: c = a.modTime > b.modTime ? -1 : (a.modTime < b.modTime ? 1 : 0); break;
+                default: break;
             }
             if (c == 0) c = a.name.compareNatural (b.name);
-            return fwd ? c < 0 : c > 0;
+            return c < 0;
         });
     }
 
-    const LibEntry* selectedEntry() const
-    {
-        const int r = table.getSelectedRow();
-        return juce::isPositiveAndBelow (r, (int) shown.size()) ? &all[(size_t) shown[(size_t) r]] : nullptr;
-    }
+    const LibEntry* entryForRow (int r) const { return juce::isPositiveAndBelow (r, (int) shown.size()) ? &all[(size_t) shown[(size_t) r]] : nullptr; }
+    const LibEntry* selectedEntry() const { return entryForRow (list.getSelectedRow()); }
 
     void useSelected (int how)
     {
@@ -760,6 +812,11 @@ public:
         else if (how == 1) { ok = proc.loadKickFile (f, err); if (ok) showPage (1); }
         else if (onImport) onImport (f);
         if (! ok) juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "CELL", err);
+    }
+
+    void audition (int row)
+    {
+        if (auto* e = entryForRow (row)) proc.previewFile (juce::File (e->path));
     }
 
     void folderMenu()
@@ -789,48 +846,64 @@ public:
         });
     }
 
-    // ---------------- TableListBoxModel
+    // ---------------- ListBoxModel
     int getNumRows() override { return (int) shown.size(); }
-    void paintRowBackground (juce::Graphics& g, int row, int, int, bool selected) override
+    void paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool selected) override
     {
-        g.fillAll (selected ? Colours::fx.withAlpha (0.35f) : (row % 2 ? Colours::panel : Colours::panel.brighter (0.03f)));
-    }
-    void paintCell (juce::Graphics& g, int row, int col, int w, int h, bool) override
-    {
-        if (! juce::isPositiveAndBelow (row, (int) shown.size())) return;
-        const auto& e = all[(size_t) shown[(size_t) row]];
-        juce::String t;
-        g.setColour (Colours::text);
-        switch (col)
+        auto* e = entryForRow (row);
+        if (e == nullptr) return;
+        const auto cc = sbrowse::categoryColour (e->category);
+        auto r = juce::Rectangle<float> (0, 0, (float) w, (float) h).reduced (4, 2);
+        if (selected)
         {
-            case cFav:    g.setColour (e.favourite ? juce::Colour (0xffffd25a) : Colours::dim.withAlpha (0.4f));
-                          t = juce::String::fromUTF8 (e.favourite ? "\xe2\x98\x85" : "\xe2\x98\x86"); break;
-            case cName:   t = e.name; break;
-            case cCat:    g.setColour (Colours::dim); t = e.category; break;
-            case cType:   g.setColour (Colours::dim); t = e.loop ? "Loop" : "One-Shot"; break;
-            case cBpm:    t = e.bpm > 0 ? juce::String (e.bpm, e.bpm == std::floor (e.bpm) ? 0 : 1) : juce::String(); break;
-            case cKey:    t = e.keyName(); break;
-            case cLen:    g.setColour (Colours::dim); t = e.duration > 0 ? juce::String (e.duration, 2) + " s" : juce::String ("…"); break;
-            case cFolder: g.setColour (Colours::dim); t = e.folder; break;
-            default: break;
+            g.setColour (cc.withAlpha (0.22f)); g.fillRoundedRectangle (r, 4);
+            g.setColour (cc.darker (0.2f)); g.fillRoundedRectangle (r.withWidth (5), 2);
         }
-        g.setFont (juce::FontOptions (13.0f));
-        g.drawText (t, 4, 0, w - 8, h, col == cFav ? juce::Justification::centred : juce::Justification::centredLeft, true);
-    }
-    void cellClicked (int row, int col, const juce::MouseEvent&) override
-    {
-        if (col == cFav && juce::isPositiveAndBelow (row, (int) shown.size()))
+        else if (row == map.hover) { g.setColour (cc.withAlpha (0.12f)); g.fillRoundedRectangle (r, 4); }
+        g.setColour (Colours::ink.withAlpha (0.08f)); g.fillRect (r.getX() + 8, r.getBottom() + 1.5f, r.getWidth() - 16, 1.0f);
+        // category tag
+        auto tag = juce::Rectangle<float> (r.getX() + 12, r.getCentreY() - 9, 18, 18);
+        g.setColour (Colours::ink.withAlpha (0.7f)); g.fillEllipse (tag.expanded (1));
+        g.setColour (cc); g.fillEllipse (tag);
+        g.setColour (juce::Colours::white.withAlpha (0.35f)); g.fillEllipse (tag.getX() + 4, tag.getY() + 3, 6, 5);
+        if (e->loop)
         {
-            auto& e = all[(size_t) shown[(size_t) row]];
-            e.favourite = ! e.favourite;
-            lib->setFavourite (e.path, e.favourite);
-            table.repaintRow (row);
+            g.setColour (Colours::ink); g.setFont (Theme::browser (10.0f, true));
+            g.drawText ("L", tag.toNearestInt(), juce::Justification::centred);
+        }
+        // name + details
+        const float tx = tag.getRight() + 10, star = 30;
+        g.setColour (Colours::text); g.setFont (Theme::browser (16.5f, true));
+        g.drawText (e->name, juce::Rectangle<float> (tx, r.getY() + 2, r.getRight() - tx - star - 4, 20), juce::Justification::centredLeft, true);
+        juce::StringArray info;
+        info.add (e->category);
+        info.add (e->loop ? "Loop" : "One-Shot");
+        if (e->key >= 0) info.add (e->keyName());
+        if (e->bpm > 0) info.add (juce::String (e->bpm, e->bpm == std::floor (e->bpm) ? 0 : 1) + " BPM");
+        if (e->duration > 0) info.add (juce::String (e->duration, 2) + " s");
+        info.add (e->folder);
+        g.setColour (Colours::dim); g.setFont (Theme::browser (13.0f));
+        g.drawText (info.joinIntoString (juce::String::fromUTF8 ("  \xc2\xb7  ")), juce::Rectangle<float> (tx, r.getY() + 20, r.getRight() - tx - star - 4, 16), juce::Justification::centredLeft, true);
+        g.setColour (e->favourite ? juce::Colour (0xffd8a83a) : Colours::dim.withAlpha (0.45f));
+        g.setFont (Theme::browser (20.0f));
+        g.drawText (juce::String::fromUTF8 (e->favourite ? "\xe2\x98\x85" : "\xe2\x98\x86"), juce::Rectangle<float> (r.getRight() - star, r.getY(), star, r.getHeight()), juce::Justification::centred);
+    }
+    void listBoxItemClicked (int row, const juce::MouseEvent& e) override
+    {
+        if (e.x > list.getWidth() - 44 && juce::isPositiveAndBelow (row, (int) shown.size()))
+        {
+            auto& en = all[(size_t) shown[(size_t) row]];
+            en.favourite = ! en.favourite;
+            lib->setFavourite (en.path, en.favourite);
+            list.repaintRow (row);
         }
     }
-    void cellDoubleClicked (int, int, const juce::MouseEvent&) override { useSelected (0); }
+    void listBoxItemDoubleClicked (int, const juce::MouseEvent&) override { useSelected (0); }
+    void returnKeyPressed (int) override { useSelected (0); }
     void selectedRowsChanged (int) override
     {
         auto* e = selectedEntry();
+        map.repaint();
         if (e == nullptr) { wave.setAudio (nullptr, {}); return; }
         std::unique_ptr<juce::AudioFormatReader> r (proc.formatManager.createReaderFor (juce::File (e->path)));
         if (r != nullptr)
@@ -838,80 +911,97 @@ public:
             const int len = (int) std::min<juce::int64> (r->lengthInSamples, (juce::int64) (r->sampleRate * 30));
             previewAudio.setSize ((int) juce::jlimit (1u, 2u, r->numChannels), len);
             r->read (&previewAudio, 0, len, 0, true, previewAudio.getNumChannels() > 1);
-            juce::String cap = e->name + "   " + e->category + (e->bpm > 0 ? "   " + juce::String (e->bpm, 1) + " BPM" : juce::String())
-                             + (e->key >= 0 ? T ("   Tonart ") + e->keyName() : juce::String());
-            wave.setAudio (&previewAudio, cap);
+            wave.setAudio (&previewAudio, e->name);
         }
+        repaint (previewArea);
         if (autoPlay.getToggleState()) proc.previewFile (juce::File (e->path));
     }
-    void sortOrderChanged (int, bool) override { sortShown(); table.updateContent(); table.repaint(); }
     juce::var getDragSourceDescription (const juce::SparseSet<int>&) override { return "echoform-samples"; }
     juce::StringArray selectedFiles() const
     {
         juce::StringArray f;
-        for (int i = 0; i < table.getNumSelectedRows(); ++i)
-        {
-            const int r = table.getSelectedRow (i);
-            if (juce::isPositiveAndBelow (r, (int) shown.size())) f.add (all[(size_t) shown[(size_t) r]].path);
-        }
+        for (int i = 0; i < list.getNumSelectedRows(); ++i)
+            if (auto* e = entryForRow (list.getSelectedRow (i))) f.add (e->path);
         return f;
     }
 
-    // ---------------- category list
-    struct CatModel : public juce::ListBoxModel
+    void paint (juce::Graphics& g) override
     {
-        SampleFinderPage* owner = nullptr;
-        int getNumRows() override { return SampleLibrary::categories().size() + 1; }
-        void paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool) override
+        Theme::metalPanel (g, topArea.toFloat(), Colours::panel, false);
+        Theme::metalPanel (g, padArea.toFloat(), Colours::panel);
+        Theme::labelPlate (g, { padArea.getX() + 14.0f, padArea.getY() + 6.0f, padArea.getWidth() - 28.0f, 19.0f }, T ("Kategorien"), Colours::fx);
+        Theme::metalPanel (g, listArea.toFloat(), Colours::panel);
+        Theme::labelPlate (g, { listArea.getX() + 14.0f, listArea.getY() + 6.0f, listArea.getWidth() - 200.0f, 19.0f },
+                           juce::String ((int) shown.size()) + (shown.size() == 1 ? T (" Sound") : T (" Sounds")), Colours::fx);
+        Theme::metalPanel (g, previewArea.toFloat(), Colours::panel);
+        // selected sound, large
+        auto info = previewArea.reduced (16, 12).removeFromLeft (290).toFloat();
+        auto glass = Theme::crt (g, info);
+        if (auto* e = selectedEntry())
         {
-            const juce::String name = row == 0 ? T ("Alle") : SampleLibrary::categories()[row - 1];
-            const bool sel = row == 0 ? owner->category.isEmpty() : owner->category == name;
-            if (sel) { g.setColour (Colours::fx.withAlpha (0.35f)); g.fillRoundedRectangle (2, 1, (float) w - 4, (float) h - 2, 4); }
-            g.setColour (Colours::text); g.setFont (juce::FontOptions (13.0f));
-            g.drawText (name, 10, 0, w - 60, h, juce::Justification::centredLeft);
-            int count = 0;
-            if (row == 0) for (auto& [k, v] : owner->catCounts) count += v;
-            else if (auto it = owner->catCounts.find (name); it != owner->catCounts.end()) count = it->second;
-            g.setColour (Colours::dim); g.setFont (juce::FontOptions (11.0f));
-            g.drawText (juce::String (count), w - 54, 0, 46, h, juce::Justification::centredRight);
+            const auto cc = sbrowse::categoryColour (e->category);
+            auto t = glass.reduced (12, 8);
+            g.setColour (cc); g.setFont (Theme::browser (13.0f, true));
+            g.drawText (Theme::upper (e->category) + (e->loop ? "  /  LOOP" : "  /  ONE-SHOT"), t.removeFromTop (18), juce::Justification::centredLeft);
+            g.setColour (juce::Colour (0xffe9f3ef)); g.setFont (Theme::browser (21.0f, true));
+            g.drawFittedText (e->name, t.removeFromTop (48).toNearestInt(), juce::Justification::topLeft, 2, 0.85f);
+            g.setColour (Colours::phosphor); g.setFont (Theme::mono (14.0f));
+            juce::String det = (e->key >= 0 ? T ("Tonart ") + e->keyName() + "   " : juce::String()) + (e->bpm > 0 ? juce::String (e->bpm, 0) + " BPM   " : juce::String())
+                             + (e->duration > 0 ? juce::String (e->duration, 2) + " s" : juce::String());
+            g.drawText (det, t.removeFromTop (18), juce::Justification::centredLeft);
         }
-        void listBoxItemClicked (int row, const juce::MouseEvent&) override
+        else
         {
-            owner->category = row == 0 ? juce::String() : SampleLibrary::categories()[row - 1];
-            owner->refilter();
+            g.setColour (Colours::phosphor.withAlpha (0.7f)); g.setFont (Theme::browser (15.0f));
+            g.drawFittedText (T ("Kein Sound gewählt.\nKategorie antippen, über die Sound-Karte fahren oder suchen."), glass.reduced (12).toNearestInt(), juce::Justification::centredLeft, 3);
         }
-    };
+        Theme::crtOverlay (g, glass);
+    }
 
     void resized() override
     {
         auto r = getLocalBounds();
-        auto top = r.removeFromTop (34);
-        search.setBounds (top.removeFromLeft (360)); top.removeFromLeft (8);
-        typeBox.setBounds (top.removeFromLeft (130)); top.removeFromLeft (8);
-        favOnly.setBounds (top.removeFromLeft (130)); top.removeFromLeft (8);
-        folderButton.setBounds (top.removeFromLeft (120)); top.removeFromLeft (8);
-        rescanButton.setBounds (top.removeFromLeft (110)); top.removeFromLeft (8);
-        status.setBounds (top);
+        topArea = r.removeFromTop (52);
+        {
+            auto t = topArea.reduced (12, 9);
+            search.setBounds (t.removeFromLeft (330)); t.removeFromLeft (10);
+            for (auto* b : typeButtons) { b->setBounds (t.removeFromLeft (b == typeButtons[0] ? 64 : 92)); t.removeFromLeft (4); }
+            t.removeFromLeft (6);
+            favOnly.setBounds (t.removeFromLeft (112)); t.removeFromLeft (6);
+            randomButton.setBounds (t.removeFromLeft (80)); t.removeFromLeft (6);
+            sortBox.setBounds (t.removeFromLeft (140).reduced (0, 2)); t.removeFromLeft (6);
+            folderButton.setBounds (t.removeFromLeft (96)); t.removeFromLeft (6);
+            rescanButton.setBounds (t.removeFromLeft (104));
+        }
         r.removeFromTop (8);
-        auto bottom = r.removeFromBottom (150);
-        categoryList.setBounds (r.removeFromLeft (190)); r.removeFromLeft (8);
-        table.setBounds (r);
-        bottom.removeFromTop (8);
-        auto buttons = bottom.removeFromRight (380);
-        wave.setBounds (bottom.withTrimmedRight (8));
-        auto row1 = buttons.removeFromTop (34);
+        previewArea = r.removeFromBottom (148);
+        r.removeFromBottom (8);
+        padArea = r.removeFromLeft (238);
+        pads.setBounds (padArea.reduced (12).withTrimmedTop (22));
+        r.removeFromLeft (8);
+        auto mapArea = r.removeFromLeft (r.getWidth() * 44 / 100);
+        map.setBounds (mapArea);
+        r.removeFromLeft (8);
+        listArea = r;
+        status.setBounds (listArea.getRight() - 190, listArea.getY() + 5, 176, 20);
+        list.setBounds (listArea.reduced (8, 8).withTrimmedTop (22));
+
+        auto p = previewArea.reduced (16, 12);
+        p.removeFromLeft (290 + 10);
+        auto buttons = p.removeFromRight (380);
+        wave.setBounds (p.withTrimmedRight (10));
+        auto row1 = buttons.removeFromTop (38);
         playButton.setBounds (row1.removeFromLeft (110)); row1.removeFromLeft (6);
-        stopButton.setBounds (row1.removeFromLeft (80)); row1.removeFromLeft (6);
+        stopButton.setBounds (row1.removeFromLeft (90)); row1.removeFromLeft (6);
         autoPlay.setBounds (row1);
         buttons.removeFromTop (6);
-        auto row2 = buttons.removeFromTop (34);
-        toSampler.setBounds (row2.removeFromLeft (185)); row2.removeFromLeft (10);
+        auto row2 = buttons.removeFromTop (38);
+        toSampler.setBounds (row2.removeFromLeft (185)); row2.removeFromLeft (8);
         toKick.setBounds (row2);
         buttons.removeFromTop (6);
-        auto row3 = buttons.removeFromTop (34);
-        toImport.setBounds (row3.removeFromLeft (185)); row3.removeFromLeft (10);
+        auto row3 = buttons.removeFromTop (38);
+        toImport.setBounds (row3.removeFromLeft (185)); row3.removeFromLeft (8);
         reveal.setBounds (row3);
-        hint.setBounds (buttons.withTrimmedTop (4));
     }
 
     EchoformProcessor& proc;
@@ -924,19 +1014,161 @@ public:
     juce::String category;
     int libVersion = -1;
     juce::TextEditor search;
-    juce::ComboBox typeBox;
-    juce::ToggleButton favOnly, autoPlay;
+    juce::OwnedArray<juce::TextButton> typeButtons;
+    juce::TextButton favOnly { juce::String::fromUTF8 ("\xe2\x98\x85 ") + T ("Favoriten") }, autoPlay { T ("Auto-Vorhören") }, randomButton { T ("Zufall") };
+    juce::ComboBox sortBox;
     juce::TextButton folderButton { T ("Ordner …") }, rescanButton { T ("Neu scannen") };
-    juce::Label status, hint;
-    CatModel catModel;
-    juce::ListBox categoryList;
-    juce::TableListBox table;
+    juce::Label status;
+    CategoryPads pads;
+    SoundMap map;
+    juce::ListBox list;
     WaveformView wave;
     juce::AudioBuffer<float> previewAudio;
     juce::TextButton playButton { T ("Anhören") }, stopButton { T ("Stopp") }, toSampler { T ("In den Sampler") },
                      toKick { T ("Als Kick (Bass-Labor)") }, toImport { T ("Nachbauen (Klang-Import)") }, reveal { T ("Im Ordner zeigen") };
+    juce::Rectangle<int> topArea, padArea, listArea, previewArea;
     std::unique_ptr<juce::FileChooser> chooser;
 };
+
+// ---- category pads
+void CategoryPads::paint (juce::Graphics& g)
+{
+    const auto& cats = SampleLibrary::categories();
+    for (int i = 0; i < 12; ++i)
+    {
+        const juce::String name = i == 0 ? T ("Alle") : cats[i - 1];
+        const bool sel = i == 0 ? page.category.isEmpty() : page.category == name;
+        int count = 0;
+        if (i == 0) for (auto& [k, v] : page.catCounts) count += v;
+        else if (auto it = page.catCounts.find (name); it != page.catCounts.end()) count = it->second;
+        const auto cc = i == 0 ? Colours::cream.darker (0.25f) : sbrowse::categoryColour (name);
+        auto r = padBounds (i);
+        const float press = sel ? 2.0f : 0.0f;
+        g.setColour (Colours::ink); g.fillRoundedRectangle (r, 5);
+        auto cap = r.reduced (1.5f).withTrimmedBottom (3.0f - press).translated (0, press);
+        const auto base = sel ? cc : juce::Colour (0xffd3c9b1).interpolatedWith (cc, hover == i ? 0.25f : 0.12f);
+        g.setColour (base.darker (0.3f)); g.fillRoundedRectangle (cap, 4);
+        auto face = cap.reduced (2.5f, 1.5f).withTrimmedBottom (3);
+        juce::ColourGradient fg (base.brighter (0.12f), face.getX(), face.getY(), base.darker (0.06f), face.getX(), face.getBottom(), false);
+        g.setGradientFill (fg); g.fillRoundedRectangle (face, 3);
+        Theme::grime (g, face, 0.4f, i * 7);
+        g.setColour (sel ? Colours::ink.withAlpha (0.6f) : cc); g.fillRoundedRectangle (face.withWidth (5).reduced (0, 4).translated (5, 0), 2);
+        g.setColour (count > 0 || i == 0 ? Colours::text : Colours::dim);
+        g.setFont (Theme::browser (15.0f, true));
+        g.drawFittedText (name, face.withTrimmedLeft (16).withTrimmedRight (30).toNearestInt(), juce::Justification::centredLeft, 2, 0.8f);
+        g.setColour (Colours::text.withAlpha (0.6f)); g.setFont (Theme::mono (13.0f));
+        g.drawText (juce::String (count), face.withTrimmedRight (6).toNearestInt(), juce::Justification::centredRight);
+    }
+}
+
+void CategoryPads::mouseDown (const juce::MouseEvent& e)
+{
+    const int i = padAt (e.position);
+    if (i < 0) return;
+    page.category = i == 0 ? juce::String() : SampleLibrary::categories()[i - 1];
+    page.refilter();
+}
+
+// ---- sound map
+void SoundMap::rebuild()
+{
+    // Rank-based axes: dots spread evenly over the map whatever the library holds
+    dots.clear();
+    const int n = (int) page.shown.size();
+    auto rankOf = [&] (auto key, int salt)
+    {
+        std::vector<std::pair<float, int>> v;
+        for (int r = 0; r < n; ++r)
+        {
+            const auto& e = page.all[(size_t) page.shown[(size_t) r]];
+            v.push_back ({ key (e) + sbrowse::hash01 (e.path, salt) * 1e-4f, r });
+        }
+        std::sort (v.begin(), v.end());
+        std::vector<float> out ((size_t) n, 0.5f);
+        for (int i = 0; i < n; ++i) out[(size_t) v[(size_t) i].second] = n > 1 ? (float) i / (float) (n - 1) : 0.5f;
+        return out;
+    };
+    const auto xs = rankOf ([] (const auto& e) { return e.brightness > 0 ? std::log (e.brightness) : 0.0f; }, 1);
+    const auto ys = rankOf ([] (const auto& e) { return e.duration > 0 ? std::log (e.duration) : 0.0f; }, 2);
+    const auto a = plotArea();
+    for (int r = 0; r < n; ++r)
+    {
+        const auto& e = page.all[(size_t) page.shown[(size_t) r]];
+        const float x = juce::jlimit (0.0f, 1.0f, 0.04f + 0.92f * xs[(size_t) r] + (sbrowse::hash01 (e.path, 3) - 0.5f) * 0.05f);
+        const float y = juce::jlimit (0.0f, 1.0f, 0.04f + 0.92f * ys[(size_t) r] + (sbrowse::hash01 (e.path, 4) - 0.5f) * 0.05f);
+        dots.push_back ({ { a.getX() + x * a.getWidth(), a.getBottom() - y * a.getHeight() }, r, sbrowse::categoryColour (e.category) });
+    }
+    hover = -1;
+    repaint();
+}
+
+int SoundMap::dotAt (juce::Point<float> p) const
+{
+    int best = -1; float bestD = 12.0f * 12.0f;
+    for (auto& d : dots) { const float dd = d.p.getDistanceSquaredFrom (p); if (dd < bestD) { bestD = dd; best = d.row; } }
+    return best;
+}
+
+void SoundMap::mouseMove (const juce::MouseEvent& e)
+{
+    const int h = dotAt (e.position);
+    if (h == hover) return;
+    hover = h;
+    repaint();
+    page.list.repaint();
+    const auto now = juce::Time::getMillisecondCounter();
+    if (h >= 0 && page.autoPlay.getToggleState() && now - lastPlay > 70) { lastPlay = now; page.audition (h); }
+}
+
+void SoundMap::mouseDown (const juce::MouseEvent& e)
+{
+    const int h = dotAt (e.position);
+    if (h < 0) return;
+    page.list.selectRow (h);
+    page.list.scrollToEnsureRowIsOnscreen (h);
+}
+
+void SoundMap::paint (juce::Graphics& g)
+{
+    auto b = getLocalBounds().toFloat();
+    Theme::metalPanel (g, b, Colours::panel);
+    auto glass = Theme::crt (g, b.reduced (8).withTrimmedTop (22));
+    Theme::labelPlate (g, { 14.0f, 6.0f, b.getWidth() - 28.0f, 19.0f }, T ("Sound-Karte"), Colours::import);
+    const auto a = plotArea();
+    // grid + axis captions
+    g.setColour (Colours::phosphor.withAlpha (0.10f));
+    for (int i = 1; i < 6; ++i) { g.fillRect (a.getX() + a.getWidth() * i / 6.0f, a.getY(), 1.0f, a.getHeight()); g.fillRect (a.getX(), a.getY() + a.getHeight() * i / 6.0f, a.getWidth(), 1.0f); }
+    g.setColour (Colours::phosphor.withAlpha (0.55f)); g.setFont (Theme::mono (12.0f));
+    g.drawText (T ("DUNKEL"), (int) glass.getX() + 10, (int) glass.getBottom() - 20, 80, 14, juce::Justification::left);
+    g.drawText (T ("HELL"), (int) glass.getRight() - 90, (int) glass.getBottom() - 20, 80, 14, juce::Justification::right);
+    g.drawText (T ("LANG"), (int) glass.getX() + 10, (int) glass.getY() + 6, 80, 14, juce::Justification::left);
+    g.drawText (T ("KURZ"), (int) glass.getX() + 10, (int) glass.getBottom() - 36, 80, 14, juce::Justification::left);
+    const int sel = page.list.getSelectedRow();
+    for (auto& d : dots)
+    {
+        g.setColour (d.c.withAlpha (0.25f)); g.fillEllipse (juce::Rectangle<float> (16, 16).withCentre (d.p));
+        g.setColour (d.c.brighter (0.2f)); g.fillEllipse (juce::Rectangle<float> (8.0f, 8.0f).withCentre (d.p));
+    }
+    for (int k : { hover, sel })
+        if (juce::isPositiveAndBelow (k, (int) dots.size()))
+        {
+            const auto& d = dots[(size_t) k];
+            g.setColour (d.c.withAlpha (0.3f)); g.fillEllipse (juce::Rectangle<float> (26, 26).withCentre (d.p));
+            g.setColour (juce::Colour (0xffe9f3ef)); g.drawEllipse (juce::Rectangle<float> (15, 15).withCentre (d.p), 1.6f);
+            if (auto* e = page.entryForRow (k))
+            {
+                g.setFont (Theme::browser (14.0f, true));
+                const float tw = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), e->name) + 14;
+                auto lab = juce::Rectangle<float> (tw, 20).withPosition (d.p.translated (12, -26));
+                if (lab.getRight() > glass.getRight() - 4) lab.setX (d.p.x - 12 - tw);
+                if (lab.getY() < glass.getY() + 4) lab.setY (d.p.y + 8);
+                g.setColour (Colours::shadow.withAlpha (0.85f)); g.fillRoundedRectangle (lab, 3);
+                g.setColour (d.c); g.drawRoundedRectangle (lab, 3, 1.0f);
+                g.setColour (juce::Colour (0xffe9f3ef)); g.drawText (e->name, lab.toNearestInt(), juce::Justification::centred);
+            }
+        }
+    Theme::crtOverlay (g, glass);
+}
 
 // =====================================================================================
 class EchoformEditor::Content : public juce::Component, public juce::DragAndDropContainer
@@ -988,6 +1220,11 @@ public:
         randomButton.setTooltip (T ("Erzeugt einen komplett neuen Zufallsklang."));
         randomButton.onClick = [this] { proc.randomize(); auditionC(); };
         undoButton.onClick = [this] { proc.undo(); };
+        crtButton.setClickingTogglesState (true);
+        crtButton.setColour (juce::TextButton::buttonOnColourId, Colours::import);
+        crtButton.setTooltip (T ("Röhren-Darstellung: gewölbtes Bild wie bei einem alten Fernseher (an/aus)"));
+        crtButton.onClick = [this] { if (onCrtChanged) onCrtChanged (crtButton.getToggleState()); };
+        addAndMakeVisible (crtButton);
         for (auto* c : std::initializer_list<juce::Component*> { &prevButton, &nextButton, &saveButton, &mutateAmount, &mutateButton, &randomButton, &undoButton, &meter, &keyboard })
             addAndMakeVisible (c);
         keyboard.setAvailableRange (24, 108);
@@ -1098,7 +1335,16 @@ public:
             juce::ColourGradient lg (juce::Colour (0xfff2e8d2).withAlpha (0.14f), getWidth() * 0.5f, 40.0f,
                                      juce::Colours::transparentWhite, getWidth() * 0.5f, getHeight() * 0.75f, true);
             g.setGradientFill (lg); g.fillRect (getLocalBounds().withTrimmedTop (56));
-            Theme::grain (g, getLocalBounds().toFloat(), 0.07f);
+            Theme::grain (g, getLocalBounds().toFloat(), 0.12f);
+            Theme::grime (g, getLocalBounds().toFloat(), 0.7f, 3);
+            // dark streaks running down the wall below bolts and seams
+            juce::Random rs (11);
+            for (int i = 0; i < 40; ++i)
+            {
+                const float x = rs.nextFloat() * getWidth(), y = 56 + rs.nextFloat() * getHeight(), len = 30 + rs.nextFloat() * 120;
+                juce::ColourGradient st (juce::Colour (0xff10181c).withAlpha (0.10f + rs.nextFloat() * 0.08f), x, y, juce::Colours::transparentBlack, x, y + len, false);
+                g.setGradientFill (st); g.fillRect (x, y, 1.0f + rs.nextFloat() * 2.5f, len);
+            }
         }
 
         // header console: night-blue strip with 80s tri-stripes in the colour of the open page
@@ -1108,7 +1354,8 @@ public:
         g.setGradientFill (hg); g.fillRect (hdr);
         g.setColour (juce::Colours::white.withAlpha (0.12f)); g.fillRect (hdr.withHeight (1.5f));
         g.setColour (juce::Colour (0xff5a6aa8).withAlpha (0.25f)); g.fillRect (hdr.withHeight (16.0f).withY (2.0f));
-        Theme::grain (g, hdr, 0.08f);
+        Theme::grain (g, hdr, 0.12f);
+        Theme::grime (g, hdr, 0.4f, 9);
         g.setColour (Colours::ink); g.fillRect (hdr.withTop (50));
         Theme::stripes (g, { 0.0f, 50.0f, hdr.getWidth(), 7.0f }, { cols[current], Colours::amber, Colours::import });
         Theme::rivet (g, { 7, 8 }, 2.6f); Theme::rivet (g, { 7, 42 }, 2.6f);
@@ -1152,7 +1399,7 @@ public:
         juce::ColourGradient room (juce::Colour (0xfffff4dc).withAlpha (0.05f), 0.0f, 56.0f, Theme::ambient.darker (0.5f).withAlpha (0.16f), 0.0f, b.getBottom(), false);
         g.setGradientFill (room); g.fillRect (b.withTrimmedTop (56));
         g.setColour (Theme::ambient.withAlpha (0.07f)); g.fillRect (b.withTrimmedTop (56));
-        Theme::grain (g, b, 0.035f);
+        Theme::grain (g, b, 0.05f);
         juce::ColourGradient v (juce::Colours::transparentBlack, b.getCentreX(), b.getCentreY() * 0.9f,
                                 juce::Colour (0xff0c1024).withAlpha (0.30f), 0.0f, 0.0f, true);
         g.setGradientFill (v); g.fillRect (b);
@@ -1167,14 +1414,16 @@ public:
         title.setBounds (header.removeFromLeft (170).withTrimmedBottom (12));
         header.removeFromLeft (40);
         prevButton.setBounds (header.removeFromLeft (32)); header.removeFromLeft (4);
-        presetBox.setBounds (header.removeFromLeft (230)); header.removeFromLeft (4);
+        presetBox.setBounds (header.removeFromLeft (200)); header.removeFromLeft (4);
         nextButton.setBounds (header.removeFromLeft (32)); header.removeFromLeft (8);
-        saveButton.setBounds (header.removeFromLeft (100)); header.removeFromLeft (30);
-        mutateAmount.setBounds (header.removeFromLeft (110)); header.removeFromLeft (6);
-        mutateButton.setBounds (header.removeFromLeft (100)); header.removeFromLeft (8);
-        randomButton.setBounds (header.removeFromLeft (80)); header.removeFromLeft (8);
-        undoButton.setBounds (header.removeFromLeft (90));
+        saveButton.setBounds (header.removeFromLeft (92)); header.removeFromLeft (16);
+        mutateAmount.setBounds (header.removeFromLeft (90)); header.removeFromLeft (6);
+        mutateButton.setBounds (header.removeFromLeft (96)); header.removeFromLeft (6);
+        randomButton.setBounds (header.removeFromLeft (76)); header.removeFromLeft (6);
+        undoButton.setBounds (header.removeFromLeft (84));
         meter.setBounds (header.removeFromRight (84).withSizeKeepingCentre (84, 40));
+        header.removeFromRight (8);
+        crtButton.setBounds (header.removeFromRight (82).withSizeKeepingCentre (82, 34));
 
         keyboard.setBounds (r.removeFromBottom (76));
         keyboard.setLowestVisibleKey (24);
@@ -1222,6 +1471,9 @@ public:
     juce::TextButton prevButton { "<" }, nextButton { ">" }, saveButton { T ("Speichern") };
     juce::Slider mutateAmount;
     juce::TextButton mutateButton { T ("Mutieren") }, randomButton { T ("Zufall") }, undoButton { T ("Zurück") };
+    juce::TextButton crtButton { T ("Röhre") };
+    std::function<void (bool)> onCrtChanged;
+    void setCrtButton (bool on) { crtButton.setToggleState (on, juce::dontSendNotification); }
     LevelMeter meter;
     ScaleKeyboard keyboard;
     ParamControl scaleOn, scaleRoot, scaleType, scaleMode;
@@ -1236,8 +1488,13 @@ EchoformEditor::EchoformEditor (EchoformProcessor& p) : AudioProcessorEditor (p)
     setLookAndFeel (&lnf);
     juce::LookAndFeel::setDefaultLookAndFeel (&lnf);
     content = std::make_unique<Content> (p);
-    addAndMakeVisible (*content);
+    addAndMakeVisible (stage);
+    stage.addAndMakeVisible (*content);
     content->setBounds (0, 0, baseW, baseH);
+    crt = std::make_unique<ef::CrtScreen> (stage);
+    addChildComponent (*crt);
+    content->onCrtChanged = [this] (bool on) { setCrt (on); };
+    setCrt ((bool) p.apvts.state.getProperty ("crt", true));
     const double scale = (double) p.apvts.state.getProperty ("uiScale", 0.85);
     setResizable (true, true);
     setResizeLimits (baseW / 2, baseH / 2, baseW * 2, baseH * 2);
@@ -1251,6 +1508,7 @@ EchoformEditor::EchoformEditor (EchoformProcessor& p) : AudioProcessorEditor (p)
 EchoformEditor::~EchoformEditor()
 {
     stopTimer();
+    crt = nullptr;
     content = nullptr;
     juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
     setLookAndFeel (nullptr);
@@ -1258,8 +1516,18 @@ EchoformEditor::~EchoformEditor()
 
 void EchoformEditor::paint (juce::Graphics& g) { g.fillAll (Colours::bg); }
 
+void EchoformEditor::setCrt (bool on)
+{
+    crt->setVisible (on);
+    content->setCrtButton (on);
+    proc.apvts.state.setProperty ("crt", on, nullptr);
+    repaint();
+}
+
 void EchoformEditor::resized()
 {
+    stage.setBounds (getLocalBounds());
+    crt->setBounds (getLocalBounds());
     const float scale = (float) getWidth() / (float) baseW;
     content->setTransform (juce::AffineTransform::scale (scale));
     proc.apvts.state.setProperty ("uiScale", scale, nullptr);

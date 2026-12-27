@@ -104,8 +104,9 @@ void SynthVoice::render (float* outL, float* outR, int n, const SynthParams& p, 
             // glide
             currentPitch = glideCoef > 0 ? targetPitch + (currentPitch - targetPitch) * glideCoef : targetPitch;
             // drift
-            if (rng.next01() < 0.02f) driftTarget = rng.nextBi();
-            driftValue += (driftTarget - driftValue) * 0.002f;
+            // slow analog drift: a new target roughly every 0.3 s, glided towards over ~0.2 s
+            if (rng.next01() < 0.002f) driftTarget = rng.nextBi();
+            driftValue += (driftTarget - driftValue) * 0.004f;
             // lfo
             lfoTime += dtc;
             lfoDepthFade = p.lfoDelay <= 0.001f ? 1.0f : std::clamp (lfoTime / p.lfoDelay, 0.0f, 1.0f);

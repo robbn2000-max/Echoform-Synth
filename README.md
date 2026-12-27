@@ -106,4 +106,7 @@ Tests/EngineTests.cpp    Kopflose Tests
 Lizenzhinweis: Echoform nutzt JUCE (AGPLv3 bzw. kommerzielle JUCE-Lizenz) und das VST3-SDK von Steinberg. Für eine private Nutzung genügt die AGPL; für einen Verkauf ist eine JUCE-Lizenz nötig.
 
 ## Schriften
-Die Oberfläche nutzt Chakra Petch und Share Tech Mono (beide SIL Open Font License, siehe `Resources/Fonts/`).
+Die Oberfläche nutzt Chakra Petch, Share Tech Mono und im Sample-Browser Barlow Semi Condensed (alle SIL Open Font License, siehe `Resources/Fonts/`).
+
+## Röhren-Darstellung
+Die ganze Oberfläche wird wie auf einem gewölbten Röhrenbildschirm gezeigt (Krümmung, Scanlines, Vignette). Mausklicks werden durch dieselbe Verzerrung zurückgerechnet und treffen exakt. Der Schalter „Röhre“ oben rechts schaltet den Effekt aus; die Einstellung wird mit dem Projekt gespeichert.

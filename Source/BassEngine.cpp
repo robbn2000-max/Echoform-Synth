@@ -72,7 +72,7 @@ void BassVoice::render (float* outL, float* outR, int n, const BassParams& p, co
             {
                 const float tt = (float) kickT;
                 kickEnv = std::exp (-tt / kickTau);
-                const float f = p.kickTone * (1.0f + p.kickPunch * 7.0f * std::exp (-tt / (0.03f * fsr)));
+                const float f = p.kickTone * kickTuneRatio * (1.0f + p.kickPunch * 7.0f * std::exp (-tt / (0.03f * fsr)));
                 kickPh += f / fsr; if (kickPh >= 1.0) kickPh -= 1.0;
                 kick = std::sin (kTwoPi * (float) kickPh) * kickEnv;
                 kick += rng.nextBi() * p.kickClick * std::exp (-tt / (0.0025f * fsr)) * 0.8f;

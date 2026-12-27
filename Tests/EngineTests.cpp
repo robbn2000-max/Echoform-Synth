@@ -575,8 +575,106 @@ static void testStereo()
     CHECK (side (wide) > 0.2f && monoDiff < 1e-6f * monoRef + 1e-9f, "widener: side " + juce::String (side (wide), 2) + ", mono sum unchanged");
 }
 
+#include "ParamSweep.inc"
+#include "../Source/PluginEditor.h"
+
+static ParamControl* findControl (juce::Component& c, const juce::String& id)
+{
+    if (auto* pc = dynamic_cast<ParamControl*> (&c)) if (id == pc->def.id && pc->isShowing()) return pc;
+    for (auto* ch : c.getChildren()) if (auto* r = findControl (*ch, id)) return r;
+    return nullptr;
+}
+
+#if JUCE_LINUX
+ #include <dlfcn.h>
+static int ignoreXErrors (void*, void*) { return 0; }   // headless X server without a window manager lacks some atoms
+#endif
+
+static void testCrtMouse()
+{
+    std::cout << "[Roehre] gekruemmte Darstellung: Maus trifft die sichtbaren Regler\n";
+    juce::ScopedJuceInitialiser_GUI init;
+   #if JUCE_LINUX
+    if (auto* x = dlopen ("libX11.so.6", RTLD_NOW | RTLD_GLOBAL))
+        if (auto* fn = reinterpret_cast<void* (*) (int (*) (void*, void*))> (dlsym (x, "XSetErrorHandler"))) fn (ignoreXErrors);
+   #endif
+    EchoformProcessor p;
+    p.setPlayConfigDetails (0, 2, 48000, 512);
+    p.prepareToPlay (48000, 512);
+    std::unique_ptr<juce::AudioProcessorEditor> edp (p.createEditor());
+    auto* ed = dynamic_cast<EchoformEditor*> (edp.get());
+    ed->setSize (1200, 900);
+    ed->addToDesktop (juce::ComponentPeer::windowIsTemporary);
+    ed->setVisible (true);
+    auto* peer = ed->getPeer();
+    auto* crt = ed->getCrtScreen();
+    CHECK (peer != nullptr && crt != nullptr, "Roehre ist standardmaessig an");
+    if (peer == nullptr || crt == nullptr) return;
+    juce::int64 t = 1000;
+    auto send = [&] (juce::Point<float> pos, juce::ModifierKeys m) { peer->handleMouseEvent (juce::MouseInputSource::InputSourceType::mouse, pos, m, 0.0f, 0.0f, t += 50); };
+    const auto left = juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier);
+    auto dragKnob = [&] (const juce::String& id, bool useCurve)
+    {
+        auto* pc = findControl (*ed, id);
+        if (pc == nullptr) return std::make_pair (0.0f, 0.0f);
+        const auto stagePt = ed->getLocalPoint (pc, pc->getLocalBounds().toFloat().getCentre().translated (0, -12));
+        const auto pos = useCurve ? crt->toDisplay (stagePt) : stagePt;
+        const float before = p.getParamValue (id);
+        send (pos, {}); send (pos, left);
+        for (int i = 1; i <= 8; ++i) send (pos.translated (0, -6.0f * i), left);
+        send (pos.translated (0, -48), {});
+        const float after = p.getParamValue (id);
+        return std::make_pair (before, after);
+    };
+    for (auto* id : { "drift", "cutoff", "synthLevel", "oscAWave", "lfoDelay" })
+    {
+        auto [a, b] = dragKnob (id, true);
+        CHECK (b > a, juce::String ("Regler ") + id + " per Maus auf dem gekruemmten Bild bewegt (" + juce::String (a, 2) + " -> " + juce::String (b, 2) + ")");
+    }
+    // a tab key near the top edge
+    {
+        auto* fx = findButton (*ed, "Effekte");
+        const auto stagePt = ed->getLocalPoint (fx, fx->getLocalBounds().toFloat().getCentre());
+        const auto pos = crt->toDisplay (stagePt);
+        send (pos, {}); send (pos, left); send (pos, {});
+        CHECK (fx->getToggleState(), "Taste 'Effekte' am oberen Rand per Klick getroffen");
+    }
+    send ({ -50.0f, -50.0f }, {});
+    // cost of one full-screen frame (stage render + warp) and of a small update (one knob)
+    for (float sc : { 1.0f, 2.0f })
+    {
+        auto t0 = juce::Time::getMillisecondCounterHiRes();
+        for (int i = 0; i < 3; ++i) { crt->repaint(); auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, sc); }
+        const double full = (juce::Time::getMillisecondCounterHiRes() - t0) / 3;
+        juce::Image img (juce::Image::ARGB, (int) (1200 * sc), (int) (900 * sc), true);
+        t0 = juce::Time::getMillisecondCounterHiRes();
+        for (int i = 0; i < 20; ++i)
+        {
+            juce::Graphics g (img); g.addTransform (juce::AffineTransform::scale (sc));
+            g.reduceClipRegion (600, 400, 70, 80);
+            ed->paintEntireComponent (g, true);
+        }
+        const double part = (juce::Time::getMillisecondCounterHiRes() - t0) / 20;
+        double off = 0;
+        {
+            auto* b = findButton (*ed, juce::String::fromUTF8 ("R\xc3\xb6hre"));
+            b->triggerClick();
+            auto t1 = juce::Time::getMillisecondCounterHiRes();
+            for (int i = 0; i < 3; ++i) { auto im = ed->createComponentSnapshot (ed->getLocalBounds(), true, sc); }
+            off = (juce::Time::getMillisecondCounterHiRes() - t1) / 3;
+            b->triggerClick();
+        }
+        std::cout << "  info: ohne Roehre ganzer Schirm " << juce::String (off, 1) << " ms\n";
+        std::cout << "  info: Bildaufbau bei Skalierung " << sc << ": ganzer Schirm " << juce::String (full, 1) << " ms, ein Regler " << juce::String (part, 2) << " ms\n";
+    }
+    ed->removeFromDesktop();
+}
+
+
 int main()
 {
+    if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_CRT", {}).isNotEmpty()) { testCrtMouse(); return failures; }
+    if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_PARAMS", {}).isNotEmpty()) { testEveryParam(); std::cout << (failures == 0 ? "\nALL TESTS PASSED\n" : "\nFAILURES\n"); return failures; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_COMPARE", {}); d.isNotEmpty()) { comparePairs (juce::File (d)); return 0; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_ANALYSE", {}); d.isNotEmpty()) { juce::ScopedJuceInitialiser_GUI ini; double sr = 44100; auto m = readMono (juce::File (d), sr); juce::AudioBuffer<float> b (1, (int) m.size()); b.copyFrom (0, 0, m.data(), (int) m.size()); auto x = prepareMono (b, sr, 3.0); auto a = analyseSound (x, sr); std::cout << a.describe() << "\nconf " << a.pitchConfidence << " f0 " << a.f0 << "\n"; return 0; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_PACKTEST", {}); d.isNotEmpty()) { packTest (juce::File (d)); return 0; }
@@ -598,6 +696,8 @@ int main()
     testKeyMapping();
     testLoopAndPreset();
     testStereo();
+    testEveryParam();
+    testCrtMouse();
     std::cout << (failures == 0 ? "\nALL TESTS PASSED\n" : "\nFAILURES: " + std::to_string (failures) + "\n");
     return failures == 0 ? 0 : 1;
 }

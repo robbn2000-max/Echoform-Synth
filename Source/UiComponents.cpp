@@ -28,6 +28,7 @@ void rivet (juce::Graphics& g, juce::Point<float> c, float rad)
     g.drawLine (c.x - s * 0.35f, c.y + s, c.x + s * 0.35f, c.y - s, 1.0f);
 }
 
+juce::Font browser (float size, bool bold) { return juce::Font (juce::FontOptions ("CELL Browser", size, bold ? juce::Font::bold : juce::Font::plain)); }
 juce::Font mono (float size) { return juce::Font (juce::FontOptions ("CELL Mono", size, juce::Font::plain)); }
 
 void grain (juce::Graphics& g, juce::Rectangle<float> r, float alpha)
@@ -50,6 +51,57 @@ void grain (juce::Graphics& g, juce::Rectangle<float> r, float alpha)
     g.setFillType (juce::FillType (tile, juce::AffineTransform()).transformed (juce::AffineTransform()));
     g.setOpacity (alpha);
     g.fillRect (r);
+}
+
+void grime (juce::Graphics& g, juce::Rectangle<float> r, float alpha, int seed)
+{
+    static const juce::Image tile = []
+    {
+        const int n = 384;
+        juce::Image im (juce::Image::ARGB, n, n, true);
+        juce::Graphics t (im);
+        juce::Random rnd (4711);
+        // smudges: soft blotches of darker paint
+        for (int i = 0; i < 26; ++i)
+        {
+            const float x = rnd.nextFloat() * n, y = rnd.nextFloat() * n, rad = 12.0f + rnd.nextFloat() * 40.0f;
+            juce::ColourGradient sg (juce::Colour (0xff3a3226).withAlpha (0.10f + rnd.nextFloat() * 0.08f), x, y, juce::Colours::transparentBlack, x + rad, y, true);
+            t.setGradientFill (sg); t.fillEllipse (x - rad, y - rad * 0.7f, rad * 2, rad * 1.4f);
+        }
+        // dust specks
+        for (int i = 0; i < 900; ++i)
+        {
+            const float x = rnd.nextFloat() * n, y = rnd.nextFloat() * n, sz = 0.6f + rnd.nextFloat() * rnd.nextFloat() * 2.2f;
+            t.setColour ((rnd.nextFloat() < 0.75f ? juce::Colour (0xff1f1a14) : juce::Colour (0xfffff6e0)).withAlpha (0.25f + rnd.nextFloat() * 0.45f));
+            t.fillEllipse (x, y, sz, sz);
+        }
+        // fine scratches
+        for (int i = 0; i < 60; ++i)
+        {
+            const float x = rnd.nextFloat() * n, y = rnd.nextFloat() * n, len = 6.0f + rnd.nextFloat() * 30.0f, a = rnd.nextFloat() * 6.28f;
+            juce::Path sc; sc.startNewSubPath (x, y);
+            sc.quadraticTo (x + std::cos (a) * len * 0.5f + rnd.nextFloat() * 3, y + std::sin (a) * len * 0.5f, x + std::cos (a) * len, y + std::sin (a) * len);
+            t.setColour ((rnd.nextBool() ? juce::Colour (0xfffff8e8) : juce::Colour (0xff2a241c)).withAlpha (0.18f + rnd.nextFloat() * 0.2f));
+            t.strokePath (sc, juce::PathStrokeType (0.5f + rnd.nextFloat() * 0.5f));
+        }
+        return im;
+    }();
+    juce::Graphics::ScopedSaveState ss (g);
+    g.reduceClipRegion (r.toNearestInt());
+    const float ox = (float) ((seed * 97) % 384), oy = (float) ((seed * 53) % 384);
+    g.setFillType (juce::FillType (tile, juce::AffineTransform::translation (r.getX() - ox, r.getY() - oy)));
+    g.setOpacity (alpha);
+    g.fillRect (r);
+}
+
+void hatch (juce::Graphics& g, const juce::Path& area, juce::Colour c, float spacing)
+{
+    juce::Graphics::ScopedSaveState ss (g);
+    g.reduceClipRegion (area);
+    const auto b = area.getBounds();
+    g.setColour (c);
+    for (float x = b.getX() - b.getHeight(); x < b.getRight(); x += spacing)
+        g.drawLine (x, b.getBottom(), x + b.getHeight(), b.getY(), 0.7f);
 }
 
 void vents (juce::Graphics& g, juce::Rectangle<float> r, int slots)
@@ -108,6 +160,22 @@ void metalPanel (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour base,
     juce::ColourGradient rg (light, rim.getX(), rim.getY(), shade, rim.getRight(), rim.getBottom(), false);
     rg.addColour (0.45, base);
     g.setGradientFill (rg); g.fillRoundedRectangle (rim, cr - 1);
+    {
+        // chipped paint along the rim, as on a well-used lab console
+        juce::Graphics::ScopedSaveState ss (g);
+        juce::Path clip; clip.addRoundedRectangle (rim, cr - 1); g.reduceClipRegion (clip);
+        juce::Random rnd ((juce::int64) (r.getWidth() * 31 + r.getHeight()));
+        const int chips = (int) ((rim.getWidth() + rim.getHeight()) / 70.0f);
+        for (int i = 0; i < chips; ++i)
+        {
+            const bool horiz = rnd.nextBool();
+            const float t = rnd.nextFloat();
+            const float x = horiz ? rim.getX() + t * rim.getWidth() : (rnd.nextBool() ? rim.getX() + 1 : rim.getRight() - 4);
+            const float y = horiz ? (rnd.nextBool() ? rim.getY() + 1 : rim.getBottom() - 4) : rim.getY() + t * rim.getHeight();
+            g.setColour (Colours::panelLo.darker (0.35f).withAlpha (0.55f));
+            g.fillEllipse (x, y, 2.0f + rnd.nextFloat() * 4.0f, 1.5f + rnd.nextFloat() * 2.0f);
+        }
+    }
     // face, set slightly lower than the rim
     auto face = rim.reduced (3.5f);
     g.setColour (shade.withAlpha (0.7f)); g.fillRoundedRectangle (face.translated (-0.8f, -0.8f), cr - 2);   // groove
@@ -128,10 +196,11 @@ void metalPanel (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour base,
         cel.lineTo (face.getRight(), face.getBottom());
         cel.closeSubPath();
         g.fillPath (cel);
+        hatch (g, cel, shade.darker (0.3f).withAlpha (0.16f), 3.5f);
         // ambient grime towards the bottom
-        juce::ColourGradient grime (juce::Colours::transparentBlack, 0, face.getY() + face.getHeight() * 0.55f,
+        juce::ColourGradient soil (juce::Colours::transparentBlack, 0, face.getY() + face.getHeight() * 0.55f,
                                     ambient.darker (0.4f).withAlpha (0.14f), 0, face.getBottom(), false);
-        g.setGradientFill (grime); g.fillRect (face);
+        g.setGradientFill (soil); g.fillRect (face);
         // painted specular strokes in the top-left corner
         g.setColour (juce::Colours::white.withAlpha (0.28f));
         juce::Path sp;
@@ -140,7 +209,8 @@ void metalPanel (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour base,
         g.fillPath (sp);
         g.setColour (juce::Colours::white.withAlpha (0.6f));
         g.fillRect (face.withHeight (1.2f).withTrimmedRight (10.0f).withTrimmedLeft (4.0f));
-        grain (g, face, 0.05f);
+        grain (g, face, 0.09f);
+        grime (g, face, 0.55f, (int) (r.getX() + r.getY() * 3));
     }
     if (screws && r.getWidth() > 40 && r.getHeight() > 40)
     {
@@ -178,7 +248,8 @@ juce::Rectangle<float> crt (juce::Graphics& g, juce::Rectangle<float> r)
     auto bez = r.reduced (1.4f);
     juce::ColourGradient hg (Colours::panelHi, bez.getX(), bez.getY(), Colours::panelLo.interpolatedWith (juce::Colour (0xff6f6a8e), 0.3f), bez.getRight(), bez.getBottom(), false);
     g.setGradientFill (hg); g.fillRoundedRectangle (bez, 6.0f);
-    grain (g, bez, 0.08f);
+    grain (g, bez, 0.12f);
+    grime (g, bez, 0.5f, (int) r.getX());
     const float inset = std::min (6.0f, bez.getHeight() * 0.1f);
     auto frame = bez.reduced (inset);
     g.setColour (juce::Colour (0xff2a2c36)); g.fillRoundedRectangle (frame, 6.0f);
@@ -278,7 +349,7 @@ void coiledCable (juce::Graphics& g, juce::Point<float> a, juce::Point<float> b,
 // ================================================================= LookAndFeel
 namespace
 {
-const juce::Colour keycap { 0xffddd5c2 };
+const juce::Colour keycap { 0xffd3c9b1 };
 
 juce::Font lcdFont (float size) { return Theme::mono (size + 1.5f); }
 
@@ -288,6 +359,8 @@ struct CellTypefaces
     juce::Typeface::Ptr semi    = juce::Typeface::createSystemTypefaceFor (CellFonts::ChakraPetchSemiBold_ttf, (size_t) CellFonts::ChakraPetchSemiBold_ttfSize);
     juce::Typeface::Ptr bold    = juce::Typeface::createSystemTypefaceFor (CellFonts::ChakraPetchBold_ttf, (size_t) CellFonts::ChakraPetchBold_ttfSize);
     juce::Typeface::Ptr mono    = juce::Typeface::createSystemTypefaceFor (CellFonts::ShareTechMonoRegular_ttf, (size_t) CellFonts::ShareTechMonoRegular_ttfSize);
+    juce::Typeface::Ptr list    = juce::Typeface::createSystemTypefaceFor (CellFonts::BarlowSemiCondensedMedium_ttf, (size_t) CellFonts::BarlowSemiCondensedMedium_ttfSize);
+    juce::Typeface::Ptr listB   = juce::Typeface::createSystemTypefaceFor (CellFonts::BarlowSemiCondensedSemiBold_ttf, (size_t) CellFonts::BarlowSemiCondensedSemiBold_ttfSize);
 };
 CellTypefaces& typefaces() { static CellTypefaces t; return t; }
 }
@@ -297,6 +370,7 @@ juce::Typeface::Ptr EfLookAndFeel::getTypefaceForFont (const juce::Font& f)
     auto& t = typefaces();
     const auto name = f.getTypefaceName();
     if (name == "CELL Mono" || name == juce::Font::getDefaultMonospacedFontName()) return t.mono;
+    if (name == "CELL Browser") return f.isBold() ? t.listB : t.list;
     if (name == juce::Font::getDefaultSansSerifFontName() || name == "CELL")
         return f.isBold() ? t.bold : t.regular;
     return juce::LookAndFeel_V4::getTypefaceForFont (f);

@@ -54,7 +54,8 @@ target_sources(Echoform PRIVATE
   ${ECHOFORM_DSP_SOURCES}
   Source/PluginProcessor.cpp
   Source/PluginEditor.cpp
-  Source/UiComponents.cpp)
+  Source/UiComponents.cpp
+  Source/CrtScreen.cpp)
 
 set(ECHOFORM_DEFS
   JUCE_WEB_BROWSER=0
@@ -72,7 +73,10 @@ juce_add_binary_data(EchoformFonts NAMESPACE CellFonts SOURCES
   Resources/Fonts/ChakraPetch-Medium.ttf
   Resources/Fonts/ChakraPetch-SemiBold.ttf
   Resources/Fonts/ChakraPetch-Bold.ttf
-  Resources/Fonts/ShareTechMono-Regular.ttf)
+  Resources/Fonts/ShareTechMono-Regular.ttf
+  Resources/Fonts/BarlowSemiCondensed-Medium.ttf
+  Resources/Fonts/BarlowSemiCondensed-SemiBold.ttf
+  Resources/Fonts/BarlowSemiCondensed-Bold.ttf)
 set_target_properties(EchoformFonts PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 target_link_libraries(Echoform
@@ -81,7 +85,7 @@ target_link_libraries(Echoform
 
 if(ECHOFORM_BUILD_TESTS)
   juce_add_console_app(EchoformTests PRODUCT_NAME "EchoformTests")
-  target_sources(EchoformTests PRIVATE Tests/EngineTests.cpp ${ECHOFORM_DSP_SOURCES} Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/UiComponents.cpp)
+  target_sources(EchoformTests PRIVATE Tests/EngineTests.cpp ${ECHOFORM_DSP_SOURCES} Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/UiComponents.cpp Source/CrtScreen.cpp)
   target_compile_definitions(EchoformTests PRIVATE ${ECHOFORM_DEFS} JucePlugin_Name="CELL" ECHOFORM_TEST_BUILD=1
     JucePlugin_IsSynth=1 JucePlugin_WantsMidiInput=1 JucePlugin_ProducesMidiOutput=0 JucePlugin_IsMidiEffect=0)
   target_link_libraries(EchoformTests PRIVATE EchoformFonts juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)

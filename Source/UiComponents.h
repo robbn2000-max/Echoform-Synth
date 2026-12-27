@@ -14,24 +14,24 @@ namespace Colours
     // neon pink / cyan traces, green LCD readouts, amber VU lamps
     const juce::Colour bg      { 0xff4a6a72 };   // petrol wall
     const juce::Colour wallLo  { 0xff3a5860 };
-    const juce::Colour panel   { 0xffd8cdb2 };   // console plastic (beige)
-    const juce::Colour panelHi { 0xffe6dcc6 };
-    const juce::Colour panelLo { 0xffb2a588 };
+    const juce::Colour panel   { 0xffcfc3a5 };   // console plastic (beige)
+    const juce::Colour panelHi { 0xffdcd2b9 };
+    const juce::Colour panelLo { 0xffa89a7c };
     const juce::Colour shadow  { 0xff18203a };   // night blue
     const juce::Colour ink     { 0xff1d1f2b };
     const juce::Colour slot    { 0xff162048 };   // display window
-    const juce::Colour cream   { 0xfff4ecd8 };
+    const juce::Colour cream   { 0xffeae0c8 };
     const juce::Colour text    { 0xff2a2b36 };   // print on the console
     const juce::Colour dim     { 0xff7b715f };
     const juce::Colour glass   { 0xff121c46 };
-    const juce::Colour phosphor{ 0xff74ecf2 };   // cyan trace
-    const juce::Colour lcd     { 0xffa3b67f };
+    const juce::Colour phosphor{ 0xff86cfc9 };   // cyan trace
+    const juce::Colour lcd     { 0xff9aa978 };
     const juce::Colour lcdInk  { 0xff24361f };
-    const juce::Colour amber   { 0xffffb444 };
-    const juce::Colour synth   { 0xfff0649a };   // neon pink
-    const juce::Colour sampler { 0xfff2953a };   // orange
-    const juce::Colour import  { 0xff3fcfd8 };   // cyan
-    const juce::Colour fx      { 0xff8d8cf2 };   // violet blue
+    const juce::Colour amber   { 0xffe2a34e };
+    const juce::Colour synth   { 0xffd2668c };   // neon pink
+    const juce::Colour sampler { 0xffd88a48 };   // orange
+    const juce::Colour import  { 0xff52aeb0 };   // cyan
+    const juce::Colour fx      { 0xff8b88c4 };   // violet blue
 }
 
 // Hand-painted 80s lab look: cel-shaded metal plates with rivets, CRT screens, label plates,
@@ -42,7 +42,10 @@ namespace Theme
     void rivet (juce::Graphics&, juce::Point<float> c, float radius);       // phillips screw
     void vents (juce::Graphics&, juce::Rectangle<float> r, int slots);
     void grain (juce::Graphics&, juce::Rectangle<float> r, float alpha);       // painted-cel paper grain
+    void grime (juce::Graphics&, juce::Rectangle<float> r, float alpha, int seed = 0);   // dust, scratches, smudges, worn edges
+    void hatch (juce::Graphics&, const juce::Path& area, juce::Colour c, float spacing = 4.0f); // hand-drawn shadow hatching
     juce::Font mono (float size);
+    juce::Font browser (float size, bool bold = false);                         // easy-reading font of the sample browser
     const juce::Colour ambient { 0xff4d6f78 };                                  // petrol light bounced from the wall                                               // LCD / terminal font
     void lcdWindow (juce::Graphics&, juce::Rectangle<float> r);
     void led (juce::Graphics&, juce::Point<float> c, float radius, juce::Colour col, bool on);
