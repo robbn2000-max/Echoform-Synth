@@ -762,6 +762,11 @@ SampleData::Ptr EchoformProcessor::makeSample (const juce::AudioBuffer<float>& a
     s->audio.copyFrom (0, 0, audio, 0, 0, audio.getNumSamples());
     s->audio.copyFrom (1, 0, audio, audio.getNumChannels() > 1 ? 1 : 0, 0, audio.getNumSamples());
     s->sampleRate = sr; s->name = name; s->path = path;
+    juce::SharedResourcePointer<MipBuilder> builder;
+    builder->pool.addJob ([s]
+    {
+        s->buildMips ([] { auto* job = juce::ThreadPoolJob::getCurrentThreadPoolJob(); return job != nullptr && job->shouldExit(); });
+    });
     return s;
 }
 

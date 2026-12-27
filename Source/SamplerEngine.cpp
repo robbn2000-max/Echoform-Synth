@@ -1,7 +1,76 @@
 #include "SamplerEngine.h"
 
+
 namespace ef
 {
+// ---------------------------------------------------------------- band-limited copies
+namespace
+{
+struct MipKernel
+{
+    // windowed sinc for a rate change of 1/sqrt(2): cut-off at 90 % of the new Nyquist, 32 taps, Kaiser window
+    static constexpr int half = 16, res = 256;
+    std::vector<float> h;
+    MipKernel()
+    {
+        const double fc = 0.45 / std::sqrt (2.0);            // cycles per input sample
+        auto i0 = [] (double v) { double sum = 1, t = 1; for (int k = 1; k < 25; ++k) { t *= (v / (2 * k)) * (v / (2 * k)); sum += t; } return sum; };
+        h.resize ((size_t) (2 * half * res + 2));
+        for (size_t i = 0; i < h.size(); ++i)
+        {
+            const double x = (double) i / res - half;
+            const double r = x / half;
+            const double sinc = std::abs (x) < 1e-9 ? 2 * fc : std::sin (2 * juce::MathConstants<double>::pi * fc * x) / (juce::MathConstants<double>::pi * x);
+            h[i] = std::abs (r) >= 1.0 ? 0.0f : (float) (sinc * i0 (8.0 * std::sqrt (1 - r * r)) / i0 (8.0));
+        }
+    }
+    inline float at (double x) const   // x in input samples from the output position
+    {
+        const double u = (x + half) * res;
+        if (u < 0 || u >= (double) (h.size() - 1)) return 0.0f;
+        const int i = (int) u; const float f = (float) (u - i);
+        return h[(size_t) i] + (h[(size_t) i + 1] - h[(size_t) i]) * f;
+    }
+};
+}
+
+void SampleData::buildMips (const std::function<bool()>& shouldStop)
+{
+    if (mipsReady.load()) return;
+    mips.clear();
+    const int len = audio.getNumSamples();
+    if (len < 64 || len > (int) (sampleRate * 60.0)) return;   // very long recordings are rarely transposed far: spare the memory
+    static const MipKernel kernel;
+    const double step = std::sqrt (2.0);
+    mips.reserve ((size_t) maxMips);                            // src below points into it: no reallocation
+    const juce::AudioBuffer<float>* src = &audio;
+    for (int level = 1; level <= maxMips; ++level)
+    {
+        if (shouldStop && shouldStop()) { mips.clear(); return; }
+        const int inLen = src->getNumSamples();
+        const int outLen = (int) std::floor ((inLen - 1) / step) + 1;
+        if (outLen < 16) break;
+        juce::AudioBuffer<float> dst (2, outLen);
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            const float* in = src->getReadPointer (ch);
+            float* out = dst.getWritePointer (ch);
+            for (int j = 0; j < outLen; ++j)
+            {
+                const double x = j * step;
+                const int c = (int) std::floor (x);
+                double acc = 0;
+                for (int i = c - MipKernel::half + 1; i <= c + MipKernel::half; ++i)
+                    if (i >= 0 && i < inLen) acc += in[i] * kernel.at (x - i);
+                out[j] = (float) acc;
+            }
+        }
+        mips.push_back (std::move (dst));
+        src = &mips.back();
+    }
+    mipsReady.store (true, std::memory_order_release);
+}
+
 void SamplerVoice::prepare (double sampleRate) { sr = sampleRate; }
 
 static void regionFor (const SamplerParams& p, int len, int& s0, int& s1, int& l0, int& l1)
@@ -41,6 +110,7 @@ void SamplerVoice::spawnGrain (const SamplerParams& p, const SampleData& s, doub
         g.pos = juce::jlimit ((double) s0, (double) s1 - 1, centre);
         const double rnd = std::exp2 (rng.nextBi() * p.grainPitch / 12.0);
         g.inc = ratio * rnd * (s.sampleRate / sr) * (p.reverse ? -1.0 : 1.0);
+        g.mip = s.mipFor (std::abs (g.inc));
         g.len = std::max (16, (int) (p.grainSize * 0.001 * sr));
         g.age = 0;
         const float pan = 0.5f + rng.nextBi() * 0.5f * p.grainWidth;
@@ -58,8 +128,6 @@ void SamplerVoice::render (float* outL, float* outR, int n, const SamplerParams&
     amp.set (p.ampA, p.ampD, p.ampS, p.ampR, fsr);
     const int len = s.audio.getNumSamples();
     if (len < 64) { kill(); return; }
-    const float* dL = s.audio.getReadPointer (0);
-    const float* dR = s.audio.getReadPointer (1);
     int s0, s1, l0, l1; regionFor (p, len, s0, s1, l0, l1);
 
     const float semis = (p.keytrack ? (float) (note - p.root) : 0.0f) + p.tune + p.fine * 0.01f;
@@ -87,6 +155,10 @@ void SamplerVoice::render (float* outL, float* outR, int n, const SamplerParams&
         loopLen = lb - la; xf = std::min (0.01 * s.sampleRate, loopLen * 0.25);
     };
     const float grainNorm = 1.0f / std::sqrt (std::max (1.0f, p.density * p.grainSize * 0.001f));
+    // faster than recorded: read the band-limited copy for this speed (positions stay in original samples)
+    const int mip = s.mipFor (inc);
+    const double mSc = SampleData::mipScale (mip);
+    const float* mL = s.mipData (mip, 0); const float* mR = s.mipData (mip, 1); const int mLen = s.mipLength (mip);
 
     for (int i = 0; i < n; ++i)
     {
@@ -95,20 +167,20 @@ void SamplerVoice::render (float* outL, float* outR, int n, const SamplerParams&
         {
             if (! finished)
             {
-                L = hermite (dL, len, pos); R = hermite (dR, len, pos);
+                L = hermite (mL, mLen, pos * mSc); R = hermite (mR, mLen, pos * mSc);
                 if (p.loop && xf > 1)
                 {
                     if (! p.reverse && pos > lb - xf)
                     {
                         const float w = (float) ((pos - (lb - xf)) / xf);
-                        L = L * (1 - w) + hermite (dL, len, pos - loopLen) * w;
-                        R = R * (1 - w) + hermite (dR, len, pos - loopLen) * w;
+                        L = L * (1 - w) + hermite (mL, mLen, (pos - loopLen) * mSc) * w;
+                        R = R * (1 - w) + hermite (mR, mLen, (pos - loopLen) * mSc) * w;
                     }
                     else if (p.reverse && pos < la + xf)
                     {
                         const float w = (float) (((la + xf) - pos) / xf);
-                        L = L * (1 - w) + hermite (dL, len, pos + loopLen) * w;
-                        R = R * (1 - w) + hermite (dR, len, pos + loopLen) * w;
+                        L = L * (1 - w) + hermite (mL, mLen, (pos + loopLen) * mSc) * w;
+                        R = R * (1 - w) + hermite (mR, mLen, (pos + loopLen) * mSc) * w;
                     }
                 }
                 pos += p.reverse ? -inc : inc;
@@ -150,8 +222,9 @@ void SamplerVoice::render (float* outL, float* outR, int n, const SamplerParams&
                 const float ph = (float) g.age / (float) g.len;
                 const float w = std::sin (3.14159265f * ph);
                 const float win = w * w;
-                L += hermite (dL, len, g.pos) * win * g.panL;
-                R += hermite (dR, len, g.pos) * win * g.panR;
+                const double gs = SampleData::mipScale (g.mip);
+                L += hermite (s.mipData (g.mip, 0), s.mipLength (g.mip), g.pos * gs) * win * g.panL;
+                R += hermite (s.mipData (g.mip, 1), s.mipLength (g.mip), g.pos * gs) * win * g.panR;
                 g.pos += g.inc;
                 if (g.pos >= s1) g.pos -= (s1 - s0);
                 if (g.pos < s0)  g.pos += (s1 - s0);

@@ -186,4 +186,8 @@ private:
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (EchoformProcessor)
     std::shared_ptr<int> lifeToken = std::make_shared<int> (0);
+    // builds the band-limited copies of loaded samples without holding up loading; shared by all instances and kept
+    // alive by them, so the last one to go waits for a running job
+    struct MipBuilder { juce::ThreadPool pool { 1 }; };
+    juce::SharedResourcePointer<MipBuilder> mipBuilder;
 };

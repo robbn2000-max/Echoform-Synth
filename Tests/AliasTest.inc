@@ -92,6 +92,37 @@ static void aliasTest()
     }
     std::cout << "  schlechtester Fall: " << worstName << " " << juce::String (worst, 1) << " dB\n";
 
+    // Sampler: a bright band-limited saw (partials up to 20 kHz) recorded on A2, played transposed upwards
+    {
+        std::cout << "[Aliasing] Sampler, heller Saegezahn auf A2, gespielt auf A2 / +7 / +12 / +19 / +24 Halbtoene\n";
+        juce::AudioBuffer<float> saw (2, (int) sr * 3);
+        const double f = 110.0;
+        for (int i = 0; i < saw.getNumSamples(); ++i)
+        {
+            double v = 0; for (int h = 1; h * f < 20000.0; ++h) v += std::sin (juce::MathConstants<double>::twoPi * f * h * i / sr) / h;
+            saw.setSample (0, i, (float) (0.4 * v)); saw.setSample (1, i, (float) (0.4 * v));
+        }
+        for (int mode : { 0 })   // granular grains are windowed: their side bands are wanted, not aliasing
+        {
+            juce::String line = juce::String ("  ") + (mode == 0 ? "Klassisch" : "Granular ");
+            line = line.paddedRight (' ', 28);
+            for (int st : { 0, 7, 12, 19, 24 })
+            {
+                EchoformProcessor p;
+                p.setPlayConfigDetails (0, 2, sr, 256); p.prepareToPlay (sr, 256);
+                p.loadSamplerBuffer (saw, sr, "Saw", {});
+                for (int w = 0; w < 400 && p.getSample() != nullptr && ! p.getSample()->mipsReady.load(); ++w) juce::Thread::sleep (5);   // built in the background
+                for (auto& [k, v] : std::vector<std::pair<const char*, float>> { { "synthOn", 0 }, { "smpOn", 1 }, { "smpMode", (float) mode }, { "smpRoot", 45 },
+                         { "smpTune", 0 }, { "smpFine", 0 }, { "smpLoop", 1 }, { "smpS", 1 }, { "smpCutoff", 20000 }, { "smpDrive", 0 }, { "smpCrush", 0 }, { "smpDownsample", 0 },
+                         { "chorusMix", 0 }, { "delayMix", 0 }, { "reverbMix", 0 }, { "fxWidth", 0 }, { "grainSpray", 0 }, { "grainPitch", 0 }, { "grainWidth", 0 }, { "smpReso", 0 } })
+                    p.setParamValue (k, v);
+                const double r = aliasRatioDb (p, 45 + st, sr);
+                line << juce::String (r, 1).paddedLeft (' ', 8);
+            }
+            std::cout << line << "\n";
+        }
+    }
+
     // Bass-Labor: body shapes and the four distortions on C1 / C2 / C3 / C4 (Reese is left out: its detuned saws are
     // meant to sit between the harmonics)
     std::cout << "[Aliasing] Bass-Labor auf C1 / C2 / C3 / C4\n";

@@ -1,4 +1,6 @@
 #pragma once
+#include <functional>
+#include <atomic>
 #include <juce_audio_basics/juce_audio_basics.h>
 #include "Params.h"
 #include "DspCommon.h"
@@ -14,6 +16,23 @@ struct SampleData : public juce::ReferenceCountedObject
     juce::String name, path;
     int detectedRoot = 60;
     bool pitched = false;
+
+    // Band-limited copies for playing the sample faster than recorded (transposed up, or recorded at a higher rate):
+    // level k runs at 2^(-k/2) of the original rate and holds nothing above 90 % of its own Nyquist, so reading it at
+    // most at its own speed cannot fold partials back. Built once when the sample is loaded.
+    static constexpr int maxMips = 8;                    // half-octave steps: up to four octaves
+    std::vector<juce::AudioBuffer<float>> mips;
+    std::atomic<bool> mipsReady { false };               // built in the background; until then the original is read
+    void buildMips (const std::function<bool()>& shouldStop = {});
+    // the copy to read for a playback speed (samples of the original per output sample) and its position scale
+    inline int mipFor (double inc) const
+    {
+        if (inc <= 1.0001 || ! mipsReady.load (std::memory_order_acquire) || mips.empty()) return 0;
+        return std::min ((int) mips.size(), (int) std::ceil (2.0 * std::log2 (inc) - 1.0e-6));
+    }
+    static inline double mipScale (int level) { return std::exp2 (-0.5 * level); }
+    inline const float* mipData (int level, int ch) const { return level == 0 ? audio.getReadPointer (ch) : mips[(size_t) level - 1].getReadPointer (ch); }
+    inline int mipLength (int level) const { return level == 0 ? audio.getNumSamples() : mips[(size_t) level - 1].getNumSamples(); }
 };
 
 class SamplerVoice
@@ -32,7 +51,7 @@ public:
 private:
     // loop region in use; new loop points take over at the next pass through the loop (no jumps while automating)
     int loopA = 0, loopB = 0; bool loopLatched = false;
-    struct Grain { bool on = false; double pos = 0, inc = 1; int age = 0, len = 1; float panL = 1, panR = 1; };
+    struct Grain { bool on = false; double pos = 0, inc = 1; int age = 0, len = 1, mip = 0; float panL = 1, panR = 1; };
     void spawnGrain (const SamplerParams& p, const SampleData& s, double ratio, int s0, int s1);
 
     double sr = 44100.0, pos = 0, scanOffset = 0;
