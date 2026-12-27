@@ -10,7 +10,9 @@ static double spikeCpu() { timespec ts {}; clock_gettime (CLOCK_THREAD_CPUTIME_I
 static void spikeTest()
 {
     juce::ScopedJuceInitialiser_GUI init;
-    const double sr = 48000; const int bs = 256; const double budget = bs / sr;
+    const double sr = 48000;
+    const int bs = juce::jlimit (16, 4096, juce::SystemStats::getEnvironmentVariable ("ECHOFORM_SPIKEBS", "256").getIntValue());
+    const double budget = bs / sr;
     const int blocks = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_SPIKEBLOCKS", "60000").getIntValue();
     EchoformProcessor p;
     p.setPlayConfigDetails (0, 2, sr, bs);
