@@ -461,12 +461,17 @@ class OutputMonitor : public juce::Component, private juce::Timer
 {
 public:
     // the timer keeps ticking (a page switch hides the parent, which children are not told about); off screen it returns at once
-    explicit OutputMonitor (EchoformProcessor& p) : proc (p) { startTimerHz (30); }
+    // 12 frames/s and only the screens are redrawn (readouts at 3 per second): everything here also runs through the tube warp
+    explicit OutputMonitor (EchoformProcessor& p) : proc (p) { startTimerHz (12); }
     void timerCallback() override
     {
         if (! isShowing()) { silent = true; lastWrite = -1; return; }
         const int w = proc.scopeWrite.load (std::memory_order_acquire);
-        if (w == lastWrite && silent) return;               // nothing new and nothing on screen: no repaint at all
+        if (w == lastWrite)                                 // no new audio (transport stopped, plug-in idle)
+        {
+            if (! silent) { silent = true; repaintScreens(); }
+            return;
+        }
         lastWrite = w;
         constexpr int N = EchoformProcessor::scopeSize;
         float peak = 0.0f; double lr = 0, ll = 0, rr = 0;
@@ -483,8 +488,18 @@ public:
         silent = nowSilent;
         peakHold = peak > peakHold ? peak : peakHold * 0.94f;
         corr = (ll > 1e-9 && rr > 1e-9) ? (float) (lr / std::sqrt (ll * rr)) : 1.0f;
-        repaint();
+        repaintScreens();
     }
+    void repaintScreens()
+    {
+        if (screens.size() < 3) { repaint(); return; }
+        repaint (screens[0].getSmallestIntegerContainer().expanded (2));
+        repaint (screens[1].getSmallestIntegerContainer().expanded (2));
+        // the readouts only when what they show has changed
+        const int sig = silent ? -1 : juce::roundToInt (juce::Decibels::gainToDecibels (peakHold, -90.0f) * 10.0f) * 1000 + juce::roundToInt (corr * 100.0f);
+        if (sig != shownReadout && (silent || ++readoutTick % 4 == 0)) { shownReadout = sig; repaint (screens[2].getSmallestIntegerContainer().expanded (2)); }
+    }
+    void resized() override { screens.clear(); }
     void paint (juce::Graphics& g) override
     {
         auto r = getLocalBounds().toFloat();
@@ -508,10 +523,11 @@ public:
             body.removeFromRight (8);
         }
         const juce::Colour phos (0xff8ff0d8);
+        screens = { body, goni, read };
 
         // ---- oscilloscope
         {
-            auto glass = Theme::crt (g, body);
+            auto glass = Theme::crt (g, *this, body);
             grid (g, glass, 8, 4);
             if (! silent)
             {
@@ -535,11 +551,11 @@ public:
                 g.setColour (phos.withAlpha (0.25f)); g.strokePath (path, juce::PathStrokeType (4.0f));   // phosphor bloom
                 g.setColour (phos); g.strokePath (path, juce::PathStrokeType (1.4f));
             }
-            Theme::crtOverlay (g, glass);
+            Theme::crtOverlay (g, *this, glass);
         }
         // ---- stereo field: mono content stands upright, wide content spreads sideways, out of phase lies flat
         {
-            auto glass = Theme::crt (g, goni);
+            auto glass = Theme::crt (g, *this, goni);
             auto c = glass.reduced (6);
             g.setColour (phos.withAlpha (0.18f));
             g.drawLine (c.getCentreX(), c.getY(), c.getCentreX(), c.getBottom(), 1.0f);
@@ -564,7 +580,7 @@ public:
                 g.setColour (phos.withAlpha (0.18f)); g.strokePath (trace, juce::PathStrokeType (3.0f));
                 g.setColour (phos.withAlpha (0.8f)); g.strokePath (trace, juce::PathStrokeType (0.9f));
             }
-            Theme::crtOverlay (g, glass);
+            Theme::crtOverlay (g, *this, glass);
         }
         // ---- readouts
         {
@@ -576,6 +592,7 @@ public:
             if (stacked)
             {
                 lcd = lcd.withHeight (std::min (lcd.getHeight(), 150.0f)).withY (lcd.getCentreY() - std::min (lcd.getHeight(), 150.0f) * 0.5f);
+                screens.set (2, lcd);
                 a = lcd.removeFromTop (30); lcd.removeFromTop (10);
                 b = lcd.removeFromTop (30); lcd.removeFromTop (14);
                 // phase bar: -1 (out of phase, vanishes in mono) .. +1 (mono)
@@ -622,6 +639,8 @@ private:
     std::array<float, EchoformProcessor::scopeSize> L {}, R {};
     int lastWrite = -1; bool silent = true;
     float peakHold = 0.0f, corr = 1.0f;
+    juce::Array<juce::Rectangle<float>> screens;
+    int shownReadout = -2, readoutTick = 0;
 };
 // =====================================================================================
 class FxPage : public juce::Component

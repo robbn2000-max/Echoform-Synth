@@ -453,7 +453,11 @@ static void snapshots (const juce::File& dir)
                 if (b == 0) for (int nn : { 48, 55, 60, 64 }) mb.addEvent (juce::MidiMessage::noteOn (1, nn, (juce::uint8) 100), 0);
                 io.clear(); p.processBlock (io, mb);
             }
-            juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
+            for (int k = 0; k < 8; ++k)   // keep audio flowing while the monitor's timer ticks, like a running host
+            {
+                for (int b = 0; b < 4; ++b) { mb.clear(); io.clear(); p.processBlock (io, mb); }
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (40);
+            }
         }
         auto* edc = dynamic_cast<EchoformEditor*> (ed.get());
         if (edc != nullptr) if (auto* crt = edc->getCrtScreen()) crt->showAnimationFrame (0, 1.0f);   // still picture

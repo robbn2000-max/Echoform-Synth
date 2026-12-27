@@ -104,7 +104,7 @@ struct Instance
     std::atomic<int64_t> blocks { 0 }, overruns { 0 }, nanBlocks { 0 }, hotBlocks { 0 };
     std::atomic<double> loadSum { 0 }, loadMax { 0 }, peakMax { 0 };
     std::atomic<int> loadN { 0 };
-    std::atomic<int64_t> cpuOverruns { 0 }; std::atomic<double> cpuMax { 0 };
+    std::atomic<int64_t> cpuOverruns { 0 }, cpuShort { 0 }; std::atomic<double> cpuMax { 0 };
     static double threadCpu()
     {
         timespec ts {}; clock_gettime (CLOCK_THREAD_CPUTIME_ID, &ts); return ts.tv_sec + ts.tv_nsec * 1.0e-9;
@@ -248,12 +248,18 @@ struct Instance
             if (peak > peakMax.load()) peakMax = peak;
             if (measureTail) { tailSq = tailSq.load() + sq; tailN += n; }
 
-            const double budget = n / c.sr;
+            // a host's deadline is one hardware buffer even when it splits a block (loop seam, automation point),
+            // so a short block is judged against the full buffer time; pacing below still uses the real length
+            const double budget = c.block / c.sr;
             const double load = secs / budget;
             loadSum = loadSum.load() + load; ++loadN; ++blocks;
             if (load > loadMax.load()) loadMax = load;
             // wall time includes being pre-empted by the OS; thread CPU time is what CELL itself used
-            if (! c.offline && cpuSecs / budget > 1.0) { ++cpuOverruns; if (cpuSecs / budget > cpuMax.load()) cpuMax = cpuSecs / budget; }
+            if (! c.offline && cpuSecs / budget > 1.0)
+            {
+                ++cpuOverruns; if (n < c.block) ++cpuShort;
+                if (cpuSecs / budget > cpuMax.load()) cpuMax = cpuSecs / budget;
+            }
             if (! c.offline && load > 1.0)
             {
                 ++overruns;
@@ -269,7 +275,7 @@ struct Instance
 
             if (! c.offline && ! fast)
             {
-                deadline += std::chrono::duration_cast<Clock::duration> (std::chrono::duration<double> (budget));
+                deadline += std::chrono::duration_cast<Clock::duration> (std::chrono::duration<double> (n / c.sr));
                 const auto now = Clock::now();
                 if (deadline > now) std::this_thread::sleep_until (deadline);
                 else if (now - deadline > std::chrono::seconds (1)) deadline = now;
@@ -470,7 +476,7 @@ struct Soak
             const int n = i->loadN.exchange (0);
             const double avg = n > 0 ? i->loadSum.exchange (0) / n : 0;
             s << " | #" << i->id << " Last " << juce::String (avg * 100, 1) << "% max " << juce::String (i->loadMax.exchange (0) * 100, 0)
-              << "% Aussetzer " << (int) i->overruns.load() << " (davon CPU " << (int) i->cpuOverruns.load() << ", max " << juce::String (i->cpuMax.exchange (0) * 100, 0) << "%) Spitze " << juce::String (i->peakMax.exchange (0), 2);
+              << "% Aussetzer " << (int) i->overruns.load() << " (davon CPU " << (int) i->cpuOverruns.load() << ", in kurzen Bloecken " << (int) i->cpuShort.load() << ", max " << juce::String (i->cpuMax.exchange (0) * 100, 0) << "%) Spitze " << juce::String (i->peakMax.exchange (0), 2);
         }
         log.line (s);
     }
