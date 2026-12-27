@@ -676,6 +676,7 @@ int main()
     if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_CRT", {}).isNotEmpty()) { testCrtMouse(); return failures; }
     if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_PARAMS", {}).isNotEmpty()) { testEveryParam(); std::cout << (failures == 0 ? "\nALL TESTS PASSED\n" : "\nFAILURES\n"); return failures; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_COMPARE", {}); d.isNotEmpty()) { comparePairs (juce::File (d)); return 0; }
+    if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_HOLDTEST", {}); d.isNotEmpty()) { holdTest (juce::File (d)); return 0; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_ANALYSE", {}); d.isNotEmpty()) { juce::ScopedJuceInitialiser_GUI ini; double sr = 44100; auto m = readMono (juce::File (d), sr); juce::AudioBuffer<float> b (1, (int) m.size()); b.copyFrom (0, 0, m.data(), (int) m.size()); auto x = prepareMono (b, sr, 3.0); auto a = analyseSound (x, sr); std::cout << a.describe() << "\nconf " << a.pitchConfidence << " f0 " << a.f0 << "\n"; return 0; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_PACKTEST", {}); d.isNotEmpty()) { packTest (juce::File (d)); return 0; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_SNAPSHOTS", {}); d.isNotEmpty()) { snapshots (juce::File (d)); return 0; }

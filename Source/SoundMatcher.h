@@ -54,6 +54,7 @@ struct MatchCandidate
     float loss = 1e9f;
     int score = 0;                          // 0..100 similarity
     Wavetable::Ptr table;                   // set for resynthesis results: becomes the custom wavetable
+    float heldPeak = 0;                     // peak of a long press at level 0 dB (for headroom)
     float levelDb = 0;                      // gain that makes the patch as loud as the reference (peak-normalised), without velocity response
 };
 

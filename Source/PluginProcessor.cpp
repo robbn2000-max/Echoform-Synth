@@ -678,7 +678,10 @@ void EchoformProcessor::applyMatchResult (int index)
     {
         const float vs = getParamValue ("velSens");
         const float velGain = 1.0f - vs + vs * (100.0f / 127.0f);    // the matcher rendered without velocity response (gain 1)
-        const float db = res[(size_t) index].levelDb + juce::Decibels::gainToDecibels (refPeak) - juce::Decibels::gainToDecibels (velGain) - getParamValue ("master");
+        float db = res[(size_t) index].levelDb + juce::Decibels::gainToDecibels (refPeak) - juce::Decibels::gainToDecibels (velGain) - getParamValue ("master");
+        // headroom: a long key press at velocity 100 stays below the safety clipper (no harsh distortion), full velocity just touches it
+        if (const float hp = res[(size_t) index].heldPeak; hp > 0)
+            db = std::min (db, juce::Decibels::gainToDecibels (1.0f / hp) - getParamValue ("master"));
         setParamValue ("synthLevel", juce::jlimit (-30.0f, 18.0f, db));
     }
     // Tuning: the match was searched at the reference's exact pitch (incl. its cent offset).

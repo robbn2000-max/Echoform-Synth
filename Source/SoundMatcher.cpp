@@ -1228,6 +1228,24 @@ void SoundMatcher::run()
         SynthEngine::renderNote (p, I.note, 0.8f, I.hold, (int) r.size(), I.sr, r.data());
         return r;
     };
+    // a long key press: hold well past the reference's end
+    auto renderHeld = [&] (const MatchCandidate& c, double extraSecs)
+    {
+        const ValueGetter get = [&c] (const char* id) { auto it = c.values.find (id); if (it != c.values.end()) return it->second; auto* d = findDef (id); return d ? d->def : 0.0f; };
+        auto p = makeSynthParams (get);
+        p.drift = 0; p.glide = 0; p.velSens = 0; p.lfoSync = false; p.voiceMode = 0; p.lfoDelay = 0; p.level = 0;
+        if (c.table != nullptr && p.oscAType == 1 && p.oscATable == customWavetableIndex()) p.tableA = c.table.get();
+        const int n = (int) I.target.size() + (int) (extraSecs * I.sr);
+        std::vector<float> r ((size_t) n);
+        SynthEngine::renderNote (p, I.note, 0.8f, n, n, I.sr, r.data());
+        return r;
+    };
+    auto rmsOf = [] (const std::vector<float>& v, size_t a, size_t b)
+    {
+        b = std::min (b, v.size()); if (b <= a) return 0.0f;
+        double e = 0; for (size_t i = a; i < b; ++i) e += (double) v[i] * v[i];
+        return (float) std::sqrt (e / (double) (b - a));
+    };
     auto punchResults = [&]
     {
         auto res = results();
@@ -1275,8 +1293,32 @@ void SoundMatcher::run()
                 }
                 c = best; cur = bestP;
             }
-            // 3. level: the body (first 300 ms) as loud as the original (reference peak = 1)
+            // 3. held notes must not swell or stay loud past the original's end: the sustained level may
+            //    not exceed the level of the reference's last quarter (one-shots keep fading out)
+            {
+                const size_t n = I.target.size();
+                const float refTail = rmsOf (I.target, n * 3 / 4, n);
+                for (int it = 0; it < 4; ++it)
+                {
+                    const auto held = renderHeld (c, 3.0);
+                    const float scale = cur.body > 0 ? ref.body / cur.body : 1.0f;    // compare at matched level
+                    const float heldRms = rmsOf (held, n, held.size()) * scale;
+                    const float tailRms = rmsOf (held, n * 3 / 4, n) * scale;
+                    const float allowed = std::max (refTail, tailRms) * 1.25f;
+                    if (heldRms <= allowed || heldRms <= 1e-6f) break;
+                    const float k = juce::jlimit (0.05f, 0.9f, allowed / heldRms);
+                    c.values["ampS"] = c.values["ampS"] * k;
+                    if (dbg) std::cerr << "hold guard: held " << heldRms << " allowed " << allowed << " -> ampS " << c.values["ampS"] << "\n";
+                }
+            }
+            // 4. level: the body (first 300 ms) as loud as the original (reference peak = 1); the peak of
+            //    a long press is reported so the plugin can keep headroom (no clipping when held)
             c.levelDb = cur.body > 0 ? juce::Decibels::gainToDecibels (ref.body / cur.body) : 0.0f;
+            {
+                const auto held = renderHeld (c, 3.0);
+                float pk = 0; for (auto v : held) pk = std::max (pk, std::abs (v));
+                c.heldPeak = pk;
+            }
             if (dbg) std::cerr << "punch: hi " << cur.hiEarly << "/" << ref.hiEarly << " crest " << cur.crest << "/" << ref.crest
                                << " cutoff " << c.values["cutoff"] << " drive " << c.values["fltDrive"] << " level " << c.levelDb << " dB\n";
         }

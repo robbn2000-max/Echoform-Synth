@@ -250,3 +250,42 @@ static void comparePairs (const juce::File& dir)
         std::cout << f.getFileName().replace ("_1_original.wav", "") << "\t" << compareSounds (a, sa, b, sb) << "\n";
     }
 }
+
+// ECHOFORM_HOLDTEST=<dir>: recreate each sound, then hold the note for 8 s and report level,
+// crest and high-band share over time (catches recreations that turn loud / distorted when held)
+static void holdTest (const juce::File& dir)
+{
+    juce::ScopedJuceInitialiser_GUI init;
+    const double sr = 44100.0;
+    const juce::File outDir (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_PACKOUT", {}));
+    for (auto& e : juce::RangedDirectoryIterator (dir, true, "*.wav", juce::File::findFiles))
+    {
+        auto f = e.getFile();
+        EchoformProcessor p;
+        p.setPlayConfigDetails (0, 2, sr, 512);
+        p.prepareToPlay (sr, 512);
+        juce::String err;
+        if (! p.importReference (f, err)) continue;
+        p.setParamValue ("smpOn", 0); p.setParamValue ("bassOn", 0);
+        p.startMatching (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_PACKQ", "1").getIntValue());
+        while (p.getMatcher().running()) juce::Thread::sleep (20);
+        p.applyMatchResult (0);
+        const auto& a = p.getReferenceAnalysis();
+        std::vector<float> mono; juce::AudioBuffer<float> st;
+        playAndMeasure (p, a.pitched ? a.midiNote : 60, sr, &mono, 8.0, 8.5, &st);
+        if (outDir != juce::File()) { outDir.createDirectory(); writeWavStereo (outDir.getChildFile (f.getFileNameWithoutExtension() + "_hold.wav"), st, sr); }
+        std::cout << f.getFileName() << " (dur " << juce::String (a.duration, 2) << " s, sustain " << juce::String (p.getParamValue ("ampS"), 2)
+                  << ", level " << juce::String (p.getParamValue ("synthLevel"), 1) << " dB)\n";
+        juce::IIRFilter hp; hp.setCoefficients (juce::IIRCoefficients::makeHighPass (sr, 2000.0));
+        std::vector<float> h (mono); hp.processSamples (h.data(), (int) h.size());
+        for (double t = 0; t + 0.5 <= 8.5; t += 0.5)
+        {
+            const size_t a0 = (size_t) (t * sr), a1 = (size_t) ((t + 0.5) * sr);
+            double e2 = 0, eh = 0; float pk = 0; int clip = 0;
+            for (size_t i = a0; i < a1 && i < mono.size(); ++i) { e2 += mono[i] * mono[i]; eh += h[i] * h[i]; pk = std::max (pk, std::abs (mono[i])); if (std::abs (mono[i]) > 0.9f) ++clip; }
+            const double rms = std::sqrt (e2 / (a1 - a0));
+            std::cout << "  " << juce::String (t, 1) << "s rms " << juce::String (juce::Decibels::gainToDecibels ((float) rms), 1) << " dB peak "
+                      << juce::String (juce::Decibels::gainToDecibels (pk), 1) << " hi " << juce::String (100.0 * eh / std::max (1e-12, e2), 1) << "% clip " << clip << "\n";
+        }
+    }
+}
