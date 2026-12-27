@@ -460,12 +460,11 @@ public:
 class OutputMonitor : public juce::Component, private juce::Timer
 {
 public:
-    explicit OutputMonitor (EchoformProcessor& p) : proc (p) {}
-    void visibilityChanged() override { if (isShowing()) startTimerHz (30); else stopTimer(); }
-    void parentHierarchyChanged() override { visibilityChanged(); }
+    // the timer keeps ticking (a page switch hides the parent, which children are not told about); off screen it returns at once
+    explicit OutputMonitor (EchoformProcessor& p) : proc (p) { startTimerHz (30); }
     void timerCallback() override
     {
-        if (! isShowing()) { stopTimer(); return; }
+        if (! isShowing()) { silent = true; lastWrite = -1; return; }
         const int w = proc.scopeWrite.load (std::memory_order_acquire);
         if (w == lastWrite && silent) return;               // nothing new and nothing on screen: no repaint at all
         lastWrite = w;
