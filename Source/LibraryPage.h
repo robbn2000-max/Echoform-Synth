@@ -72,6 +72,7 @@ private:
     // animation state
     float time = 0, cascade = 1, level = 0, countShown = 0, burst = 1;
     juce::String burstId;
+    float restAfter = 6, pace = 1; juce::Point<int> lastMouse;   // see tick()
 
     juce::TextEditor search;
     juce::ComboBox bankBox, sortBox;

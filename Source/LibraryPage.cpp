@@ -74,7 +74,8 @@ public:
         target = juce::jlimit (0.0f, std::max (0.0f, total - getWidth()), x + 112.0f - getWidth() * 0.5f); gliding = true;
     }
 
-    void tick (float dt, float level)
+    int frameCount = 0;
+    void tick (float dt, float level, float pace)
     {
         bool moving = false; const int sel = selected();
         for (int i = 0; i < count(); ++i)
@@ -91,9 +92,9 @@ public:
         const float lim = juce::jlimit (0.0f, maxScroll(), scroll);
         if (! dragging && lim != scroll) { scroll = approach (scroll, lim, dt, 14.0f); speed *= 0.6f; if (std::abs (lim - scroll) < 0.4f) scroll = lim; }
         if (std::abs (scroll - before) > 0.05f) moving = true;
-        energy = level; clock += dt;
+        energy = level; clock += dt * pace;
         if (moving) repaint();
-        else for (int i : { sel, hover }) if (i >= 0) repaint (frame (i).expanded (6).toNearestInt());
+        else if (pace > 0 && (++frameCount & 1)) for (int i : { sel, hover }) if (i >= 0) repaint (frame (i).expanded (6).toNearestInt());
     }
 
     void paint (juce::Graphics& g) override
@@ -416,10 +417,10 @@ public:
     float angle = 0;
     void paint (juce::Graphics& g) override
     {
-        auto glass = Theme::crt (g, getLocalBounds().toFloat());
+        auto glass = Theme::crt (g, *this, getLocalBounds().toFloat());
         {
             juce::Graphics::ScopedSaveState ss (g);
-            juce::Path clip; clip.addRoundedRectangle (glass, 8); g.reduceClipRegion (clip);
+            g.reduceClipRegion (glass.toNearestInt());
             // counting grid of a microscope slide
             const juce::Point<float> c (glass.getCentreX(), glass.getY() + glass.getHeight() * 0.40f);
             const float R = std::min (glass.getWidth(), glass.getHeight() * 0.8f) * 0.36f;
@@ -428,7 +429,7 @@ public:
             g.drawLine (c.x - R * 1.4f, c.y, c.x + R * 1.4f, c.y, 1.0f); g.drawLine (c.x, c.y - R * 1.4f, c.x, c.y + R * 1.4f, 1.0f);
 
             juce::ColourGradient halo (shownColour.withAlpha (0.28f + 0.35f * level), c.x, c.y, shownColour.withAlpha (0.0f), c.x + R * 1.7f, c.y, true);
-            g.setGradientFill (halo); g.fillEllipse (juce::Rectangle<float> (R * 3.4f, R * 3.4f).withCentre (c));
+            g.setGradientFill (halo); g.fillRect (juce::Rectangle<float> (R * 3.4f, R * 3.4f).withCentre (c).getIntersection (glass));
 
             auto membrane = [&] (float scale, float phase, float wob)
             {
@@ -478,20 +479,24 @@ public:
         g.drawFittedText (genres, t2.removeFromTop (18).toNearestInt(), juce::Justification::centredLeft, 1, 0.75f);
         g.setColour (Colours::phosphor.withAlpha (0.65f));
         g.drawFittedText (where, t2.removeFromTop (18).toNearestInt(), juce::Justification::centredLeft, 1, 0.75f);
-        Theme::crtOverlay (g, glass);
+        Theme::crtOverlay (g, *this, glass);
     }
-    void tick (float dt, float output)
+    void tick (float dt, float output, float pace)
     {
+        const bool changing = flash > 0.01f || std::abs (tSize - size) > 0.004f || std::abs (tSpike - spike) > 0.004f || std::abs (tLobes - lobes) > 0.02f;
+        if (pace <= 0 && ! changing) return;
         const float k = 1.0f - std::exp (-dt * 7.0f);
-        level = output; t += dt; angle += dt * (0.18f + level * 2.2f);
+        level = output; t += dt * pace; angle += dt * pace * (0.18f + level * 2.2f);
         size += (tSize - size) * k; spike += (tSpike - spike) * k; lobes += (tLobes - lobes) * k;
         shownColour = shownColour.interpolatedWith (colour, 1.0f - std::exp (-dt * 9.0f));
         flash *= std::exp (-dt * 3.0f);
-        repaint();
+        // the writing below the cell stands still
+        if (changing) repaint(); else if (++frameCount & 1) repaint (getLocalBounds().withHeight (juce::roundToInt (getHeight() * 0.74f)));
     }
 private:
     juce::String name, category, genres, tags, where, bank;
     juce::Colour colour = Colours::phosphor, shownColour = Colours::phosphor;
+    int frameCount = 0;
     float t = 0, level = 0, flash = 0, seed = 0, size = 0.7f, tSize = 0.7f, spike = 0.2f, tSpike = 0.2f, lobes = 6, tLobes = 6;
 };
 // ===================================================================================== save panel
@@ -651,7 +656,12 @@ void LibraryPage::tick (float dt)
     time += dt;
     const float l = juce::jlimit (0.0f, 1.0f, proc.outputLevel.load() * 1.6f);
     level = approach (level, l, dt, l > level ? 30.0f : 6.0f);
-    worlds->tick (dt, level); drawer->tick (dt); specimen->tick (dt, level);
+    // The scenes live while somebody plays, points or chooses. After a while without any of that they come to rest and cost nothing.
+    const auto mouse = juce::Desktop::getInstance().getMainMouseSource().getScreenPosition().roundToInt();
+    if (level > 0.004f || heldNote >= 0 || cascade < 1 || burst < 1 || mouse != lastMouse) { restAfter = 6.0f; lastMouse = mouse; }
+    else restAfter = std::max (0.0f, restAfter - dt);
+    pace = approach (pace, restAfter > 0 ? 1.0f : 0.0f, dt, restAfter > 0 ? 8.0f : 2.0f); if (pace < 0.01f && restAfter <= 0) pace = 0;
+    worlds->tick (dt, level, pace); drawer->tick (dt); specimen->tick (dt, level, pace);
     if (cascade < 1) { cascade = std::min (1.0f, cascade + dt * 2.2f); list.repaint(); }
     if (burst < 1)   { burst = std::min (1.0f, burst + dt * 1.8f); list.repaint(); }
     if (const int r = list.getSelectedRow(); r >= 0 && level > 0.004f) list.repaintRow (r);

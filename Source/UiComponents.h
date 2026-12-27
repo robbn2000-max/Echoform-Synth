@@ -53,6 +53,8 @@ namespace Theme
     void metalPanel (juce::Graphics&, juce::Rectangle<float> r, juce::Colour base, bool rivets = true);
     void metalPanel (juce::Graphics&, const juce::Component& owner, juce::Rectangle<float> r, juce::Colour base, bool rivets = true);   // the same from the picture store, for paint()
     // paints static scenery once and copies it afterwards; "what" names the picture and everything it depends on besides its area
+    juce::Rectangle<float> crt (juce::Graphics&, const juce::Component& owner, juce::Rectangle<float> r);      // both from the picture store, for screens that are animated
+    void crtOverlay (juce::Graphics&, const juce::Component& owner, juce::Rectangle<float> glass);
     void cached (juce::Graphics&, const juce::Component& owner, juce::Rectangle<float> area, const juce::String& what, const std::function<void (juce::Graphics&)>& painter);
     void labelPlate (juce::Graphics&, juce::Rectangle<float> r, const juce::String& text, juce::Colour lamp);
     juce::Rectangle<float> crt (juce::Graphics&, juce::Rectangle<float> r);     // bezel + glass, returns the glass
