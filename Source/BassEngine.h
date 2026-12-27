@@ -6,6 +6,14 @@
 
 namespace ef
 {
+// per-sample (smoothed) values of the continuous bass controls, so automation glides instead of stepping
+struct BassMod
+{
+    const float* lfo = nullptr;
+    const float *shape = nullptr, *drive = nullptr, *subShape = nullptr, *subLevel = nullptr, *smpLevel = nullptr,
+                *cutoff = nullptr, *move = nullptr, *width = nullptr, *detune = nullptr;
+};
+
 class BassVoice
 {
 public:
@@ -16,7 +24,7 @@ public:
     void kill() { amp.reset(); active = false; kickActive = false; }
     bool isActive() const { return active; }
     void render (float* l, float* r, int n, const BassParams& p, const SampleData* kickSample, float* kickOutL, float* kickOutR, float bendSemis = 0,
-                 const SampleData* bassSample = nullptr, const float* lfo = nullptr);
+                 const SampleData* bassSample = nullptr, const BassMod* mod = nullptr);
 
     int note = 36; bool held = false, sustained = false; uint64_t age = 0; float currentPitch = 36;
 
@@ -54,6 +62,7 @@ private:
     BassVoice voices[maxVoices];
     SampleData::Ptr kickSample, bassSample;
     std::vector<int> held;
+    ChannelGate gate;
     double lfoPhase = 0;
     float compEnv = 0;
     float monoLpL = 0, monoLpR = 0, monoLpL2 = 0, monoLpR2 = 0;
@@ -62,5 +71,9 @@ private:
     float lastPitch = -1, bend = 0; bool sustainPedal = false;
     juce::AudioBuffer<float> scratch;
     juce::SmoothedValue<float> gain, kickGain;
+    enum { smShape, smDrive, smSubShape, smSubLevel, smSmpLevel, smMove, smWidth, smDetune, smComp, numSm };
+    juce::SmoothedValue<float> sm[numSm];
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> smCutoff;
+    bool smoothInit = false;
 };
 } // namespace ef

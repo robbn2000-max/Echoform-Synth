@@ -26,6 +26,6 @@ private:
         float process (float x) { const float d = buf[(size_t) pos]; const float y = -g * x + d; buf[(size_t) pos] = x + g * y; if (++pos >= (int) buf.size()) pos = 0; return y; } };
     Allpass ap[3];
     Svf sideHp, sideHp2;
-    juce::SmoothedValue<float> widthSm;
+    juce::SmoothedValue<float> widthSm, chorusDepthSm, delayMixSm;
 };
 } // namespace ef

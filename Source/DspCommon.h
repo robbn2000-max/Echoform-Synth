@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstdint>
 #include <algorithm>
+#include <juce_audio_basics/juce_audio_basics.h>
 
 namespace ef
 {
@@ -33,6 +34,30 @@ inline float fastTanh (float x)
 }
 
 // Topology-preserving state variable filter (Zavalishin)
+// MIDI channel filter that never strands a note: a note-off (and pedal-up / all-notes-off) still
+// reaches the engine when the channel setting changed while the note was held.
+struct ChannelGate
+{
+    int8_t onChannel[128] {};
+    bool accept (const juce::MidiMessage& m, int channelSetting)
+    {
+        const int ch = m.getChannel();
+        if (m.isNoteOn())
+        {
+            if (channelSetting > 0 && ch != channelSetting) return false;
+            onChannel[m.getNoteNumber()] = (int8_t) ch; return true;
+        }
+        if (m.isNoteOff())
+        {
+            const int n = m.getNoteNumber();
+            if (onChannel[n] == ch) { onChannel[n] = 0; return true; }
+            return channelSetting <= 0 || ch == channelSetting;
+        }
+        if (m.isSustainPedalOff() || m.isAllNotesOff() || m.isAllSoundOff()) return true;
+        return channelSetting <= 0 || ch == channelSetting;
+    }
+};
+
 struct Svf
 {
     float ic1 = 0, ic2 = 0, g = 0.1f, k = 1.4f, a1 = 0, a2 = 0, a3 = 0;

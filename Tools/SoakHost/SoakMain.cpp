@@ -23,6 +23,7 @@
 
 #if JUCE_MAC
  #include <mach/mach.h>
+ #include <pthread/qos.h>
 #endif
 
 using Clock = std::chrono::steady_clock;
@@ -93,6 +94,7 @@ struct Instance
     std::unique_ptr<juce::AudioPluginInstance> plugin;
     Transport transport;
     std::thread audio, automation;
+    bool noAutomation = false, notesOnly = false;
     std::atomic<bool> running { false }, autoPaused { false }, midiPaused { false }, sendPanic { false };
     std::mutex procLock;   // held while processing; taken by the message thread for prepare/release
     Config cfg { 48000, 256, false };
@@ -159,6 +161,10 @@ struct Instance
         auto deadline = Clock::now();
         int64_t pos = 0;
         std::mt19937 r (rng());
+       #if JUCE_MAC
+        // DAWs run audio on high-priority threads (performance cores); do the same so timings are comparable
+        pthread_set_qos_class_self_np (QOS_CLASS_USER_INTERACTIVE, 0);
+       #endif
 
         while (running)
         {
@@ -170,6 +176,8 @@ struct Instance
 
             if (sendPanic.exchange (false))
             {
+                // like pressing stop in a DAW: note-offs for everything still held, then pedal up / all notes off
+                for (auto& h : held) midi.addEvent (juce::MidiMessage::noteOff (h.ch, h.note), 0);
                 for (int ch = 1; ch <= 16; ++ch)
                 {
                     midi.addEvent (juce::MidiMessage::controllerEvent (ch, 64, 0), 0);
@@ -199,10 +207,10 @@ struct Instance
                         held.push_back ({ ch, note, pos + at + (int64_t) (len * c.sr) });
                     }
                 }
-                if (rnd (r) < 0.5 * blockSecs) { sustain = ! sustain; midi.addEvent (juce::MidiMessage::controllerEvent (1, 64, sustain ? 127 : 0), 0); }
-                if (rnd (r) < 6.0 * blockSecs) midi.addEvent (juce::MidiMessage::pitchWheel (1, (int) (rnd (r) * 16383)), (int) (rnd (r) * (float) (n - 1)));
-                if (rnd (r) < 6.0 * blockSecs) midi.addEvent (juce::MidiMessage::controllerEvent (1, 1, (int) (rnd (r) * 127)), (int) (rnd (r) * (float) (n - 1)));
-                if (rnd (r) < 0.5 * blockSecs) midi.addEvent (juce::MidiMessage::channelPressureChange (1, (int) (rnd (r) * 127)), 0);
+                if (! notesOnly && rnd (r) < 0.5 * blockSecs) { sustain = ! sustain; midi.addEvent (juce::MidiMessage::controllerEvent (1, 64, sustain ? 127 : 0), 0); }
+                if (! notesOnly && rnd (r) < 6.0 * blockSecs) midi.addEvent (juce::MidiMessage::pitchWheel (1, (int) (rnd (r) * 16383)), (int) (rnd (r) * (float) (n - 1)));
+                if (! notesOnly && rnd (r) < 6.0 * blockSecs) midi.addEvent (juce::MidiMessage::controllerEvent (1, 1, (int) (rnd (r) * 127)), (int) (rnd (r) * (float) (n - 1)));
+                if (! notesOnly && rnd (r) < 0.5 * blockSecs) midi.addEvent (juce::MidiMessage::channelPressureChange (1, (int) (rnd (r) * 127)), 0);
                 if (rnd (r) < 0.02 * blockSecs) { for (auto& h : held) midi.addEvent (juce::MidiMessage::noteOff (h.ch, h.note), 0); held.clear(); midi.addEvent (juce::MidiMessage::allNotesOff (1), 0); }
             }
 
@@ -281,7 +289,7 @@ struct Instance
         while (running)
         {
             std::this_thread::sleep_for (std::chrono::milliseconds (10));
-            if (autoPaused || params.isEmpty()) continue;
+            if (noAutomation || autoPaused || params.isEmpty()) continue;
             // smooth automation lanes (like drawn Cubase automation)
             if (ramps.size() < 3 && rnd (r) < 0.05f)
             {
@@ -320,7 +328,7 @@ struct Soak
     Log log;
     juce::File outDir;
     std::mt19937 rng;
-    bool editors = true;
+    bool editors = true, noAutomation = false, notesOnly = false, noHostOps = false;
     int nextId = 1, configIndex = 0;
     int64_t editorsOpened = 0, stateChecks = 0, stateFails = 0, tailChecks = 0, tailFails = 0, programChanges = 0, churns = 0, configChanges = 0;
     std::map<juce::String, std::pair<int, double>> spikeParams;
@@ -337,6 +345,7 @@ struct Soak
         if (i->plugin == nullptr) { log.problem ("Instanz konnte nicht erzeugt werden: " + err); return {}; }
         i->id = nextId++;
         i->rng.seed (rng());
+        i->noAutomation = noAutomation; i->notesOnly = notesOnly;
         i->plugin->enableAllBuses();
         i->plugin->setPlayHead (&i->transport);
         if (state != nullptr) i->plugin->setStateInformation (state->getData(), (int) state->getSize());
@@ -483,6 +492,7 @@ struct Soak
             auto& pick = *inst[(size_t) (rnd() * (float) inst.size()) % inst.size()];
 
             if (m >= nextReport) { report (m); nextReport += 0.5; if (warmRss == 0 && m > 10) warmRss = rssMB(); }
+            if (noHostOps) { nextState = nextProgram = nextTail = nextEditor = nextChurn = nextConfig = 1e9; }
             if (m >= nextState)  { stateRoundTrip (pick); nextState = m + 0.3 + rnd() * 0.7; }
             if (m >= nextProgram && pick.plugin->getNumPrograms() > 1)
             {
@@ -576,6 +586,9 @@ int main (int argc, char** argv)
     s.outDir.createDirectory();
     s.log.f = std::fopen (s.outDir.getChildFile ("soak.log").getFullPathName().toRawUTF8(), "w");
     s.editors = ! args.contains ("--no-editor");
+    s.noAutomation = args.contains ("--no-automation");
+    s.notesOnly = args.contains ("--notes-only");
+    s.noHostOps = args.contains ("--no-host-ops");   // no state/preset/config/editor activity: pure playback
     s.rng.seed ((unsigned) opt ("--seed", "1234").getIntValue());
     const int code = s.run (juce::File (args[0]), opt ("--minutes", "180").getDoubleValue(), opt ("--instances", "4").getIntValue());
     if (s.log.f) std::fclose (s.log.f);

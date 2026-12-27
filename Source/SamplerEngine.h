@@ -30,6 +30,8 @@ public:
     int note = 60; bool held = false, sustained = false; uint64_t age = 0;
 
 private:
+    // loop region in use; new loop points take over at the next pass through the loop (no jumps while automating)
+    int loopA = 0, loopB = 0; bool loopLatched = false;
     struct Grain { bool on = false; double pos = 0, inc = 1; int age = 0, len = 1; float panL = 1, panR = 1; };
     void spawnGrain (const SamplerParams& p, const SampleData& s, double ratio, int s0, int s1);
 
@@ -66,6 +68,7 @@ private:
     double sr = 44100.0;
     uint64_t ageCounter = 0; uint32_t seed = 7;
     bool sustainPedal = false;
+    ChannelGate gate;
     juce::AudioBuffer<float> scratch;
     juce::SmoothedValue<float> gainL, gainR;
 };

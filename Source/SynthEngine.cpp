@@ -50,7 +50,7 @@ void SynthVoice::start (int n, float vel, float startPitch, bool retrigger, uint
             for (auto& ph : phaseU) ph = rng.next01();
         }
         lfoPhase = 0; lfoTime = 0; lfoSh = rng.nextBi();
-        amp.noteOn(); mod.noteOn(); dropT = 0; burstPos = 0;
+        amp.noteOn(); mod.noteOn(); dropT = 0; burstPos = 0; burstNew = true;
     }
     active = true; ctrlCounter = 0;
 }
@@ -107,7 +107,7 @@ void SynthVoice::render (float* outL, float* outR, int n, const SynthParams& p, 
     const float bendSemis = m.bend * p.bendRange;
     if (fresh)
     {
-        velNow = velGain; lfoSmooth = 0;
+        lfoSmooth = 0;
         const bool bends = p.fmAmount > 0 || p.fmEnv > 0 || p.oscAWarpMode > 0 || p.oscBWarpMode > 0 || (p.wheelTarget == 2 && p.wheelAmount > 0 && wheel > 0);
         const float top = currentPitch + std::max (p.oscAOct * 12.0f + p.oscASemi, bends || p.oscMix > 0 || p.mixEnv > 0 ? p.oscBOct * 12.0f + p.oscBSemi : -99.0f);
         const bool legato = p.voiceMode != 0;     // the same voice goes on to play higher notes without starting anew
@@ -115,19 +115,16 @@ void SynthVoice::render (float* outL, float* outR, int n, const SynthParams& p, 
         decL.clear(); decR.clear();
     }
     const int os = over; const float osInv = 1.0f / (float) os;
-    const float velCoef = 1.0f - std::exp (-1.0f / (0.003f * fsr)), dcCoef = 1.0f - std::exp (-kTwoPi * 4.0f / fsr);
-    const float knob = 1.0f - std::exp (-(float) kCtrl / (0.006f * fsr));
+    const float dcCoef = 1.0f - std::exp (-kTwoPi * 4.0f / fsr);
+    const float knob = 1.0f - std::exp (-(float) kCtrl / (0.003f * fsr));
     const float lfoCoef = p.lfoWave < 2 ? 1.0f : 1.0f - std::exp (-(float) kCtrl / (0.0012f * fsr));   // jumps of saw, square and random are rounded
 
     // unison on oscillator A: voices spread symmetrically in pitch (up to +-50 ct) and stereo
     const int U = std::clamp (p.uniVoices, 1, maxUnison);
-    float uRatio[maxUnison], uL[maxUnison], uR[maxUnison];
+    float uL[maxUnison], uR[maxUnison];
     for (int k = 0; k < U; ++k)
     {
         const float pos = U > 1 ? (float) k / (float) (U - 1) * 2.0f - 1.0f : 0.0f;   // -1..1
-        // slightly uneven spacing avoids a periodic, "mechanical" beat pattern
-        const float uneven = U > 2 ? 1.0f + 0.13f * std::sin (2.3f * (float) k + 0.7f) : 1.0f;
-        uRatio[k] = std::exp2 (pos * uneven * p.uniDetune * p.uniDetune * 50.0f / 1200.0f);
         const float pan = pos * p.uniWidth;
         const float norm = U > 1 ? 1.0f / std::sqrt ((float) U) : 1.0f;
         uL[k] = std::sqrt (1.0f - pan) * norm;      // equal power; the stack keeps the level of one voice
@@ -135,8 +132,7 @@ void SynthVoice::render (float* outL, float* outR, int n, const SynthParams& p, 
     }
     const bool stereo = U > 1;
     // hit series (claps): short decaying hits before the main envelope is heard at full length
-    const int burstGap = std::max (1, (int) (p.burstTime * 0.001f * fsr));
-    const int burstLen = (std::clamp (p.burstHits, 1, 6) - 1) * burstGap;
+    if (burstNew) { burstGap = std::max (1, (int) (p.burstTime * 0.001f * fsr)); burstLen = (std::clamp (p.burstHits, 1, 6) - 1) * burstGap; burstNew = false; }
     const float burstCoef = 4.2f / (float) burstGap;
 
     for (int i = 0; i < n; ++i)
@@ -164,7 +160,7 @@ void SynthVoice::render (float* outL, float* outR, int n, const SynthParams& p, 
                 default: lfoValue = lfoSh; break;
             }
             lfoSmooth = fresh ? lfoValue : lfoSmooth + (lfoValue - lfoSmooth) * lfoCoef;
-            const float lfoDepthFade = p.lfoDelay <= 0.001f ? 1.0f : std::clamp (lfoTime / p.lfoDelay, 0.0f, 1.0f);
+            const float lfoDepthFade = kFade.to (p.lfoDelay <= 0.001f ? 1.0f : std::clamp (lfoTime / p.lfoDelay, 0.0f, 1.0f), knob, fresh);
             const float lfo = lfoSmooth * lfoDepthFade;
             const float modEnv = mod.v * modVel;
             const float sWaveA = kWaveA.to (waveA, knob, fresh), sFm = kFm.to (fmBase, knob, fresh), sMix = kMix.to (p.oscMix, knob, fresh);
@@ -209,7 +205,19 @@ void SynthVoice::render (float* outL, float* outR, int n, const SynthParams& p, 
             f1.set (fc, sReso, fsr);
             f2.set (fc, sReso * 0.6f, fsr);
             if (stereo) { f1R.set (fc, sReso, fsr); f2R.set (fc, sReso * 0.6f, fsr); }
-            tremR.to (1.0f - p.lfoAmp * 0.5f * (1.0f - lfo), kCtrl, fresh);
+            tremR.to (1.0f - kTrem.to (p.lfoAmp, knob, fresh) * 0.5f * (1.0f - lfo), kCtrl, fresh);
+            velR.to (kVel.to (velGain, knob, fresh), kCtrl, fresh);
+            if (stereo)
+                if (const float det = kDetune.to (p.uniDetune, knob, fresh); std::abs (det - detuneShown) > 1e-6f || unisonShown != U)
+                {
+                    detuneShown = det; unisonShown = U;
+                    for (int k = 0; k < U; ++k)
+                    {
+                        // slightly uneven spacing avoids a periodic, "mechanical" beat pattern
+                        const float pos = (float) k / (float) (U - 1) * 2.0f - 1.0f, uneven = U > 2 ? 1.0f + 0.13f * std::sin (2.3f * (float) k + 0.7f) : 1.0f;
+                        uRatio[k] = std::exp2 (pos * uneven * det * det * 50.0f / 1200.0f);
+                    }
+                }
             fresh = false;
         }
         const float curWaveA = waveR.next(), curMix = mixR.next(), fmIdx = fmR.next();
@@ -283,8 +291,7 @@ void SynthVoice::render (float* outL, float* outR, int n, const SynthParams& p, 
 
         const float e = amp.next();
         mod.next();
-        velNow += (velGain - velNow) * velCoef;
-        float g = e * velNow * tremR.next() * 0.35f;
+        float g = e * velR.next() * tremR.next() * 0.35f;
         if (burstPos < burstLen) { g *= std::exp (-burstCoef * (float) (burstPos % burstGap)); ++burstPos; }
         if (outR != nullptr) { outL[i] += yL * g; outR[i] += yR * g; }
         else outL[i] += 0.5f * (yL + yR) * g;
@@ -315,7 +322,7 @@ void SynthEngine::allNotesOff()
 
 void SynthEngine::handleMidi (const juce::MidiMessage& m)
 {
-    if (params.channel > 0 && m.getChannel() != params.channel) return;
+    if (! gate.accept (m, params.channel)) return;
     if (m.isNoteOn())                 noteOn (m.getNoteNumber(), m.getFloatVelocity());
     else if (m.isNoteOff())           noteOff (m.getNoteNumber());
     else if (m.isPitchWheel())        mod.bend = (m.getPitchWheelValue() - 8192) / 8192.0f;
