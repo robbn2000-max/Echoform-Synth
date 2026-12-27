@@ -54,6 +54,7 @@ struct MatchCandidate
     float loss = 1e9f;
     int score = 0;                          // 0..100 similarity
     Wavetable::Ptr table;                   // set for resynthesis results: becomes the custom wavetable
+    float levelDb = 0;                      // gain that makes the patch as loud as the reference (peak-normalised), without velocity response
 };
 
 class SoundMatcher : private juce::Thread

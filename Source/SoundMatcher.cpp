@@ -798,6 +798,56 @@ float SoundMatcher::evaluate (const std::map<juce::String, float>& values)
     return impl->lossFor (values, w);
 }
 
+// ---------------------------------------------------------------- 808 pitch drop
+// Many 808s / kicks start several semitones above their note and fall within tens of ms: that
+// "knock" carries much of the punch. The instantaneous pitch is read from the zero crossings of the
+// low-passed reference and fitted with  semis(t) = amt * exp(-t / tau).
+struct PitchDrop { float amt = 0, tau = 0.04f, curve = 1; std::vector<float> t, semis; };   // fitted curve + measured track
+static PitchDrop fitPitchDrop (const std::vector<float>& x, double sr, float f0)
+{
+    PitchDrop res;
+    if (f0 < 20.0f || f0 > 400.0f || x.size() < (size_t) (sr * 0.05)) return res;
+    const int n = (int) std::min (x.size(), (size_t) (sr * 0.6));
+    std::vector<float> y (x.begin(), x.begin() + n);
+    juce::IIRFilter l1, l2;
+    const auto lc = juce::IIRCoefficients::makeLowPass (sr, std::min (1500.0, (double) f0 * 9.0));
+    l1.setCoefficients (lc); l2.setCoefficients (lc);
+    l1.processSamples (y.data(), n); l2.processSamples (y.data(), n);
+    double mean = 0; for (auto v : y) mean += v; mean /= n;
+    for (auto& v : y) v -= (float) mean;
+    std::vector<double> cross;
+    for (int i = 1; i < n; ++i)
+        if (y[(size_t) i - 1] < 0 && y[(size_t) i] >= 0)
+            cross.push_back ((i - 1 + y[(size_t) i - 1] / (y[(size_t) i - 1] - y[(size_t) i])) / sr);
+    std::vector<float> ts, ss;
+    for (size_t k = 1; k < cross.size(); ++k)
+    {
+        const double per = cross[k] - cross[k - 1];
+        if (per <= 0) continue;
+        const float semis = 12.0f * std::log2 ((float) (1.0 / per) / f0);
+        if (semis < -3.0f || semis > 30.0f) continue;
+        ts.push_back ((float) (0.5 * (cross[k] + cross[k - 1]))); ss.push_back (semis);
+    }
+    if (ts.size() < 4) return res;
+    double e0 = 0; for (auto v : ss) e0 += (double) v * v;
+    double bestE = e0; PitchDrop best;
+    for (float curve : { 1.0f, 1.5f, 2.0f, 2.5f, 3.0f, 4.0f })
+        for (int k = 0; k < 48; ++k)
+        {
+            const float tau = 0.004f * std::pow (75.0f, (float) k / 47.0f);     // 4 ms .. 300 ms
+            auto shape = [&] (float t) { return std::exp (-std::pow (t / tau, curve)); };
+            double se = 0, ee = 0;
+            for (size_t i = 0; i < ts.size(); ++i) { const double e = shape (ts[i]); se += ss[i] * e; ee += e * e; }
+            if (ee <= 1e-9) continue;
+            const float amt = (float) juce::jlimit (0.0, 24.0, se / ee);
+            double err = 0;
+            for (size_t i = 0; i < ts.size(); ++i) { const double r = ss[i] - amt * shape (ts[i]); err += std::min (r * r, 36.0); }
+            if (err < bestE * 0.98) { bestE = err; best.amt = amt; best.tau = tau; best.curve = curve; }
+        }
+    if (best.amt >= 0.7f && bestE < 0.5 * e0) { res = best; res.t = ts; res.semis = ss; }
+    return res;
+}
+
 // ---------------------------------------------------------------- resynthesis wavetable
 // Single cycles are cut out of the reference along its whole length and stored as wavetable
 // frames. The modulation envelope (instant attack, exponential decay) then scans the table
@@ -805,7 +855,7 @@ float SoundMatcher::evaluate (const std::map<juce::String, float>& values)
 static float modEnvToTime (float p, float modD) { return -modD / 4.6f * std::log (std::max (p, 1.0e-4f)); }
 
 static Wavetable::Ptr buildResynthTable (const std::vector<float>& x, double sr, const SoundAnalysis& A,
-                                         float modD, int K)
+                                         float modD, int K, PitchDrop drop = {})
 {
     const int n = (int) x.size();
     const int W = Wavetable::size;
@@ -815,7 +865,8 @@ static Wavetable::Ptr buildResynthTable (const std::vector<float>& x, double sr,
     for (int f = K - 1; f >= 0; --f)
     {
         const float pos = (float) f / (float) (K - 1);
-        const float t = std::max (0.002f, modEnvToTime (pos, modD));
+        // the first frame starts at the very beginning: it carries the click / knock of the attack
+        const float t = f == 0 ? 0.0f : std::max (0.002f, modEnvToTime (pos, modD));
         int s = (int) (t * sr);
         // local pitch (follows glides), fall back to the previous / global value
         float conf = 0;
@@ -824,6 +875,17 @@ static Wavetable::Ptr buildResynthTable (const std::vector<float>& x, double sr,
             const float lf = detectPitch (x.data() + s, (int) (0.075 * sr), sr, conf);
             if (lf > 20 && conf > 0.6f && std::abs (std::log2 (lf / A.f0)) < 1.5f) lastF = lf;
         }
+        // during the pitch drop the cycles are cut at the falling pitch the synth will play there
+        // (the measured pitch track, so every frame holds whole periods)
+        if (drop.amt > 0 && t < 5.0f * drop.tau && ! drop.t.empty())
+        {
+            float semis = drop.semis.front();
+            for (size_t k = 1; k < drop.t.size(); ++k)
+                if (drop.t[k] >= t) { const float w = juce::jlimit (0.0f, 1.0f, (t - drop.t[k - 1]) / std::max (1e-4f, drop.t[k] - drop.t[k - 1])); semis = drop.semis[k - 1] + w * (drop.semis[k] - drop.semis[k - 1]); break; }
+                else semis = drop.semis[k];
+            if (t < drop.t.front()) semis = drop.semis.front();
+            lastF = A.f0 * std::pow (2.0f, std::max (0.0f, semis) / 12.0f);
+        }
         const double P = sr / std::max (20.0f, lastF);
         if (s + 2.0 * P + 2 >= n) s = std::max (0, (int) (n - 2.0 * P - 3));
         if (s + 2.0 * P + 2 >= n) continue;                       // shorter than two periods: leave silent
@@ -831,13 +893,14 @@ static Wavetable::Ptr buildResynthTable (const std::vector<float>& x, double sr,
         for (int i = 0; i < W; ++i)
         {
             float v = 0;
-            for (int rep = 0; rep < 2; ++rep)
+            const int reps = t < 0.06f ? 1 : 2;        // early frames: one period only (the attack changes fast)
+            for (int rep = 0; rep < reps; ++rep)
             {
                 const double q = s + rep * P + (double) i * P / W;
                 const int qi = (int) q; const float fr = (float) (q - qi);
                 v += x[(size_t) qi] * (1 - fr) + x[(size_t) qi + 1] * fr;
             }
-            c[(size_t) i] = 0.5f * v;
+            c[(size_t) i] = v / (float) reps;
         }
         // align phase with the neighbouring frame so that crossfades between frames do not cancel
         if (! prev.empty())
@@ -899,6 +962,11 @@ void SoundMatcher::run()
     auto idx = [&] (const char* id) { for (int i = 0; i < D; ++i) if (juce::String (I.genes[(size_t) i].def->id) == id) return i; return -1; };
 
     const auto& A = I.analysis;
+    // ---- 808 pitch drop: measured, not searched (both families get it)
+    PitchDrop drop = A.pitched && juce::SystemStats::getEnvironmentVariable ("ECHOFORM_NODROP", {}).isEmpty() ? fitPitchDrop (I.full, I.fullSr, A.f0) : PitchDrop {};
+    I.base["dropAmt"] = drop.amt; I.base["dropTime"] = drop.tau; I.base["dropCurve"] = drop.curve;
+    if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_DEBUG", {}).isNotEmpty())
+        std::cerr << "pitch drop " << drop.amt << " st, tau " << drop.tau * 1000.0f << " ms, curve " << drop.curve << "\n";
     // ---- family 0 seed: heuristic from the analysis
     auto seedVals = I.base;
     seedVals["oscAWave"] = ! A.pitched ? 0.5f : (A.harmonicRichness < 0.06f ? 0.0f : (A.oddEvenRatio > 3.0f ? 0.75f : 0.5f));
@@ -922,9 +990,27 @@ void SoundMatcher::run()
         const int K = 48;
         const float modD = juce::jlimit (0.02f, 14.0f, 4.6f * tEnd / std::log (2.0f * (K - 1)));
         // cycles are taken from the full-rate original: the table keeps the complete top end
-        I.resynthTable = buildResynthTable (I.full, I.fullSr, A, modD, K);
+        I.resynthTable = buildResynthTable (I.full, I.fullSr, A, modD, K, drop);
         I.resynthBase = I.base;
         auto& b = I.resynthBase;
+        // keep the pitch drop only where it really recreates the sound better (a sample that was cut
+        // in the middle of its drop, for example, does not follow the curve)
+        auto decideDrop = [&] (std::map<juce::String, float> v)
+        {
+            if (drop.amt <= 0) return;
+            Impl::Worker w; w.spec = std::make_unique<Spectro> (I.sr);
+            const float withDrop = I.lossFor (v, w, I.resynthTable.get());
+            auto plain = buildResynthTable (I.full, I.fullSr, A, modD, K);
+            v["dropAmt"] = 0;
+            const float without = I.lossFor (v, w, plain.get());
+            if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_DEBUG", {}).isNotEmpty())
+                std::cerr << "drop decision: with " << withDrop << " without " << without << "\n";
+            if (without < withDrop * 0.97f)
+            {
+                drop = {}; I.resynthTable = plain; I.base["dropAmt"] = 0; b["dropAmt"] = 0;
+                seedVals["dropAmt"] = 0;
+            }
+        };
         b["oscAType"] = 1; b["oscATable"] = (float) customWavetableIndex(); b["oscAWarpMode"] = 0; b["oscAWarp"] = 0;
         b["oscAWave"] = 0; b["waveEnv"] = 1; b["modA"] = 0.001f; b["modS"] = 0; b["modD"] = modD; b["modR"] = modD * 1.5f;
         b["oscMix"] = 0; b["fmAmount"] = 0; b["fmEnv"] = 0; b["mixEnv"] = 0; b["oscBNoise"] = 0; b["subLevel"] = 0;
@@ -932,8 +1018,10 @@ void SoundMatcher::run()
         b["fltMode"] = 0; b["cutoff"] = 20000; b["reso"] = 0; b["fltEnv"] = 0; b["fltDrive"] = 0;
         b["ampA"] = 0.001f; b["ampD"] = 10.0f; b["ampS"] = 1.0f; b["ampR"] = std::max (0.05f, A.release);
         b["uniVoices"] = 1;
+        decideDrop (b);
         resynthSeed = I.fromValues (b);
-        for (const char* id : { "ampA", "ampD", "ampS", "ampR", "oscANoise", "cutoff", "reso", "fltEnv", "fltDrive", "modD" })
+        // the frames carry the original attack: the amp attack stays minimal so the transient is not softened
+        for (const char* id : { "ampD", "ampS", "ampR", "oscANoise", "cutoff", "reso", "fltEnv", "fltDrive", "modD" })
             if (int c = idx (id); c >= 0) resynthActive.push_back (c);
     }
 
@@ -1105,6 +1193,97 @@ void SoundMatcher::run()
         ++version;
     };
 
+
+    // ---- punch: the spectral loss is level-normalised and averages over frames, so the first
+    //      30 ms (click, knock), the density (saturation) and the absolute level hardly count.
+    //      Compare those directly with the reference and correct them on each result.
+    struct Punch { float body = 0, hiEarly = 0, crest = 0; };
+    auto punchOf = [&] (const std::vector<float>& y) -> Punch
+    {
+        Punch r;
+        float pk = 0; for (auto v : y) pk = std::max (pk, std::abs (v));
+        if (pk <= 1e-7f) return r;
+        size_t i0 = 0; while (i0 < y.size() && std::abs (y[i0]) < pk * 0.01f) ++i0;
+        const size_t nB = std::min (y.size() - i0, (size_t) (0.3 * I.sr)), nE = std::min (nB, (size_t) (0.03 * I.sr));
+        if (nB < 32) return r;
+        double e = 0; float bp = 0;
+        for (size_t i = 0; i < nB; ++i) { e += (double) y[i0 + i] * y[i0 + i]; bp = std::max (bp, std::abs (y[i0 + i])); }
+        r.body = (float) std::sqrt (e / (double) nB);
+        std::vector<float> h (y.begin() + (long) i0, y.begin() + (long) (i0 + nE));
+        juce::IIRFilter hp1, hp2; const auto hc = juce::IIRCoefficients::makeHighPass (I.sr, 150.0);
+        hp1.setCoefficients (hc); hp2.setCoefficients (hc);
+        hp1.processSamples (h.data(), (int) h.size()); hp2.processSamples (h.data(), (int) h.size());
+        double eh = 0; for (auto v : h) eh += (double) v * v;
+        r.hiEarly = (float) std::sqrt (eh / std::max<size_t> (1, h.size())) / std::max (1e-9f, r.body);
+        r.crest = bp / std::max (1e-9f, r.body);
+        return r;
+    };
+    auto renderCand = [&] (const MatchCandidate& c)
+    {
+        const ValueGetter get = [&c] (const char* id) { auto it = c.values.find (id); if (it != c.values.end()) return it->second; auto* d = findDef (id); return d ? d->def : 0.0f; };
+        auto p = makeSynthParams (get);
+        p.drift = 0; p.glide = 0; p.velSens = 0; p.lfoSync = false; p.voiceMode = 0; p.lfoDelay = 0; p.level = 0;
+        if (c.table != nullptr && p.oscAType == 1 && p.oscATable == customWavetableIndex()) p.tableA = c.table.get();
+        std::vector<float> r (I.target.size());
+        SynthEngine::renderNote (p, I.note, 0.8f, I.hold, (int) r.size(), I.sr, r.data());
+        return r;
+    };
+    auto punchResults = [&]
+    {
+        auto res = results();
+        if (res.empty()) return;
+        const Punch ref = punchOf (I.target);
+        if (ref.body <= 0) return;
+        const bool dbg = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_DEBUG", {}).isNotEmpty();
+        Impl::Worker w; w.spec = std::make_unique<Spectro> (I.sr);
+        const bool percussive = A.attack < 0.02f;
+        for (auto& c : res)
+        {
+            if (threadShouldExit()) return;
+            if (percussive && c.values.count ("ampA")) c.values["ampA"] = std::min (c.values["ampA"], std::max (0.001f, A.attack));
+            auto lossOf = [&] (const MatchCandidate& m) { return I.lossFor (m.values, w, m.table.get()); };
+            const float baseLoss = lossOf (c);
+            auto cur = punchOf (renderCand (c));
+            // 1. transient: open the filter until the first 30 ms carry the original's top end
+            for (int it = 0; it < 8 && cur.hiEarly < ref.hiEarly * 0.84f && c.values["cutoff"] < 19000.0f; ++it)
+            {
+                auto t = c; t.values["cutoff"] = std::min (20000.0f, c.values["cutoff"] * 1.45f);
+                if (c.values["fltEnv"] < 0) t.values["fltEnv"] = c.values["fltEnv"] * 0.7f;
+                if (lossOf (t) > baseLoss * 1.08f + 0.01f) break;
+                c = t; cur = punchOf (renderCand (c));
+            }
+            // 2. density: a dull filter rounds off clipped waveforms; open it while that brings the crest factor closer
+            for (int it = 0; it < 6 && cur.crest > ref.crest * 1.1f && c.values["cutoff"] < 19000.0f; ++it)
+            {
+                auto t = c; t.values["cutoff"] = std::min (20000.0f, c.values["cutoff"] * 1.45f);
+                const auto pt = punchOf (renderCand (t));
+                if (pt.crest >= cur.crest * 0.99f || lossOf (t) > baseLoss * 1.08f + 0.01f) break;
+                c = t; cur = pt;
+            }
+            //    then saturate until the crest factor matches (clipped / driven 808s)
+            if (cur.crest > ref.crest * 1.1f)
+            {
+                float lo = c.values["fltDrive"], hi = 1.0f;
+                MatchCandidate best = c; Punch bestP = cur;
+                for (int it = 0; it < 7; ++it)
+                {
+                    auto t = c; t.values["fltDrive"] = 0.5f * (lo + hi);
+                    const auto pt = punchOf (renderCand (t));
+                    if (pt.crest > ref.crest) lo = t.values["fltDrive"]; else hi = t.values["fltDrive"];
+                    if (std::abs (std::log (pt.crest / ref.crest)) < std::abs (std::log (bestP.crest / ref.crest)) && lossOf (t) <= baseLoss * 1.15f + 0.01f)
+                        { best = t; bestP = pt; }
+                }
+                c = best; cur = bestP;
+            }
+            // 3. level: the body (first 300 ms) as loud as the original (reference peak = 1)
+            c.levelDb = cur.body > 0 ? juce::Decibels::gainToDecibels (ref.body / cur.body) : 0.0f;
+            if (dbg) std::cerr << "punch: hi " << cur.hiEarly << "/" << ref.hiEarly << " crest " << cur.crest << "/" << ref.crest
+                               << " cutoff " << c.values["cutoff"] << " drive " << c.values["fltDrive"] << " level " << c.levelDb << " dB\n";
+        }
+        { std::lock_guard<std::mutex> l (resultLock); resultList = std::move (res); }
+        ++version;
+    };
+
     // ---- initial population
     {
         std::vector<Ind> pop ((size_t) initPop);
@@ -1257,6 +1436,7 @@ void SoundMatcher::run()
     if (tonal && ! threadShouldExit()) refine (1, resynthActive);
     publish();
     if (! threadShouldExit()) tuneResults();
+    if (! threadShouldExit()) punchResults();
     progressValue = 1.0f;
 }
 } // namespace ef

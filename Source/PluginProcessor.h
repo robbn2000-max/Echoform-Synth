@@ -141,6 +141,7 @@ private:
     std::vector<ef::NoteCut> refExtras;
     double refTempo = 0;
     float refSide = 0, refHighShare = 1;
+    float refPeak = 1;                     // peak of the reference mono fold-down (the analysis works peak-normalised)
     juce::AudioBuffer<float> refStereo;     // stereo image of the imported sound
     ef::SoundMatcher matcher;
     std::atomic<int> previewPos { -1 };

@@ -21,7 +21,7 @@ void SynthVoice::start (int n, float vel, float startPitch, bool retrigger, uint
             for (auto& ph : phaseU) ph = rng.next01();
         }
         lfoPhase = 0; lfoTime = 0; lfoSh = rng.nextBi();
-        amp.noteOn(); mod.noteOn();
+        amp.noteOn(); mod.noteOn(); dropT = 0;
     }
     active = true; ctrlCounter = 0;
 }
@@ -122,9 +122,16 @@ void SynthVoice::render (float* outL, float* outR, int n, const SynthParams& p, 
             }
             const float lfo = lfoValue * lfoDepthFade;
             modEnv = mod.v * modVel;
+            float drop = 0;
+            if (p.dropAmt > 0)
+            {
+                const float u = dropT / std::max (0.001f, p.dropTime);
+                drop = u < 12.0f ? p.dropAmt * std::exp (-(p.dropCurve == 1.0f ? u : std::pow (u, p.dropCurve))) : 0.0f;
+                dropT += dtc;
+            }
 
             float pitchA = currentPitch + p.oscAOct * 12.0f + p.oscASemi + p.oscAFine * 0.01f + bendSemis
-                         + vib * vib * 1.0f * lfo + p.pitchEnv * std::abs (p.pitchEnv) * 48.0f * modEnv
+                         + vib * vib * 1.0f * lfo + p.pitchEnv * std::abs (p.pitchEnv) * 48.0f * modEnv + drop
                          + p.drift * 0.25f * driftValue;
             float pitchB = pitchA - p.oscAOct * 12.0f - p.oscASemi - p.oscAFine * 0.01f
                          + p.oscBOct * 12.0f + p.oscBSemi + p.oscBFine * 0.01f - p.drift * 0.12f * driftValue;

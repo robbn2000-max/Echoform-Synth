@@ -165,7 +165,7 @@ public:
           filter (T ("Filter"), Colours::synth, p.apvts, { "fltMode", "cutoff", "reso", "fltEnv", "fltKey", "fltDrive" }),
           amp (T ("Lautstärke-Hüllkurve"), Colours::synth, p.apvts, { "ampA", "ampD", "ampS", "ampR" }, &ampView, 44),
           modEnv (T ("Modulations-Hüllkurve"), Colours::import, p.apvts, { "modA", "modD", "modS", "modR" }, &modView, 44),
-          modTargets (T ("Mod-Hüllkurve steuert"), Colours::import, p.apvts, { "pitchEnv", "fmEnv", "waveEnv", "mixEnv" }),
+          modTargets (T ("Mod-Hüllkurve & Pitch-Drop"), Colours::import, p.apvts, { "pitchEnv", "fmEnv", "waveEnv", "mixEnv", "dropAmt", "dropTime" }),
           lfo (T ("LFO"), Colours::import, p.apvts, { "lfoWave", "lfoRate", "lfoSync", "lfoDiv", "lfoPitch", "lfoFilter", "lfoAmp", "lfoDelay" }),
           voice (T ("Stimme & Spielweise"), Colours::fx, p.apvts, { "synthOn", "voiceMode", "glide", "velSens", "bendRange", "wheelTarget", "wheelAmount", "synthChan", "synthLevel" }),
           tip (T ("Tipp"), T ("Typ „Wavetable“: „Form/Pos.“ fährt durch die Tabelle, „> Form“ moduliert die Position per Hüllkurve. Warp verbiegt die Phase. Doppelklick setzt Regler zurück; die Gruppe „Schnellzugriff“ enthält die wichtigsten Regler in Achter-Seiten (z. B. für Komplete Kontrol)."), Colours::fx)
@@ -180,7 +180,7 @@ public:
         r.removeFromTop (8);
         RowLayout::layout (r.removeFromTop (rowHHeader - 6), { { &filter, sectionWidth (5, 1) }, { &amp, sectionWidth (4) }, { &modEnv, sectionWidth (4) } });
         r.removeFromTop (8);
-        RowLayout::layout (r.removeFromTop (rowH), { { &modTargets, sectionWidth (4) }, { &lfo, sectionWidth (6, 2) } });
+        RowLayout::layout (r.removeFromTop (rowH), { { &modTargets, sectionWidth (6) }, { &lfo, sectionWidth (6, 2) } });
         r.removeFromTop (8);
         RowLayout::layout (r.removeFromTop (rowH), { { &voice, sectionWidth (6, 3) }, { &tip, 300 } });
     }

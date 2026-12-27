@@ -90,7 +90,7 @@ static void writeWavStereo (const juce::File& f, const juce::AudioBuffer<float>&
     os.release();
     juce::AudioBuffer<float> y (x);
     const float pk = y.getMagnitude (0, y.getNumSamples());
-    if (pk > 0) y.applyGain (0.8f / pk);
+    if (pk > 0 && juce::SystemStats::getEnvironmentVariable ("ECHOFORM_PACKRAW", {}).isEmpty()) y.applyGain (0.8f / pk);
     w->writeFromAudioSampleBuffer (y, 0, y.getNumSamples());
 }
 

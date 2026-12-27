@@ -482,6 +482,15 @@ bool EchoformProcessor::importReference (const juce::File& f, juce::String& erro
     r->read (&buf, 0, len, 0, true, buf.getNumChannels() > 1);
     size_t trimStart = 0;
     auto full = prepareMono (buf, r->sampleRate, 60.0, &trimStart);
+    {
+        float pk = 0;
+        for (int i = 0; i < buf.getNumSamples(); ++i)
+        {
+            float m = 0; for (int c = 0; c < buf.getNumChannels(); ++c) m += buf.getSample (c, i);
+            pk = std::max (pk, std::abs (m / (float) buf.getNumChannels()));
+        }
+        refPeak = juce::jlimit (0.01f, 4.0f, pk);
+    }
     if (full.size() < 1024) { error = T ("Die Datei ist zu kurz oder still."); return false; }
     // loops and melodies: recreate one clean note of the instrument, keep the notes for MIDI
     std::vector<NoteEvent> notes; int chosen = -1;
@@ -665,6 +674,13 @@ void EchoformProcessor::applyMatchResult (int index)
     }
     setParamValue ("lfoSync", 0.0f);
     setParamValue ("lfoDelay", 0.0f);
+    // level: as loud as the original file when played at velocity 100 with the current velocity response
+    {
+        const float vs = getParamValue ("velSens");
+        const float velGain = 1.0f - vs + vs * (100.0f / 127.0f);    // the matcher rendered without velocity response (gain 1)
+        const float db = res[(size_t) index].levelDb + juce::Decibels::gainToDecibels (refPeak) - juce::Decibels::gainToDecibels (velGain) - getParamValue ("master");
+        setParamValue ("synthLevel", juce::jlimit (-30.0f, 18.0f, db));
+    }
     // Tuning: the match was searched at the reference's exact pitch (incl. its cent offset).
     // On the keyboard the patch must play in tune, so remove that offset from both oscillators:
     // the key that shows the detected note then sounds exactly that note.

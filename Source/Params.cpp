@@ -79,6 +79,9 @@ const std::vector<ParamDef>& paramDefs()
         { "fmEnv",     "Mod > FM",         "> FM",     "env", P::Float, -1, 1, 0, 0, nullptr, "", true },
         { "waveEnv",   "Mod > Wellenform A", "> Form", "env", P::Float, -1, 1, 0, 0, nullptr, "", true },
         { "mixEnv",    "Mod > Mischung",   "> Mix",    "env", P::Float, -1, 1, 0, 0, nullptr, "", true },
+        { "dropAmt",   "Pitch-Drop",       "Pitch-Drop", "env", P::Float, 0, 36, 0, 0, nullptr, "st", false },
+        { "dropTime",  "Pitch-Drop Zeit",  "Drop-Zeit", "env", P::Float, 0.002f, 0.5f, 0.04f, 0.05f, nullptr, "s", false },
+        { "dropCurve", "Pitch-Drop Kurve", "Drop-Kurve", "env", P::Float, 1, 4, 1, 0, nullptr, "", false },
         // ---------------- LFO
         { "lfoWave",   "LFO Wellenform",   "Form",     "lfo", P::Choice, 0, 4, 0, 0, kWaves, "", true },
         { "lfoRate",   "LFO Rate",         "Rate",     "lfo", P::Float, 0.02f, 30, 5, 3, nullptr, "Hz", true },
@@ -97,7 +100,7 @@ const std::vector<ParamDef>& paramDefs()
         { "wheelTarget","Modrad Ziel",     "Modrad",   "voice", P::Choice, 0, 3, 0, 0, "Filter|Vibrato|FM|Wellenform", "", false },
         { "wheelAmount","Modrad Menge",    "Modrad %", "voice", P::Float, 0, 1, 0.6f, 0, nullptr, "", false },
         { "synthChan", "Synth MIDI-Kanal", "Kanal",    "voice", P::Choice, 0, 16, 0, 0, kChan, "", false },
-        { "synthLevel","Synth Lautst\xc3\xa4rke", "Pegel", "voice", P::Float, -48, 6, -6, 0, nullptr, "dB", false },
+        { "synthLevel","Synth Lautst\xc3\xa4rke", "Pegel", "voice", P::Float, -48, 18, -6, 0, nullptr, "dB", false },
         // ---------------- Sampler
         { "smpOn",     "Sampler An",       "Sampler","smp", P::Bool, 0, 1, 1, 0, nullptr, "", false },
         { "smpMode",   "Sampler Modus",    "Modus",    "smp", P::Choice, 0, 1, 0, 0, "Klassisch|Granular", "", false },
@@ -338,7 +341,7 @@ SynthParams makeSynthParams (const ValueGetter& g)
     p.oscAFine = g ("oscAFine"); p.oscBFine = g ("oscBFine");
     p.oscANoise = g ("oscANoise"); p.oscBNoise = g ("oscBNoise");
     p.oscMix = g ("oscMix"); p.subLevel = g ("subLevel"); p.fmAmount = g ("fmAmount"); p.fmEnv = g ("fmEnv");
-    p.pitchEnv = g ("pitchEnv"); p.waveEnv = g ("waveEnv"); p.mixEnv = g ("mixEnv"); p.drift = g ("drift");
+    p.pitchEnv = g ("pitchEnv"); p.dropAmt = g ("dropAmt"); p.dropTime = g ("dropTime"); p.dropCurve = g ("dropCurve"); p.waveEnv = g ("waveEnv"); p.mixEnv = g ("mixEnv"); p.drift = g ("drift");
     p.uniVoices = juce::jlimit (1, 7, (int) std::round (g ("uniVoices"))); p.uniDetune = g ("uniDetune"); p.uniWidth = g ("uniWidth");
     p.fltMode = (int) g ("fltMode"); p.cutoff = g ("cutoff"); p.reso = g ("reso");
     p.fltEnv = g ("fltEnv"); p.fltKey = g ("fltKey"); p.fltDrive = g ("fltDrive");
