@@ -432,12 +432,21 @@ void EfLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w, in
         const bool major = i == 0 || i == 10 || i == 5;
         g.drawLine ({ c.getPointOnCircumference (r - 0.5f, a), c.getPointOnCircumference (r - (major ? 5.5f : 3.5f), a) }, major ? 1.5f : 0.9f);
     }
-    // printed arc that marks the range, with a coloured band up to the value (like a painted scale)
+    // printed arc that marks the range, with a coloured band up to the value (like a painted scale);
+    // on hover / while turning the band lights up like a backlit scale
     {
+        const float glow = [&] { if (auto* gk = dynamic_cast<GlowKnob*> (&s)) return juce::jmin (1.0f, gk->glow + 0.6f * gk->flash); return 0.0f; }();
         const float from = bipolar ? (a0 + a1) * 0.5f : a0;
         juce::Path band; band.addCentredArc (c.x, c.y, r - 7.5f, r - 7.5f, 0, std::min (from, ang), std::max (from, ang), true);
-        g.setColour (accent.withMultipliedBrightness (0.95f));
-        g.strokePath (band, juce::PathStrokeType (2.4f, juce::PathStrokeType::curved, juce::PathStrokeType::butt));
+        if (glow > 0.01f)
+        {
+            g.setColour (accent.withAlpha (0.22f * glow));
+            g.strokePath (band, juce::PathStrokeType (7.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.setColour (accent.withAlpha (0.12f * glow));
+            g.fillEllipse (juce::Rectangle<float> (r * 1.7f, r * 1.7f).withCentre (c));
+        }
+        g.setColour (accent.withMultipliedBrightness (0.95f + 0.35f * glow));
+        g.strokePath (band, juce::PathStrokeType (2.4f + 0.8f * glow, juce::PathStrokeType::curved, juce::PathStrokeType::butt));
     }
 
     const float kr = r * 0.66f;
@@ -632,7 +641,7 @@ ParamControl::ParamControl (juce::AudioProcessorValueTreeState& s, const ParamDe
     }
     else
     {
-        slider = std::make_unique<juce::Slider> (juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox);
+        slider = std::make_unique<GlowKnob>();
         slider->setColour (juce::Slider::rotarySliderFillColourId, accent);
         slider->setRotaryParameters (juce::MathConstants<float>::pi * 1.2f, juce::MathConstants<float>::pi * 2.8f, true);
         slider->setVelocityBasedMode (false);
@@ -916,5 +925,70 @@ void WaveformView::mouseUp (const juce::MouseEvent&)
 {
     if (dragging >= 0) markers[(size_t) dragging].param->endChangeGesture();
     dragging = -1;
+}
+} // namespace ef
+
+namespace ef
+{
+ModulePower::ModulePower (juce::AudioProcessorValueTreeState& s, const juce::String& paramId, juce::Colour a, const juce::String& moduleName)
+    : param (s.getParameter (paramId)), accent (a), name (moduleName)
+{
+    if (param != nullptr)
+    {
+        attach = std::make_unique<juce::ParameterAttachment> (*param, [this] (float v)
+        {
+            on = v > 0.5f;
+            setTooltip (name + (on ? T (": hörbar (Klick schaltet stumm)") : T (": stumm (Klick schaltet hörbar)")));
+            startTimerHz (60); repaint();
+        });
+        attach->sendInitialUpdate();
+    }
+    glow = on ? 1.0f : 0.0f;
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+}
+
+void ModulePower::mouseDown (const juce::MouseEvent&)
+{
+    if (attach != nullptr) attach->setValueAsCompleteGesture (on ? 0.0f : 1.0f);
+}
+
+void ModulePower::timerCallback()
+{
+    const float target = on ? 1.0f : 0.0f;
+    glow += (target - glow) * 0.22f;
+    if (std::abs (target - glow) < 0.01f) { glow = target; stopTimer(); }
+    repaint();
+}
+
+void ModulePower::paint (juce::Graphics& g)
+{
+    auto b = getLocalBounds().toFloat().reduced (1.0f);
+    const float d = std::min (b.getWidth(), b.getHeight());
+    auto r = juce::Rectangle<float> (d, d).withCentre (b.getCentre());
+    // recessed well + chrome bezel
+    g.setColour (Colours::ink.withAlpha (0.85f)); g.fillEllipse (r);
+    g.setColour (juce::Colour (0xffb9b5ab)); g.drawEllipse (r.reduced (0.8f), 1.2f);
+    auto face = r.reduced (2.6f);
+    // glowing face: dark when muted, lit in the module colour when audible
+    const auto lit = accent.interpolatedWith (juce::Colours::white, 0.15f);
+    const auto dark = Colours::slot;
+    if (glow > 0.01f)
+    {
+        g.setColour (accent.withAlpha (0.28f * glow)); g.fillEllipse (r.expanded (3.0f * glow));
+    }
+    juce::ColourGradient cg (dark.interpolatedWith (lit, glow).brighter (0.25f), face.getX(), face.getY(),
+                             dark.interpolatedWith (lit.darker (0.35f), glow), face.getRight(), face.getBottom(), false);
+    g.setGradientFill (cg); g.fillEllipse (face);
+    // power symbol
+    const auto ic = face.reduced (face.getWidth() * 0.26f);
+    juce::Path arc; arc.addCentredArc (ic.getCentreX(), ic.getCentreY() + 0.5f, ic.getWidth() * 0.5f, ic.getHeight() * 0.5f, 0, 0.75f, juce::MathConstants<float>::twoPi - 0.75f, true);
+    const auto sym = glow > 0.5f ? Colours::ink.withAlpha (0.85f) : Colours::phosphor.withAlpha (hover ? 0.9f : 0.55f);
+    g.setColour (sym);
+    g.strokePath (arc, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.drawLine (ic.getCentreX(), ic.getY() - 0.5f, ic.getCentreX(), ic.getCentreY(), 1.6f);
+    // glass highlight
+    g.setColour (juce::Colours::white.withAlpha (0.18f + 0.2f * glow));
+    g.fillEllipse (face.getX() + face.getWidth() * 0.22f, face.getY() + face.getHeight() * 0.12f, face.getWidth() * 0.45f, face.getHeight() * 0.3f);
+    if (hover) { g.setColour (juce::Colours::white.withAlpha (0.12f)); g.fillEllipse (face); }
 }
 } // namespace ef

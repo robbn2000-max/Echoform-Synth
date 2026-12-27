@@ -12,6 +12,7 @@ struct LibEntry
     float duration = 0, bpm = 0, brightness = 0;
     int key = -1;            // 0..11 pitch class, -1 unknown
     bool minor = false;
+    bool excluded = false;   // not a production sample (whole song, podcast, free beat, voice memo ...)
     juce::int64 modTime = 0;
     juce::String keyName() const;
 };
@@ -40,6 +41,8 @@ public:
     static juce::String categoryFromName (const juce::String& lowerName);
     static void parseName (const juce::String& name, float& bpm, int& key, bool& minor, bool& loopHint);
     static void analyseFile (LibEntry& e, juce::AudioFormatManager& fm);
+    static bool unsuitableByName (const juce::String& lowerPath);      // songs, podcasts, beats, recordings by their name/folder
+    static bool unsuitableByDuration (float seconds, bool loopHint);
     static juce::File indexFile();
 
 private:

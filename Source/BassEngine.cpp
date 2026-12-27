@@ -9,7 +9,8 @@ void BassVoice::start (int n, float vel, float fromPitch, const BassParams& p, u
     if (! active) { for (auto& x : ph) x = 0; subPh = 0; fl.reset(); fr.reset(); rng.seed (seed); }
     // randomise reese phases a little for a fresh beat pattern per note
     for (int i = 0; i < 4; ++i) ph[i] = rng.next01();
-    t = 0; kickT = 0; kickPh = 0; kickPos = 0;
+    t = 0; kickT = 0; kickPh = 0; kickPos = 0; smpPos = 0;
+    if (! active) layerPh = 0;
     kickActive = p.kickOn;
     delaySamples = (int) (p.offsetMs * 0.001 * sr);
     amp.reset();           // amp starts after the offset
@@ -39,7 +40,8 @@ static inline float distort (float x, int type, float drive, float& hold, int& c
     }
 }
 
-void BassVoice::render (float* outL, float* outR, int n, const BassParams& p, const SampleData* ks, float* kickL, float* kickR, float bendSemis)
+void BassVoice::render (float* outL, float* outR, int n, const BassParams& p, const SampleData* ks, float* kickL, float* kickR, float bendSemis,
+                        const SampleData* bs, const float* lfo)
 {
     if (! active) return;
     const float fsr = (float) sr;
@@ -95,6 +97,20 @@ void BassVoice::render (float* outL, float* outR, int n, const BassParams& p, co
         const float inc = f0 / fsr;
 
         float L = 0, R = 0;
+        // sample layer (before filter and drive, so it takes on the bass character)
+        if (p.smpOn && bs != nullptr && bs->audio.getNumSamples() > 0)
+        {
+            const int len = bs->audio.getNumSamples();
+            if (bt == 0) smpPos = p.smpStart * len;
+            if (smpPos < len - 1)
+            {
+                const float a = hermite (bs->audio.getReadPointer (0), len, smpPos);
+                const float b = hermite (bs->audio.getReadPointer (1), len, smpPos);
+                L += a * p.smpLevel; R += b * p.smpLevel;
+                const float ratio = std::exp2 ((pitch - p.oct * 12.0f - (float) p.smpRoot + (float) p.smpTune) / 12.0f);
+                smpPos += ratio * bs->sampleRate / sr;
+            }
+        }
         if (p.mode <= 1)
         {
             const float sn = std::sin (kTwoPi * (float) subPh);
@@ -112,7 +128,7 @@ void BassVoice::render (float* outL, float* outR, int n, const BassParams& p, co
                 x = fastTanh (sn * g) / fastTanh (g);
             }
             subPh += inc; if (subPh >= 1.0) subPh -= 1.0;
-            L = R = x;
+            L += x; R += x;
         }
         else
         {
@@ -136,7 +152,8 @@ void BassVoice::render (float* outL, float* outR, int n, const BassParams& p, co
         if ((bt & 15) == 0)
         {
             const float fenv = std::exp (-(float) bt / fenvTau);
-            const float fc = p.cutoff * std::exp2 (p.fltEnv * 5.0f * fenv);
+            const float wob = lfo != nullptr ? lfo[i] * p.lfoAmt * 4.0f : 0.0f;   // up to +-4 octaves
+            const float fc = juce::jlimit (20.0f, fsr * 0.45f, p.cutoff * std::exp2 (p.fltEnv * 5.0f * fenv + wob));
             fl.set (fc, p.reso, fsr); fr.set (fc, p.reso, fsr);
         }
         float lp, bp, hp;
@@ -145,6 +162,16 @@ void BassVoice::render (float* outL, float* outR, int n, const BassParams& p, co
         L = distort (L, p.distType, p.drive, crushHold, crushCount);
         R = p.distType == 3 ? L : distort (R, p.distType, p.drive, crushHold, crushCount);
 
+        // sub layer: clean, mono, after the drive
+        if (p.subOn)
+        {
+            const float lph = (float) layerPh;
+            const float sn = std::sin (kTwoPi * lph);
+            const float tri = lph < 0.25f ? 4 * lph : (lph < 0.75f ? 2 - 4 * lph : 4 * lph - 4);
+            const float sub = (sn * (1.0f - p.subShape) + tri * p.subShape) * p.subLevel;
+            layerPh += inc * std::exp2 ((float) p.subOct); if (layerPh >= 1.0) layerPh -= 1.0;
+            L += sub; R += sub;
+        }
         const float e = amp.next() * velGain * (1.0f - p.duck * kickEnv);
         outL[i] += L * e * 0.6f; outR[i] += R * e * 0.6f;
         if (! amp.active() && ! kickActive) { active = false; return; }
@@ -222,17 +249,67 @@ void BassEngine::render (juce::AudioBuffer<float>& buffer, int start, int num)
 {
     gain.setTargetValue (params.on ? juce::Decibels::decibelsToGain (params.level, -48.0f) : 0.0f);
     kickGain.setTargetValue (params.on ? juce::Decibels::decibelsToGain (params.kickLevel, -48.0f) : 0.0f);
-    if (scratch.getNumSamples() < num) scratch.setSize (4, num, false, false, true);
+    if (scratch.getNumSamples() < num || scratch.getNumChannels() < 5) scratch.setSize (5, num, false, false, true);
     scratch.clear (0, num);
+    // wobble LFO (free running, tempo-synced); runs even when silent so the groove stays locked
+    {
+        auto* lf = scratch.getWritePointer (4);
+        const double hz = params.lfoSync ? params.bpm / 60.0 / std::max (0.03125, divisionToBeats (params.lfoDiv)) : (double) params.lfoRate;
+        for (int i = 0; i < num; ++i)
+        {
+            const float ph = (float) lfoPhase;
+            float v;
+            switch (params.lfoShape)
+            {
+                case 1:  v = 1.0f - 4.0f * std::abs (ph - 0.5f); break;
+                case 2:  v = 1.0f - 2.0f * ph; break;
+                case 3:  v = ph < 0.5f ? 1.0f : -1.0f; break;
+                default: v = std::sin (kTwoPi * ph); break;
+            }
+            lf[i] = 0.5f * (v - 1.0f);                // 0 .. -1: the wobble closes the filter from the cutoff down
+            lfoPhase += hz / sr; if (lfoPhase >= 1.0) lfoPhase -= std::floor (lfoPhase);
+        }
+    }
     bool any = false;
     for (auto& v : voices)
         if (v.isActive())
         {
             v.render (scratch.getWritePointer (0), scratch.getWritePointer (1), num, params, kickSample.get(),
-                      scratch.getWritePointer (2), scratch.getWritePointer (3), bend * params.bendRange);
+                      scratch.getWritePointer (2), scratch.getWritePointer (3), bend * params.bendRange,
+                      bassSample.get(), params.lfoAmt > 0 ? scratch.getReadPointer (4) : nullptr);
             any = true;
         }
-    if (! any) return;
+    if (! any) { compEnv = 0; return; }
+    // bus: mono low end + glue compressor ("Druck")
+    {
+        auto* bl = scratch.getWritePointer (0); auto* br = scratch.getWritePointer (1);
+        if (params.monoLo > 1.0f)
+        {
+            const float a = 1.0f - std::exp (-kTwoPi * params.monoLo / (float) sr);
+            for (int i = 0; i < num; ++i)
+            {
+                monoLpL += a * (bl[i] - monoLpL); monoLpL2 += a * (monoLpL - monoLpL2);
+                monoLpR += a * (br[i] - monoLpR); monoLpR2 += a * (monoLpR - monoLpR2);
+                const float mono = 0.5f * (monoLpL2 + monoLpR2);
+                bl[i] += mono - monoLpL2; br[i] += mono - monoLpR2;
+            }
+        }
+        if (params.comp > 0.001f)
+        {
+            const float thr = juce::Decibels::decibelsToGain (-6.0f - params.comp * 24.0f);
+            const float ratio = 1.0f + params.comp * 7.0f;
+            const float att = std::exp (-1.0f / (0.004f * (float) sr)), rel = std::exp (-1.0f / (0.12f * (float) sr));
+            const float makeup = std::pow (1.0f / thr, (1.0f - 1.0f / ratio) * 0.6f);
+            for (int i = 0; i < num; ++i)
+            {
+                const float x = std::max (std::abs (bl[i]), std::abs (br[i]));
+                compEnv = x > compEnv ? att * compEnv + (1 - att) * x : rel * compEnv + (1 - rel) * x;
+                float gr = 1.0f;
+                if (compEnv > thr) gr = std::pow (compEnv / thr, 1.0f / ratio - 1.0f);
+                bl[i] *= gr * makeup; br[i] *= gr * makeup;
+            }
+        }
+    }
     auto* l = buffer.getWritePointer (0, start);
     auto* r = buffer.getNumChannels() > 1 ? buffer.getWritePointer (1, start) : l;
     for (int i = 0; i < num; ++i)
@@ -243,7 +320,7 @@ void BassEngine::render (juce::AudioBuffer<float>& buffer, int start, int num)
     }
 }
 
-void BassEngine::renderNote (const BassParams& p, int note, int hold, int total, double sampleRate, float* l, float* r)
+void BassEngine::renderNote (const BassParams& p, int note, int hold, int total, double sampleRate, float* l, float* r, const SampleData* bassSample)
 {
     BassVoice v; v.prepare (sampleRate);
     v.start (note, 0.9f, -1.0f, p, 99);
@@ -254,7 +331,7 @@ void BassEngine::renderNote (const BassParams& p, int note, int hold, int total,
     {
         int n = std::min (256, total - pos);
         if (pos < hold) n = std::min (n, hold - pos);
-        v.render (l + pos, r + pos, n, p, nullptr, kl.data() + pos, kr.data() + pos);
+        v.render (l + pos, r + pos, n, p, nullptr, kl.data() + pos, kr.data() + pos, 0.0f, bassSample);
         pos += n;
         if (pos == hold) v.release();
     }

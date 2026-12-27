@@ -529,6 +529,78 @@ public:
 };
 
 // =====================================================================================
+// XY pad of the Bass-Labor: drag the dot to set grit (drive, left/right) and brightness (cutoff, down/up) at once
+class CharacterPad : public juce::Component, private juce::Timer
+{
+public:
+    CharacterPad (juce::AudioProcessorValueTreeState& s)
+        : px (s.getParameter ("bassDrive")), py (s.getParameter ("bassCutoff"))
+    {
+        ax = std::make_unique<juce::ParameterAttachment> (*px, [this] (float) { repaint(); });
+        ay = std::make_unique<juce::ParameterAttachment> (*py, [this] (float) { repaint(); });
+        startTimerHz (30);
+    }
+    void paint (juce::Graphics& g) override
+    {
+        auto b = getLocalBounds().toFloat();
+        Theme::metalPanel (g, b, Colours::panel);
+        Theme::labelPlate (g, { 14.0f, 6.0f, b.getWidth() - 28.0f, 19.0f }, T ("Charakter-Pad"), Colours::sampler);
+        auto glass = Theme::crt (g, b.reduced (8).withTrimmedTop (22));
+        pad = glass.reduced (10, 8);
+        g.setColour (Colours::phosphor.withAlpha (0.10f));
+        for (int i = 1; i < 4; ++i) { g.fillRect (pad.getX() + pad.getWidth() * i / 4.0f, pad.getY(), 1.0f, pad.getHeight()); g.fillRect (pad.getX(), pad.getY() + pad.getHeight() * i / 4.0f, pad.getWidth(), 1.0f); }
+        g.setFont (Theme::mono (11.0f)); g.setColour (Colours::phosphor.withAlpha (0.5f));
+        g.drawText (T ("SAUBER"), pad.toNearestInt().removeFromBottom (14), juce::Justification::bottomLeft);
+        g.drawText (T ("DRECKIG"), pad.toNearestInt().removeFromBottom (14), juce::Justification::bottomRight);
+        g.drawText (T ("HELL"), pad.toNearestInt().removeFromTop (14), juce::Justification::topLeft);
+        // trail (fading history) + the dot
+        const auto p = dotPos();
+        for (size_t i = 0; i < trail.size(); ++i)
+        {
+            const float a = (float) (i + 1) / (float) trail.size();
+            g.setColour (Colours::sampler.withAlpha (0.25f * a)); g.fillEllipse (juce::Rectangle<float> (6 + 6 * a, 6 + 6 * a).withCentre (trail[i]));
+        }
+        const float pulse = 0.5f + 0.5f * std::sin (phase);
+        g.setColour (Colours::sampler.withAlpha (0.18f + 0.12f * pulse)); g.fillEllipse (juce::Rectangle<float> (34, 34).withCentre (p));
+        g.setColour (Colours::sampler.brighter (0.3f)); g.fillEllipse (juce::Rectangle<float> (14, 14).withCentre (p));
+        g.setColour (juce::Colour (0xffe9f3ef)); g.drawEllipse (juce::Rectangle<float> (18, 18).withCentre (p), 1.4f);
+        g.setColour (Colours::sampler.withAlpha (0.35f));
+        g.drawLine (pad.getX(), p.y, pad.getRight(), p.y, 0.8f); g.drawLine (p.x, pad.getY(), p.x, pad.getBottom(), 0.8f);
+    }
+    void mouseDown (const juce::MouseEvent& e) override { ax->beginGesture(); ay->beginGesture(); mouseDrag (e); }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (pad.isEmpty()) return;
+        const float x = juce::jlimit (0.0f, 1.0f, (e.position.x - pad.getX()) / pad.getWidth());
+        const float y = juce::jlimit (0.0f, 1.0f, 1.0f - (e.position.y - pad.getY()) / pad.getHeight());
+        ax->setValueAsPartOfGesture (x);
+        ay->setValueAsPartOfGesture (60.0f * std::pow (200.0f, y));    // 60 Hz .. 12 kHz
+    }
+    void mouseUp (const juce::MouseEvent&) override { ax->endGesture(); ay->endGesture(); }
+private:
+    juce::Point<float> dotPos() const
+    {
+        const float x = px->getValue();
+        const float cut = py->convertFrom0to1 (py->getValue());
+        const float y = juce::jlimit (0.0f, 1.0f, std::log (std::max (60.0f, cut) / 60.0f) / std::log (200.0f));
+        return { pad.getX() + x * pad.getWidth(), pad.getBottom() - y * pad.getHeight() };
+    }
+    void timerCallback() override
+    {
+        phase += 0.12f;
+        const auto p = dotPos();
+        if (trail.empty() || trail.back().getDistanceFrom (p) > 0.5f) trail.push_back (p);
+        else if (! trail.empty()) trail.erase (trail.begin());
+        if (trail.size() > 14) trail.erase (trail.begin());
+        repaint();
+    }
+    juce::RangedAudioParameter* px; juce::RangedAudioParameter* py;
+    std::unique_ptr<juce::ParameterAttachment> ax, ay;
+    juce::Rectangle<float> pad;
+    std::vector<juce::Point<float>> trail;
+    float phase = 0;
+};
+
 class BassPage : public juce::Component
 {
 public:
@@ -540,6 +612,11 @@ public:
           reese (T ("Reese"), Colours::import, p.apvts, { "reeseDetune", "reeseWidth", "reeseMove" }),
           tone (T ("Filter & Verzerrung"), Colours::sampler, p.apvts, { "bassCutoff", "bassReso", "bassFltEnv", "bassDistType", "bassDrive" }),
           routing (T ("Routing"), Colours::fx, p.apvts, { "bassChan", "bassKeyLow", "bassKeyHigh", "bassLevel" }),
+          subSec (T ("Sub-Schicht"), Colours::sampler, p.apvts, { "bsubOn", "bsubOct", "bsubShape", "bsubLevel" }),
+          bus (T ("Druck & Mono"), Colours::fx, p.apvts, { "bassComp", "bassMonoLo" }),
+          wobble (T ("Wobble"), Colours::import, p.apvts, { "bLfoAmt", "bLfoSync", "bLfoDiv", "bLfoRate", "bLfoShape" }),
+          smpLayer (T ("Sample-Schicht"), Colours::sampler, p.apvts, { "bsmpOn", "bsmpLevel", "bsmpTune", "bsmpRoot", "bsmpStart" }, &smpHeader, 28),
+          xyPad (p.apvts),
           kick (T ("Kick-Layer"), Colours::synth, p.apvts, { "kickOn", "kickSource", "kickTone", "kickPunch", "kickDecay", "kickClick", "kickTune", "kickLevel" }, &kickHeader, 32),
           glue (T ("Kick ↔ Bass"), Colours::synth, p.apvts, { "bassOffset", "kickDuck" }),
           info (T ("So geht's"), T ("Sub: reine Tiefbass-Welle. 808: Sub mit Pitch-Drop und langem Ausklang. Reese: vier verstimmte Sägezähne plus Sub. Die Kick startet mit jeder neuen Note; „Ducking“ lässt den Bass der Kick ausweichen, „Versatz“ setzt den Bass später ein. Glide-Noten: Im Mono-Modus gleiten überlappende Noten wie bei einer 808 (Glide-Modus „Immer“ gleitet auch bei getrennten Noten); Pitchbend biegt den Bass um bis zu ±24 Halbtöne."), Colours::sampler)
@@ -565,13 +642,30 @@ public:
                     juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "CELL", err);
             });
         };
-        for (auto* c : std::initializer_list<juce::Component*> { &bassSec, &drop, &env, &reese, &tone, &routing, &kick, &glue, &info })
+        smpHeader.addAndMakeVisible (loadSmp);
+        smpHeader.addAndMakeVisible (smpName);
+        smpName.setColour (juce::Label::textColourId, Colours::dim);
+        smpName.setFont (juce::FontOptions (12.0f));
+        loadSmp.onClick = [this]
+        {
+            chooser = std::make_unique<juce::FileChooser> (T ("Bass-Sample laden (808, Bass-One-Shot)"), juce::File(), kAudioWildcard);
+            chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc)
+            {
+                juce::String err;
+                if (fc.getResult().existsAsFile() && ! proc.loadBassSampleFile (fc.getResult(), err))
+                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "CELL", err);
+            });
+        };
+        for (auto* c : std::initializer_list<juce::Component*> { &bassSec, &drop, &env, &reese, &tone, &routing, &kick, &glue, &subSec, &bus, &wobble, &smpLayer, &xyPad })
             addAndMakeVisible (c);
+        juce::ignoreUnused (info);
     }
     void poll()
     {
         auto k = proc.getKickSample();
         kickName.setText (k != nullptr ? T ("Sample: ") + k->name : T ("kein Kick-Sample (Synth-Kick aktiv)"), juce::dontSendNotification);
+        auto b = proc.getBassSample();
+        smpName.setText (b != nullptr ? b->name : T ("kein Sample"), juce::dontSendNotification);
     }
     void paint (juce::Graphics& g) override
     {
@@ -589,17 +683,25 @@ public:
         r.removeFromTop (8);
         RowLayout::layout (r.removeFromTop (rowH), { { &bassSec, sectionWidth (6, 2) }, { &drop, sectionWidth (2) }, { &env, sectionWidth (4) } });
         r.removeFromTop (8);
-        RowLayout::layout (r.removeFromTop (rowH), { { &reese, sectionWidth (3) }, { &tone, sectionWidth (4, 1) }, { &routing, sectionWidth (3, 1) } });
+        RowLayout::layout (r.removeFromTop (rowH), { { &reese, sectionWidth (3) }, { &tone, sectionWidth (4, 1) }, { &subSec, sectionWidth (4) }, { &bus, sectionWidth (2) } });
         r.removeFromTop (8);
-        RowLayout::layout (r.removeFromTop (rowH + 40), { { &kick, sectionWidth (7, 1) }, { &glue, sectionWidth (2) }, { &info, 240 } });
+        RowLayout::layout (r.removeFromTop (rowH + 28), { { &wobble, sectionWidth (3, 2) }, { &smpLayer, sectionWidth (5) }, { &xyPad, 300 } });
+        r.removeFromTop (8);
+        RowLayout::layout (r.removeFromTop (rowH + 32), { { &kick, sectionWidth (7, 1) }, { &glue, sectionWidth (2) }, { &routing, sectionWidth (3, 1) } });
         loadKick.setBounds (0, 0, 170, kickHeader.getHeight());
         kickName.setBounds (180, 0, kickHeader.getWidth() - 180, kickHeader.getHeight());
+        loadSmp.setBounds (0, 0, 150, smpHeader.getHeight());
+        smpName.setBounds (156, 0, smpHeader.getWidth() - 156, smpHeader.getHeight());
     }
     EchoformProcessor& proc;
     juce::Component kickHeader;
     juce::TextButton loadKick { T ("Kick-Sample laden …") };
     juce::Label kickName;
-    Section bassSec, drop, env, reese, tone, routing, kick, glue;
+    juce::Component smpHeader;
+    juce::TextButton loadSmp { T ("Sample laden …") };
+    juce::Label smpName;
+    Section bassSec, drop, env, reese, tone, routing, kick, glue, subSec, bus, wobble, smpLayer;
+    CharacterPad xyPad;
     InfoPanel info;
     juce::OwnedArray<juce::TextButton> presetButtons;
     juce::Rectangle<int> presetArea;
@@ -1193,6 +1295,11 @@ public:
             b->onClick = [this, i] { showPage (i); };
             addAndMakeVisible (b);
         }
+        // power keys: which modules sound when a key is played (by default only the synth)
+        powers.add (new ModulePower (p.apvts, "synthOn", Colours::synth, T ("Synth")));
+        powers.add (new ModulePower (p.apvts, "bassOn", Colours::sampler, T ("Bass-Labor")));
+        powers.add (new ModulePower (p.apvts, "smpOn", Colours::sampler, T ("Sampler")));
+        for (auto* pw : powers) addAndMakeVisible (pw);
         pages = { &synthPage, &bassPage, &samplerPage, &importPage, &finderPage, &fxPage };
         for (auto* pg : pages) addChildComponent (pg);
         importPage.onSentToSampler = [this] { showPage (pSampler); };
@@ -1247,6 +1354,7 @@ public:
 
     void showPage (int i)
     {
+        if (i != current && onPageChanged) onPageChanged();
         current = i;
         for (int k = 0; k < (int) pages.size(); ++k) pages[(size_t) k]->setVisible (k == i);
         tabs[i]->setToggleState (true, juce::dontSendNotification);
@@ -1441,6 +1549,11 @@ public:
         r.removeFromBottom (6);
         auto tabRow = r.removeFromTop (40).reduced (8, 6);
         for (auto* b : tabs) { b->setBounds (tabRow.removeFromLeft (150)); tabRow.removeFromLeft (6); }
+        for (int i = 0; i < powers.size(); ++i)
+        {
+            auto tb = tabs[i]->getBounds();
+            powers[i]->setBounds (juce::Rectangle<int> (24, 24).withCentre ({ tb.getRight() - 17, tb.getCentreY() }));
+        }
         r = r.reduced (8, 2);
         for (auto* pg : pages) pg->setBounds (r);
     }
@@ -1465,6 +1578,7 @@ public:
     SynthPage synthPage; BassPage bassPage; SamplerPage samplerPage; ImportPage importPage; SampleFinderPage finderPage; FxPage fxPage;
     std::vector<juce::Component*> pages;
     juce::OwnedArray<juce::TextButton> tabs;
+    juce::OwnedArray<ModulePower> powers;
     int current = 0;
     juce::Label title;
     juce::ComboBox presetBox;
@@ -1473,6 +1587,7 @@ public:
     juce::TextButton mutateButton { T ("Mutieren") }, randomButton { T ("Zufall") }, undoButton { T ("Zurück") };
     juce::TextButton crtButton { T ("Röhre") };
     std::function<void (bool)> onCrtChanged;
+    std::function<void()> onPageChanged;
     void setCrtButton (bool on) { crtButton.setToggleState (on, juce::dontSendNotification); }
     LevelMeter meter;
     ScaleKeyboard keyboard;
@@ -1494,6 +1609,13 @@ EchoformEditor::EchoformEditor (EchoformProcessor& p) : AudioProcessorEditor (p)
     crt = std::make_unique<ef::CrtScreen> (stage);
     addChildComponent (*crt);
     content->onCrtChanged = [this] (bool on) { setCrt (on); };
+    content->onPageChanged = [this] { if (crt != nullptr && crt->isVisible()) crt->playChannelSwitch(); };
+    // switching the set on: the picture opens from a bright line (skipped in headless tests)
+    if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_SNAPSHOTS", {}).isEmpty())
+        juce::Timer::callAfterDelay (60, [safe = juce::Component::SafePointer<EchoformEditor> (this)]
+        {
+            if (safe != nullptr && safe->crt != nullptr && safe->crt->isVisible()) safe->crt->playPowerOn();
+        });
     setCrt ((bool) p.apvts.state.getProperty ("crt", true));
     const double scale = (double) p.apvts.state.getProperty ("uiScale", 0.85);
     setResizable (true, true);

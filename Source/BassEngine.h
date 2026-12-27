@@ -15,7 +15,8 @@ public:
     void release() { amp.noteOff(); held = false; }
     void kill() { amp.reset(); active = false; kickActive = false; }
     bool isActive() const { return active; }
-    void render (float* l, float* r, int n, const BassParams& p, const SampleData* kickSample, float* kickOutL, float* kickOutR, float bendSemis = 0);
+    void render (float* l, float* r, int n, const BassParams& p, const SampleData* kickSample, float* kickOutL, float* kickOutR, float bendSemis = 0,
+                 const SampleData* bassSample = nullptr, const float* lfo = nullptr);
 
     int note = 36; bool held = false, sustained = false; uint64_t age = 0; float currentPitch = 36;
 
@@ -23,7 +24,7 @@ private:
     double sr = 44100.0;
     bool active = false, kickActive = false;
     float targetPitch = 36, velocity = 1;
-    double ph[4] {}, subPh = 0, kickPh = 0, kickPos = 0;
+    double ph[4] {}, subPh = 0, kickPh = 0, kickPos = 0, layerPh = 0, smpPos = 0;
     int t = 0, kickT = 0, delaySamples = 0;
     float movePh = 0, crushHold = 0; int crushCount = 0;
     Adsr amp;
@@ -38,19 +39,23 @@ public:
     void prepare (double sampleRate);
     void setParams (const BassParams& p) { params = p; }
     void setKickSample (SampleData::Ptr s) { for (auto& v : voices) v.kill(); kickSample = std::move (s); }
+    void setBassSample (SampleData::Ptr s) { for (auto& v : voices) v.kill(); bassSample = std::move (s); }
     void handleMidi (const juce::MidiMessage& m);
     void render (juce::AudioBuffer<float>& buffer, int start, int num);
     void allNotesOff();
     int activeVoiceCount() const;
 
     // Offline render of one note (for tests)
-    static void renderNote (const BassParams& p, int note, int hold, int total, double sr, float* l, float* r);
+    static void renderNote (const BassParams& p, int note, int hold, int total, double sr, float* l, float* r, const SampleData* bassSample = nullptr);
 
 private:
     BassParams params;
     BassVoice voices[maxVoices];
-    SampleData::Ptr kickSample;
+    SampleData::Ptr kickSample, bassSample;
     std::vector<int> held;
+    double lfoPhase = 0;
+    float compEnv = 0;
+    float monoLpL = 0, monoLpR = 0, monoLpL2 = 0, monoLpR2 = 0;
     double sr = 44100.0;
     uint64_t ageCounter = 0; uint32_t seed = 11;
     float lastPitch = -1, bend = 0; bool sustainPedal = false;

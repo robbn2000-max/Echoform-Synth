@@ -2,6 +2,7 @@
 #include "../Source/PluginProcessor.h"
 #include "../Source/SampleLibrary.h"
 #include "../Source/Wavetable.h"
+#include "../Source/PluginEditor.h"
 #include <iostream>
 
 using namespace ef;
@@ -75,7 +76,8 @@ static void testSampler()
     };
     for (auto& c : cases)
     {
-        SamplerEngine e; e.prepare (48000); e.setParams (makeSamplerParams (defaults (c.p))); e.setSample (s);
+        auto vals = c.p; vals["smpOn"] = 1;
+        SamplerEngine e; e.prepare (48000); e.setParams (makeSamplerParams (defaults (vals))); e.setSample (s);
         juce::AudioBuffer<float> b (2, 96000); b.clear();
         e.handleMidi (juce::MidiMessage::noteOn (1, 72, 0.9f));
         e.render (b, 0, 60000);
@@ -281,6 +283,16 @@ static void testLibrary()
     CHECK (SampleLibrary::categoryFromName ("808 long glide") == "Bass & 808", "808 -> Bass & 808");
     CHECK (SampleLibrary::categoryFromName ("closed hat 3") == juce::String::fromUTF8 ("Hi-Hat & Becken"), "closed hat -> Hi-Hat");
     CHECK (SampleLibrary::categoryFromName ("subtle texture") == "Pad & Atmo", "subtle texture -> Pad (sub nur als ganzes Wort)");
+    // not production material: songs, podcasts, free beats, recordings
+    for (auto* bad : { "/users/r/music/music/media/artist/album/01 - artist - song.mp3", "/users/r/downloads/dark trap type beat (prod. x).mp3",
+                       "/users/r/podcasts/folge 12 interview.mp3", "/users/r/downloads/freebeat_140.wav", "/users/r/desktop/voice memo 3.m4a",
+                       "/users/r/downloads/song (original mix).wav", "/users/r/downloads/y2mate.com - track.mp3" })
+        CHECK (SampleLibrary::unsuitableByName (bad), juce::String ("aussortiert: ") + bad);
+    for (auto* good : { "/users/r/splice/sounds/packs/trap/kick_hard_01.wav", "/users/r/samples/808s/hht_808_06_oneshot_e.wav",
+                        "/users/r/samples/loops/melody_loop_92_ebm.wav", "/users/r/samples/vocals/vox chop 05.wav" })
+        CHECK (! SampleLibrary::unsuitableByName (good), juce::String ("bleibt: ") + good);
+    CHECK (SampleLibrary::unsuitableByDuration (200.0f, true) && SampleLibrary::unsuitableByDuration (60.0f, false)
+           && ! SampleLibrary::unsuitableByDuration (60.0f, true) && ! SampleLibrary::unsuitableByDuration (3.0f, false), "Länge: Songs raus, Loops und One-Shots bleiben");
 
     // audio-based classification of an unnamed kick
     auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("echoform-libtest");
@@ -420,11 +432,30 @@ static void snapshots (const juce::File& dir)
     for (int i = 0; i < 6; ++i)
     {
         if (auto* b = findButton (*ed, juce::String::fromUTF8 (tabs[i]))) b->onClick();
+        auto* edc = dynamic_cast<EchoformEditor*> (ed.get());
+        if (edc != nullptr) if (auto* crt = edc->getCrtScreen()) crt->showAnimationFrame (0, 1.0f);   // still picture
         auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
         juce::FileOutputStream os (dir.getChildFile (juce::String (i + 1) + "-" + juce::String::fromUTF8 (tabs[i]) + ".png"));
         os.setPosition (0); os.truncate();
         juce::PNGImageFormat().writeImageToStream (img, os);
     }
+    // animation stills: power-on and channel change
+    if (auto* edc = dynamic_cast<EchoformEditor*> (ed.get()))
+        if (auto* crt = edc->getCrtScreen())
+        {
+            if (auto* b = findButton (*ed, "Synth")) b->onClick();
+            const std::pair<int, float> frames[] = { { 1, 0.12f }, { 1, 0.4f }, { 1, 0.65f }, { 2, 0.12f } };
+            int n = 0;
+            for (auto [kind, t] : frames)
+            {
+                crt->showAnimationFrame (kind, t);
+                auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+                juce::FileOutputStream os (dir.getChildFile ("anim-" + juce::String (++n) + ".png"));
+                os.setPosition (0); os.truncate();
+                juce::PNGImageFormat().writeImageToStream (img, os);
+            }
+            crt->showAnimationFrame (0, 1.0f);
+        }
     ed.reset();
     std::cout << "snapshots written to " << dir.getFullPathName() << "\n";
 }
@@ -576,7 +607,6 @@ static void testStereo()
 }
 
 #include "ParamSweep.inc"
-#include "../Source/PluginEditor.h"
 
 static ParamControl* findControl (juce::Component& c, const juce::String& id)
 {

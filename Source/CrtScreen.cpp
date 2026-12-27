@@ -102,15 +102,47 @@ void CrtScreen::paint (juce::Graphics& g)
         float lineGain[64];
         for (int i = 0; i < 64; ++i) lineGain[i] = 0.93f + 0.07f * std::cos (6.2831853f * i / 64.0f);
         const float lineScale = 64.0f / linePeriod;
+        // animation state for this frame
+        const float u = animT;
+        float openY = 1.0f, flash = 0.0f, jitterAmp = 0.0f, roll = 0.0f, noiseAmt = 0.0f;
+        if (anim == Anim::powerOn)
+        {
+            // 0-0.22: a thin bright line; then it opens vertically with an overshoot glow
+            const float o = u < 0.22f ? 0.0f : (u - 0.22f) / 0.78f;
+            const float e = 1.0f - std::pow (1.0f - o, 3.0f);
+            openY = std::max (0.006f, e);
+            flash = (1.0f - e) * 1.6f + 0.25f * std::max (0.0f, 1.0f - u * 3.0f);
+            noiseAmt = 0.25f * (1.0f - u);
+        }
+        else if (anim == Anim::channel)
+        {
+            const float d = (1.0f - u) * (1.0f - u);
+            jitterAmp = 0.0035f * d; roll = 0.05f * d; noiseAmt = 0.22f * d; flash = 0.12f * d;
+        }
+        const bool animating = anim != Anim::none;
+        const juce::uint32 seed = frameNo * 2654435761u;
         for (int y = y0; y < y1; ++y)
         {
             const float ny = (y + 0.5f - hh) / hh;
             const float rowX = 1.0f + k * ny * ny;
+            // per-row horizontal tear during a channel change
+            float rowShift = 0.0f;
+            if (jitterAmp > 0)
+            {
+                const juce::uint32 h = (juce::uint32) ((y / (int) std::max (1.0f, 3.0f * scale)) * 0x9E3779B1u) ^ seed;
+                rowShift = jitterAmp * (((h >> 8) & 1023) / 511.5f - 1.0f) * ((h & 15) == 0 ? 2.5f : 1.0f);
+            }
             auto* d = reinterpret_cast<juce::uint32*> (dst.getLinePointer (y - y0));
             for (int x = x0; x < x1; ++x)
             {
                 const float nx = (x + 0.5f - hw) / hw;
-                const float sx = nx * rowX, sy = ny * (1.0f + k * nx * nx);
+                float sx = nx * rowX, sy = ny * (1.0f + k * nx * nx);
+                if (animating)
+                {
+                    sx += rowShift;
+                    sy = sy / openY + roll;
+                    if (roll != 0.0f) { if (sy > 1.0f) sy -= 2.0f; else if (sy < -1.0f) sy += 2.0f; }
+                }
                 // soft dark border where the curved picture ends, plus tube vignette
                 const float edge = std::min (1.0f - std::abs (sx), 1.0f - std::abs (sy));
                 if (edge <= 0.0f) { d[x - x0] = 0xff07090f; continue; }
@@ -136,7 +168,14 @@ void CrtScreen::paint (juce::Graphics& g)
                 const juce::uint32 pix = lerp2 (top, bot, (juce::uint32) fy);
                 const int gi = (int) (gain * 256.0f);
                 const int bg = (int) ((1.0f - border) * 15.0f);
-                const int rr = ((int) ((pix >> 16) & 255) * gi >> 8) + bg / 2, gg = ((int) ((pix >> 8) & 255) * gi >> 8) + bg / 2 + 1, bb = ((int) (pix & 255) * gi >> 8) + bg;
+                int rr = ((int) ((pix >> 16) & 255) * gi >> 8) + bg / 2, gg = ((int) ((pix >> 8) & 255) * gi >> 8) + bg / 2 + 1, bb = ((int) (pix & 255) * gi >> 8) + bg;
+                if (animating)
+                {
+                    const juce::uint32 nh = ((juce::uint32) x * 73856093u) ^ ((juce::uint32) y * 19349663u) ^ seed;
+                    const int nz = (int) (((nh >> 7) & 255) - 128) * (int) (noiseAmt * 256.0f) >> 8;
+                    const int fl = (int) (flash * 200.0f);
+                    rr = std::max (0, rr + nz + fl); gg = std::max (0, gg + nz + fl); bb = std::max (0, bb + nz + fl + fl / 4);
+                }
                 d[x - x0] = 0xff000000u | ((juce::uint32) std::min (255, rr) << 16) | ((juce::uint32) std::min (255, gg) << 8) | (juce::uint32) std::min (255, bb);
             }
         }
@@ -163,6 +202,19 @@ void CrtScreen::paint (juce::Graphics& g)
         if (! clip.contains (shown)) { selfRequested = shown; repaint (shown); return; }
     }
     selfRequested = {};
+}
+
+// ----------------------------------------------------------------- animations
+void CrtScreen::playPowerOn()       { anim = Anim::powerOn; animStart = juce::Time::getMillisecondCounterHiRes(); animT = 0; startTimerHz (60); repaint(); }
+void CrtScreen::playChannelSwitch() { if (anim == Anim::powerOn) return; anim = Anim::channel; animStart = juce::Time::getMillisecondCounterHiRes(); animT = 0; startTimerHz (60); repaint(); }
+
+void CrtScreen::timerCallback()
+{
+    const double len = anim == Anim::powerOn ? 750.0 : 260.0;
+    animT = (float) juce::jlimit (0.0, 1.0, (juce::Time::getMillisecondCounterHiRes() - animStart) / len);
+    ++frameNo;
+    if (animT >= 1.0f) { anim = Anim::none; stopTimer(); }
+    repaint();
 }
 
 // ----------------------------------------------------------------- mouse
