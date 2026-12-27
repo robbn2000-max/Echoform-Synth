@@ -90,10 +90,13 @@ void BassVoice::render (float* outL, float* outR, int n, const BassParams& p, co
             if (p.kickSource == 1 && ks != nullptr && ks->audio.getNumSamples() > 0)
             {
                 const int len = ks->audio.getNumSamples();
-                const float a = hermite (ks->audio.getReadPointer (0), len, kickPos);
-                const float b = hermite (ks->audio.getReadPointer (1), len, kickPos);
+                const double kInc = kickTuneRatio * ks->sampleRate / sr;
+                const int km = ks->mipFor (kInc);                    // tuned up: band-limited copy
+                const double kSc = SampleData::mipScale (km);
+                const float a = hermite (ks->mipData (km, 0), ks->mipLength (km), kickPos * kSc);
+                const float b = hermite (ks->mipData (km, 1), ks->mipLength (km), kickPos * kSc);
                 kick = 0.5f * (a + b);
-                kickPos += kickTuneRatio * ks->sampleRate / sr;
+                kickPos += kInc;
                 kickEnv = std::exp (-(float) kickT / kickTau);
                 if (kickPos >= len) kickActive = false;
             }
@@ -142,11 +145,14 @@ void BassVoice::render (float* outL, float* outR, int n, const BassParams& p, co
             if (bt == 0) smpPos = p.smpStart * len;
             if (smpPos < len - 1)
             {
-                const float a = hermite (bs->audio.getReadPointer (0), len, smpPos);
-                const float b = hermite (bs->audio.getReadPointer (1), len, smpPos);
-                L += a * smpLevel; R += b * smpLevel;
                 const float ratio = std::exp2 ((pitch - p.oct * 12.0f - (float) p.smpRoot + (float) p.smpTune) / 12.0f);
-                smpPos += ratio * bs->sampleRate / sr;
+                const double sInc = ratio * bs->sampleRate / sr;
+                const int sm = bs->mipFor (sInc);                    // played above its root: band-limited copy
+                const double sSc = SampleData::mipScale (sm);
+                const float a = hermite (bs->mipData (sm, 0), bs->mipLength (sm), smpPos * sSc);
+                const float b = hermite (bs->mipData (sm, 1), bs->mipLength (sm), smpPos * sSc);
+                L += a * smpLevel; R += b * smpLevel;
+                smpPos += sInc;
             }
         }
         if (p.mode <= 1)
