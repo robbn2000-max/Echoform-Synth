@@ -200,6 +200,19 @@ static void run()
         juce::MessageManager::getInstance()->runDispatchLoopUntil (600);
         CHECK (q.getParamValue ("scSource") == 0.0f, "bewusst ausgeschaltet bleibt aus, auch nach dem Laden");
     }
+    {   // audio sidechain: the release dial means what it says, as with MIDI triggers, and a bass-heavy source does not make the level flutter
+        const int sr = 48000, beat = sr / 2; std::vector<float> kick ((size_t) beat * 4), g (kick.size());
+        for (size_t i = 0; i < kick.size(); ++i) { const double t = (double) (i % (size_t) beat) / sr; kick[i] = (float) (0.5 * std::sin (6.2831853 * 50 * t) * std::exp (-t / 0.03)); }
+        SidechainParams sp; sp.source = 1; sp.amount = 0.85f; sp.threshold = -34; sp.attackMs = 2; sp.releaseMs = 230;
+        Ducker d; d.prepare (sr); const float* c[2] = { kick.data(), kick.data() }; d.fromAudio (c, 2, (int) kick.size(), sp, g.data());
+        const float low = *std::min_element (g.begin() + 3 * beat, g.begin() + 3 * beat + sr / 20), back = g[(size_t) (3 * beat + (int) (0.40 * sr))], end = g.back();
+        CHECK (low < 0.2f, "Audio-Sidechain duckt auf " + juce::String (low, 2));
+        CHECK (back > 0.9f && end > 0.95f, "Release 230 ms: nach der Kick wieder da (0.40 s: " + juce::String (back, 2) + ", vor dem naechsten Schlag: " + juce::String (end, 2) + ")");
+        for (size_t i = 0; i < kick.size(); ++i) kick[i] = 0.0398f * (float) std::sin (6.2831853 * 40 * (double) i / sr);        // -28 dB: middle of the knee
+        d.reset(); d.fromAudio (c, 2, (int) kick.size(), sp, g.data());
+        const auto mm = std::minmax_element (g.begin() + 2 * beat, g.end());
+        CHECK (juce::Decibels::gainToDecibels (*mm.second / *mm.first) < 0.5f, "tiefer Dauerton (40 Hz) als Quelle: Pegel zittert " + juce::String (juce::Decibels::gainToDecibels (*mm.second / *mm.first), 2) + " dB");
+    }
     {   // host presets: written like Cubase writes them, and they load as the same sound
         juce::SharedResourcePointer<PresetLibrary> lib;
         auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("cellpresets", {});
