@@ -378,6 +378,7 @@ static juce::TextButton* findButton (juce::Component& c, const juce::String& tex
 
 #if JUCE_LINUX
  #include <dlfcn.h>
+ #include <unistd.h>
 static int ignoreXErrors (void*, void*) { return 0; }   // xvfb without a window manager lacks some atoms
 #endif
 
@@ -817,9 +818,13 @@ static void uiIdleTest()
 // ECHOFORM_LEAK=1: Editor und Prozessor viele Male öffnen/schließen und den Speicher beobachten
 static double rssMB()
 {
+   #if JUCE_LINUX
     long pages = 0, rss = 0;
     if (auto* f = std::fopen ("/proc/self/statm", "r")) { if (std::fscanf (f, "%ld %ld", &pages, &rss) != 2) rss = 0; std::fclose (f); }
     return rss * (double) sysconf (_SC_PAGESIZE) / (1024.0 * 1024.0);
+   #else
+    return 0;      // only measured on Linux
+   #endif
 }
 static void leakTest()
 {
