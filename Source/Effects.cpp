@@ -6,7 +6,7 @@ namespace ef
 void FxChain::prepare (double sampleRate, int blockSize)
 {
     sr = sampleRate;
-    juce::dsp::ProcessSpec spec { sampleRate, (juce::uint32) juce::jmax (1, blockSize), 2 };
+    spec = { sampleRate, (juce::uint32) juce::jmax (1, blockSize), 2 };
     chorus.prepare (spec);
     reverb.prepare (spec);
     delayBuf.setSize (2, (int) (sampleRate * 4.5) + 8);
@@ -27,12 +27,23 @@ void FxChain::reset()
     chorus.reset(); reverb.reset(); delayBuf.clear(); writePos = 0; fbStateL = fbStateR = 0;
     for (auto& a : ap) { std::fill (a.buf.begin(), a.buf.end(), 0.0f); a.pos = 0; }
     sideHp.reset(); sideHp2.reset();
+    written = 0; idle = true; snap = true; reverbOn = false; silentRun = 0;
 }
 
 void FxChain::process (juce::AudioBuffer<float>& buffer, const FxParams& p, double bpm)
 {
     const int n = buffer.getNumSamples();
     if (buffer.getNumChannels() < 2 || n == 0) return;
+    const bool silentIn = buffer.getMagnitude (0, n) < 1.0e-9f;
+    if (silentIn && idle) { buffer.clear(); snap = true; return; }
+    if (idle) { chorus.reset(); idle = false; silentRun = 0; }      // after a pause the chorus always starts the same way
+    if (snap)
+    {
+        // nothing was sounding: start with the values as they are instead of gliding there from old ones
+        widthSm.setCurrentAndTargetValue (p.width); chorusDepthSm.setCurrentAndTargetValue (p.chorusDepth);
+        delayMixSm.setCurrentAndTargetValue (p.delayMix); master.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (p.master, -48.0f) * p.makeup);
+        snap = false;
+    }
     juce::dsp::AudioBlock<float> block (buffer);
     juce::dsp::ProcessContextReplacing<float> ctx (block);
 
@@ -82,7 +93,8 @@ void FxChain::process (juce::AudioBuffer<float>& buffer, const FxParams& p, doub
     {
         double ms = p.delaySync ? divisionToBeats (p.delayDiv) * 60000.0 / juce::jmax (20.0, bpm) : p.delayTime;
         ms = juce::jlimit (5.0, 4000.0, ms);
-        delaySamples.setTargetValue ((float) (ms * 0.001 * sr));
+        if (written == 0) delaySamples.setCurrentAndTargetValue ((float) (ms * 0.001 * sr));
+        else delaySamples.setTargetValue ((float) (ms * 0.001 * sr));
         const int len = delayBuf.getNumSamples();
         auto* dl = delayBuf.getWritePointer (0); auto* dr = delayBuf.getWritePointer (1);
         auto* l = buffer.getWritePointer (0);    auto* r = buffer.getWritePointer (1);
@@ -92,8 +104,9 @@ void FxChain::process (juce::AudioBuffer<float>& buffer, const FxParams& p, doub
             const float ds = delaySamples.getNextValue();
             double rp = writePos - ds; while (rp < 0) rp += len;
             const int i0 = (int) rp; const float fr = (float) (rp - i0); const int i1 = (i0 + 1) % len;
-            const float yl = dl[i0] + (dl[i1] - dl[i0]) * fr;
-            const float yr = dr[i0] + (dr[i1] - dr[i0]) * fr;
+            const bool valid = ds + 1.0f <= (float) written;
+            const float yl = valid ? dl[i0] + (dl[i1] - dl[i0]) * fr : 0.0f;
+            const float yr = valid ? dr[i0] + (dr[i1] - dr[i0]) * fr : 0.0f;
             fbStateL += (yl - fbStateL) * (1.0f - damp);
             fbStateR += (yr - fbStateR) * (1.0f - damp);
             const float inL = l[i], inR = r[i];
@@ -111,23 +124,28 @@ void FxChain::process (juce::AudioBuffer<float>& buffer, const FxParams& p, doub
             l[i] = inL + yl * mix;
             r[i] = inR + yr * mix;
             if (++writePos >= len) writePos = 0;
+            if (written < len) ++written;
         }
     }
+    else { written = 0; fbStateL = fbStateR = 0; }       // switched off: the next use starts with an empty line
 
-    // ---- reverb
+    // ---- reverb. juce::Reverb doubles the dry level and triples the wet one; the factors here undo that, so the dry
+    // sound keeps its level when the knob leaves zero.
     if (p.reverbMix > 0.001f)
     {
         juce::dsp::Reverb::Parameters rp;
         rp.roomSize = 0.3f + 0.69f * p.reverbSize;
         rp.damping = p.reverbDamp;
-        rp.wetLevel = p.reverbMix * 0.6f;
-        rp.dryLevel = 1.0f - p.reverbMix * 0.35f;
+        rp.wetLevel = p.reverbMix * 0.3f;
+        rp.dryLevel = 0.5f * (1.0f - p.reverbMix * 0.35f);
         rp.width = 1.0f;
         reverb.setParameters (rp);
+        if (! reverbOn) { reverb.prepare (spec); reverbOn = true; }   // empty, and at the new levels at once (no memory requested)
         reverb.process (ctx);
     }
+    else if (reverbOn) { reverb.reset(); reverbOn = false; }          // no old tail when it comes back
 
-    master.setTargetValue (juce::Decibels::decibelsToGain (p.master, -48.0f));
+    master.setTargetValue (juce::Decibels::decibelsToGain (p.master, -48.0f) * p.makeup);
     for (int i = 0; i < n; ++i)
     {
         const float g = master.getNextValue();
@@ -139,5 +157,10 @@ void FxChain::process (juce::AudioBuffer<float>& buffer, const FxParams& p, doub
             if (std::abs (s) > 0.9f) s = std::copysign (0.9f + 0.1f * fastTanh ((std::abs (s) - 0.9f) * 10.0f), s);
         }
     }
+
+    // asleep once a whole delay time (or the short lines of chorus and widener) has passed without anything to hear
+    if (silentIn && buffer.getMagnitude (0, n) < 1.0e-6f) silentRun += n; else silentRun = 0;
+    const int hold = (int) (0.12 * sr) + (written > 0 ? (int) delaySamples.getTargetValue() : 0);
+    if (silentRun > hold) { idle = true; written = 0; fbStateL = fbStateR = 0; }
 }
 } // namespace ef

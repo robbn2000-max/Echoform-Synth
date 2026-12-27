@@ -1,6 +1,7 @@
 #include "PluginEditor.h"
 #include "SampleLibrary.h"
 #include "LibraryPage.h"
+#include "HostPresets.h"
 #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
 
 namespace
@@ -656,9 +657,23 @@ public:
           reverb (T ("Hall"), Colours::fx, s, { "reverbMix", "reverbSize", "reverbDamp" }),
           master (T ("Ausgang"), Colours::fx, s, { "fxWidth", "master" }),
           sidechain (T ("Sidechain / Ducking"), Colours::import, s, { "scSource", "scTarget", "scAmount", "scThreshold", "scAttack", "scRelease", "scChan" }),
-          cubase (T ("CELL in Cubase"), T ("• Instrumentenspur anlegen und 'CELL' wählen (Kategorie Synth/Sampler).\n• Synth, Bass-Labor und Sampler teilen sich diese Effekte. Für getrennte Bearbeitung in Cubase: Effekte hier auf 0 stellen und Insert-Effekte der Spur nutzen.\n• Sidechain mit Audio: Im Plug-in-Fenster von Cubase oben die Sidechain-Taste aktivieren, in der Kick-Spur bei den Sends/Routing „CELL – Sidechain“ als Ziel wählen und hier Quelle „Sidechain-Eingang“ einstellen.\n• Sidechain per MIDI: Quelle „MIDI-Trigger“ und eine MIDI-Spur auf den Trigger-Kanal (Standard 16) legen – jede Note dort duckt das Ziel, ohne zu klingen.\n• Zwei MIDI-Spuren auf dieselbe Instanz routen und Synth bzw. Sampler auf verschiedene MIDI-Kanäle legen (Seiten Synth/Sampler) – so spielst du beide getrennt.\n• Delay und LFO folgen im Sync-Modus dem Projekttempo.\n• Cubase-Presets (.vstpreset) speichern den kompletten Zustand inklusive des geladenen Samples.\n• Quick Controls: Rechtsklick in Cubase auf ein Quick-Control-Feld und beliebigen CELL-Parameter zuweisen."), Colours::fx)
+          cubase (T ("CELL in Cubase"), T ("• Sounds im Cubase-Browser: Mit der Taste unten erscheint die ganze Library in „Preset laden“ und in der MediaBay, sortiert nach Kategorie, Stil und Charakter.\n• Sidechain: Im Plug-in-Fenster oben die Sidechain-Taste drücken und die Kick-Spur als Quelle wählen. CELL hört dann von selbst darauf; Stärke und Ziel stellst du hier ein.\n• Sidechain per MIDI: Quelle „MIDI-Trigger“ wählen und eine MIDI-Spur auf den Trigger-Kanal (Standard 16) legen. Die Noten ducken, ohne zu klingen.\n• Einzelausgänge: Im VST-Instrumente-Rack „Synth“, „Sampler“, „Bass“ und „Kick“ aktivieren. Jeder Teil bekommt einen eigenen Mixerkanal, trocken und gleich laut.\n• Zwei MIDI-Spuren auf eine Instanz: Synth, Sampler und Bass-Labor auf verschiedene MIDI-Kanäle legen.\n• Delay, LFO und Wobble folgen dem Projekttempo, der Wobble auch der Taktposition.\n• Projekte und .vstpreset-Dateien enthalten auch geladene Samples."), Colours::fx)
     {
-        for (auto* c : std::initializer_list<juce::Component*> { &chorus, &delay, &reverb, &master, &sidechain, &cubase, &monitor }) addAndMakeVisible (c);
+        for (auto* c : std::initializer_list<juce::Component*> { &chorus, &delay, &reverb, &master, &sidechain, &cubase, &monitor, &toBrowser }) addAndMakeVisible (c);
+        toBrowser.setButtonText (HostPresets::installed() ? T ("Sounds im Cubase-Browser aktualisieren") : T ("Alle Sounds in den Cubase-Browser legen"));
+        toBrowser.setColour (juce::TextButton::buttonColourId, Colours::import);
+        toBrowser.setTooltip (T ("Schreibt die Library als .vstpreset-Dateien in den Preset-Ordner des Systems. Eigene Cubase-Presets bleiben unberührt."));
+        toBrowser.onClick = [this]
+        {
+            toBrowser.setEnabled (false); toBrowser.setButtonText (T ("Einen Moment …"));
+            juce::SharedResourcePointer<PresetLibrary> lib;
+            auto base = EchoformProcessor::defaultState(); auto list = lib->all();
+            juce::Thread::launch ([base, list, safe = juce::Component::SafePointer<FxPage> (this)]
+            {
+                const int n = HostPresets::write (base, list, HostPresets::folder());
+                juce::MessageManager::callAsync ([n, safe] { if (safe != nullptr) { safe->toBrowser.setEnabled (true); safe->toBrowser.setButtonText (juce::String (n) + T (" Sounds liegen im Cubase-Browser")); } });
+            });
+        };
     }
     void resized() override
     {
@@ -672,11 +687,13 @@ public:
         monitor.setBounds (low);
         sidechain.setBounds (left.removeFromTop (rowH));
         left.removeFromTop (8);
+        toBrowser.setBounds (left.removeFromBottom (32)); left.removeFromBottom (6);
         cubase.setBounds (left);
     }
     OutputMonitor monitor;
     Section chorus, delay, reverb, master, sidechain;
     InfoPanel cubase;
+    juce::TextButton toBrowser;
 };
 
 // =====================================================================================

@@ -52,15 +52,24 @@ public:
     void setKickSample (SampleData::Ptr s) { for (auto& v : voices) v.kill(); kickSample = std::move (s); }
     void setBassSample (SampleData::Ptr s) { for (auto& v : voices) v.kill(); bassSample = std::move (s); }
     void handleMidi (const juce::MidiMessage& m);
-    void render (juce::AudioBuffer<float>& buffer, int start, int num);
+    // kickOut: separate buffer for the kick (own output in the host); otherwise it is mixed into buffer
+    void render (juce::AudioBuffer<float>& buffer, int start, int num, juce::AudioBuffer<float>* kickOut = nullptr);
     void allNotesOff();
     void killAll() { allNotesOff(); for (auto& v : voices) v.kill(); }     // silent at once (after a fade by the caller)
     int activeVoiceCount() const;
+    bool isIdle() const { for (auto& v : voices) if (v.isActive()) return false; return std::abs (dcYL) + std::abs (dcYR) < 1.0e-6f; }
+    void settle();                                          // while idle: controls jump instead of gliding into the next note
+    void skip (int num);                                    // idle block: only the free-running wobble moves on
+    void restart() { seed = 11; if (isIdle()) lastPitch = -1; }
+    // the tempo-synced wobble belongs to the bar, not to the moment playback was started
+    void setTempo (double bpm) { params.bpm = bpm; }
+    void syncToSong (double ppq);
 
     // Offline render of one note (for tests)
     static void renderNote (const BassParams& p, int note, int hold, int total, double sr, float* l, float* r, const SampleData* bassSample = nullptr);
 
 private:
+    double wobbleHz() const;
     BassParams params;
     BassVoice voices[maxVoices];
     SampleData::Ptr kickSample, bassSample;

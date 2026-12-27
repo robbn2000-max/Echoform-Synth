@@ -46,6 +46,7 @@ set(ECHOFORM_DSP_SOURCES
   Source/SoundMatcher.cpp
   Source/Presets.cpp
   Source/PresetLibrary.cpp
+  Source/HostPresets.cpp
   Source/BassEngine.cpp
   Source/SampleLibrary.cpp
   Source/Wavetable.cpp)

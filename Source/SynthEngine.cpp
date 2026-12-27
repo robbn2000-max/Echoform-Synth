@@ -354,10 +354,12 @@ void SynthEngine::prepare (double sampleRate)
 {
     sr = sampleRate;
     for (auto& v : voices) { v.prepare (sampleRate); v.kill(); }
-    heldNotes.clear(); heldNotes.reserve (128);
+    heldNotes.clear(); heldNotes.reserve (128); restart();
     scratch.assign (4096, 0.0f); scratchR.assign (4096, 0.0f);
     gain.reset (sampleRate, 0.03); gain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (params.level));
 }
+
+void SynthEngine::settle() { gain.setCurrentAndTargetValue (params.on ? juce::Decibels::decibelsToGain (params.level, -48.0f) : 0.0f); }
 
 int SynthEngine::activeVoiceCount() const
 {

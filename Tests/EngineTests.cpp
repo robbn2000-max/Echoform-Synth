@@ -3,6 +3,7 @@
 #include "../Source/SampleLibrary.h"
 #include "../Source/Wavetable.h"
 #include "../Source/PluginEditor.h"
+#include "../Source/HostPresets.h"
 #include <iostream>
 
 using namespace ef;
@@ -870,8 +871,11 @@ static void leakTest()
     std::cout << "  nach 40 Prozessoren: " << juce::String (rssMB(), 1) << " MB\n";
 }
 
+#include "CubaseTest.inc"
+
 int main()
 {
+    if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_CUBASE", {}).isNotEmpty()) { cubase::run(); return failures; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_LIBCHECK", {}); d.isNotEmpty()) { libcheck::run (juce::File (d)); return 0; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_BANK", {}); d.isNotEmpty()) { bank::build (juce::File (d)); return 0; }
     if (auto d = juce::SystemStats::getEnvironmentVariable ("ECHOFORM_LIBQA", {}); d.isNotEmpty()) { libqa::run (juce::File (d)); return 0; }
@@ -922,6 +926,7 @@ int main()
     testStereo();
     testEveryParam();
     testCrtMouse();
+    cubase::run();
     std::cout << (failures == 0 ? "\nALL TESTS PASSED\n" : "\nFAILURES: " + std::to_string (failures) + "\n");
     return failures == 0 ? 0 : 1;
 }

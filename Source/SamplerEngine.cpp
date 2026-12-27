@@ -276,7 +276,7 @@ void SamplerEngine::prepare (double sampleRate)
 {
     sr = sampleRate;
     for (auto& v : voices) { v.prepare (sampleRate); v.kill(); }
-    scratch.setSize (2, 4096);
+    scratch.setSize (2, 4096); restart();
     gainL.reset (sampleRate, 0.03); gainR.reset (sampleRate, 0.03);
 }
 
@@ -324,12 +324,18 @@ void SamplerEngine::handleMidi (const juce::MidiMessage& m)
     else if (m.isAllNotesOff() || m.isAllSoundOff()) allNotesOff();
 }
 
-void SamplerEngine::render (juce::AudioBuffer<float>& buffer, int start, int num)
+void SamplerEngine::targetGains (float& l, float& r) const
 {
     const float g = params.on ? juce::Decibels::decibelsToGain (params.level, -48.0f) : 0.0f;
     const float pan = (params.pan + 1.0f) * 0.5f;
-    gainL.setTargetValue (g * std::cos (pan * 1.5707963f) * 1.4142f);
-    gainR.setTargetValue (g * std::sin (pan * 1.5707963f) * 1.4142f);
+    l = g * std::cos (pan * 1.5707963f) * 1.4142f; r = g * std::sin (pan * 1.5707963f) * 1.4142f;
+}
+
+void SamplerEngine::settle() { float l, r; targetGains (l, r); gainL.setCurrentAndTargetValue (l); gainR.setCurrentAndTargetValue (r); }
+
+void SamplerEngine::render (juce::AudioBuffer<float>& buffer, int start, int num)
+{
+    { float l, r; targetGains (l, r); gainL.setTargetValue (l); gainR.setTargetValue (r); }
     if (sample == nullptr) return;
     if (scratch.getNumSamples() < num) scratch.setSize (2, num, false, false, true);
     scratch.clear (0, num);

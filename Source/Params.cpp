@@ -294,6 +294,39 @@ static juce::String formatValue (const ParamDef& d, float v)
 
 static juce::String noteName (int n) { return juce::MidiMessage::getMidiNoteName (n, true, true, 3); }
 
+static bool isNoteParam (const ParamDef& d)
+{
+    const juce::String id (d.id);
+    return id.endsWith ("KeyLow") || id.endsWith ("KeyHigh") || id == "smpRoot" || id == "bsmpRoot";
+}
+
+// What a person types into the host (info line, quick control, automation lane): the reverse of formatValue, with
+// decimal comma, units, note names. Without this "2.5 kHz" would be read as 2.5 Hz.
+static float parseValue (const ParamDef& d, const juce::String& text)
+{
+    auto t = text.trim().toLowerCase().replaceCharacter (',', '.').replace (juce::String::fromUTF8 ("\xe2\x88\x92"), "-");
+    const juce::String u (d.unit);
+    if (isNoteParam (d) && t.isNotEmpty() && ! juce::CharacterFunctions::isDigit (t[0]))
+    {
+        static const int semis[] = { 9, 11, 0, 2, 4, 5, 7 };                     // a b c d e f g
+        const auto c = t[0] == 'h' ? (juce::juce_wchar) 'b' : t[0];
+        if (c >= 'a' && c <= 'g')
+        {
+            int n = semis[c - 'a'], i = 1;
+            if (t[i] == '#') { ++n; ++i; } else if (t[i] == 'b') { --n; ++i; }
+            return juce::jlimit (d.min, d.max, (float) (n + 12 * (t.substring (i).trim().getIntValue() + 2)));       // C3 = 60, as in Cubase
+        }
+    }
+    if (u == "dB" && t.startsWith ("-") && (t.contains ("oo") || t.contains ("inf") || t.contains (juce::String::fromUTF8 ("\xe2\x88\x9e")))) return d.min;
+    float v = t.getFloatValue();
+    if (u == "Hz" && t.containsChar ('k')) v *= 1000.0f;
+    if (u == "s" && (t.contains ("ms") || (! t.containsChar ('s') && v > d.max))) v *= 0.001f;
+    if (u == "ms" && t.containsChar ('s') && ! t.contains ("ms")) v *= 1000.0f;
+    const bool percent = u.isEmpty() && d.type == PType::Float && (d.min < 0 || d.max <= 1);
+    if (percent && (t.containsChar ('%') || ! (t.containsChar ('.') && std::abs (v) <= 1.0f))) v *= 0.01f;          // "0.5" stays 0.5, "50" is 50 %
+    return juce::jlimit (d.min, d.max, v);
+}
+
 juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
 {
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
@@ -321,21 +354,28 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
             const ParamDef* dp = &d;
             switch (d.type)
             {
+                // the unit is part of the text; as a label as well, hosts would show it twice
                 case PType::Float:
                     group->addChild (std::make_unique<juce::AudioParameterFloat> (pid, name, rangeFor (d), d.def,
-                        juce::AudioParameterFloatAttributes().withLabel (d.unit)
-                            .withStringFromValueFunction ([dp] (float v, int) { return formatValue (*dp, v); })));
+                        juce::AudioParameterFloatAttributes()
+                            .withStringFromValueFunction ([dp] (float v, int) { return formatValue (*dp, v); })
+                            .withValueFromStringFunction ([dp] (const juce::String& t) { return parseValue (*dp, t); })));
                     break;
                 case PType::Int:
-                {
-                    bool isNote = juce::String (d.id).startsWith ("smpKey") || juce::String (d.id) == "smpRoot";
                     group->addChild (std::make_unique<juce::AudioParameterInt> (pid, name, (int) d.min, (int) d.max, (int) d.def,
-                        juce::AudioParameterIntAttributes().withLabel (d.unit)
-                            .withStringFromValueFunction ([isNote, dp] (int v, int) { return isNote ? noteName (v) : formatValue (*dp, (float) v); })));
+                        juce::AudioParameterIntAttributes()
+                            .withStringFromValueFunction ([dp] (int v, int) { return isNoteParam (*dp) ? noteName (v) : formatValue (*dp, (float) v); })
+                            .withValueFromStringFunction ([dp] (const juce::String& t) { return juce::roundToInt (parseValue (*dp, t)); })));
                     break;
-                }
                 case PType::Bool:
-                    group->addChild (std::make_unique<juce::AudioParameterBool> (pid, name, d.def > 0.5f));
+                    group->addChild (std::make_unique<juce::AudioParameterBool> (pid, name, d.def > 0.5f,
+                        juce::AudioParameterBoolAttributes()
+                            .withStringFromValueFunction ([] (bool v, int) { return juce::String (v ? "An" : "Aus"); })
+                            .withValueFromStringFunction ([] (const juce::String& t)
+                            {
+                                const auto x = t.trim().toLowerCase();
+                                return x == "an" || x == "ein" || x == "on" || x == "ja" || x == "true" || x.getIntValue() > 0;
+                            })));
                     break;
                 case PType::Choice:
                     group->addChild (std::make_unique<juce::AudioParameterChoice> (pid, name, choicesFor (d), (int) d.def));

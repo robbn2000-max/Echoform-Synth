@@ -6,13 +6,21 @@ using namespace ef;
 EchoformProcessor::EchoformProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)
                                        .withInput ("Input", juce::AudioChannelSet::stereo(), false)
-                                       .withInput ("Sidechain", juce::AudioChannelSet::stereo(), false)),
+                                       .withInput ("Sidechain", juce::AudioChannelSet::stereo(), false)
+                                       .withOutput ("Synth", juce::AudioChannelSet::stereo(), false)
+                                       .withOutput ("Sampler", juce::AudioChannelSet::stereo(), false)
+                                       .withOutput ("Bass", juce::AudioChannelSet::stereo(), false)
+                                       .withOutput ("Kick", juce::AudioChannelSet::stereo(), false)),
       apvts (*this, nullptr, "ECHOFORM", createLayout())
 {
     for (auto& d : paramDefs())
         raw[d.id] = apvts.getRawParameterValue (d.id);
     formatManager.registerBasicFormats();
     initBuiltinWavetables();
+    live.init (apvts, raw);
+    liveGetter = [this] (const char* id) { return live.get (id); };
+    setFxMakeup (makeupFor (getParamValue ("reverbMix")));
+    apvts.state.setProperty ("scSeen", false, nullptr);
     startTimerHz (4);
 }
 
@@ -22,6 +30,8 @@ bool EchoformProcessor::isBusesLayoutSupported (const BusesLayout& layouts) cons
 {
     const auto out = layouts.getMainOutputChannelSet();
     if (out != juce::AudioChannelSet::stereo() && out != juce::AudioChannelSet::mono()) return false;
+    for (int i = 1; i < layouts.outputBuses.size(); ++i)
+        if (const auto o = layouts.getChannelSet (false, i); ! o.isDisabled() && o != juce::AudioChannelSet::stereo()) return false;
     for (int i = 0; i < layouts.inputBuses.size(); ++i)
     {
         const auto in = layouts.getChannelSet (true, i);
@@ -39,22 +49,107 @@ ValueGetter EchoformProcessor::getter() const
     };
 }
 
+// =================================================================== parameters on the audio thread
+void EchoformProcessor::LiveParams::init (juce::AudioProcessorValueTreeState& state, const std::unordered_map<std::string, std::atomic<float>*>& raw)
+{
+    byName = &raw;
+    for (auto& d : paramDefs())
+    {
+        source.push_back (raw.at (d.id)); now.push_back (d.def); target.push_back (d.def);
+        smooth.push_back (d.type == PType::Float ? 1 : 0);
+        range.push_back (state.getParameter (d.id)->getNormalisableRange());
+    }
+    movers.reserve (source.size());
+}
+
+bool EchoformProcessor::LiveParams::begin (bool snap)
+{
+    bool changed = snap;
+    movers.clear();
+    for (size_t i = 0; i < source.size(); ++i)
+    {
+        const float t = source[i]->load (std::memory_order_relaxed);
+        if (t == target[i]) continue;
+        changed = true; target[i] = t;
+        if (snap || ! smooth[i]) now[i] = t;
+        else movers.push_back ({ (int) i, range[i].convertTo0to1 (now[i]), range[i].convertTo0to1 (t) });
+    }
+    return changed;
+}
+
+void EchoformProcessor::LiveParams::advance (float where)
+{
+    for (auto& m : movers)
+        now[(size_t) m.index] = where >= 1.0f ? target[(size_t) m.index]
+                                              : range[(size_t) m.index].convertFrom0to1 (juce::jlimit (0.0f, 1.0f, m.from + (m.to - m.from) * where));
+}
+
+float EchoformProcessor::LiveParams::get (const char* id) const
+{
+    for (size_t h = (reinterpret_cast<uintptr_t> (id) * 2654435761u) >> 7;; ++h)
+    {
+        auto& s = slots[h & (slots.size() - 1)];
+        if (s.key == id) return now[(size_t) s.index];
+        if (s.key != nullptr) continue;
+        // first use of this literal (happens in prepareToPlay, never while playing)
+        auto it = byName->find (id);
+        if (it == byName->end()) return 0.0f;
+        s.index = (int) (std::find (source.begin(), source.end(), it->second) - source.begin()); s.key = id;
+        return now[(size_t) s.index];
+    }
+}
+
+void EchoformProcessor::applyLiveParams (double bpm)
+{
+    auto sp = makeSynthParams (liveGetter);
+    if (sp.oscATable == customWavetableIndex()) sp.tableA = audioTable.get();
+    if (sp.oscBTable == customWavetableIndex()) sp.tableB = audioTable.get();
+    synth.setParams (sp);
+    sampler.setParams (makeSamplerParams (liveGetter));
+    auto bp = makeBassParams (liveGetter); bp.bpm = bpm; bass.setParams (bp);
+}
+
+void EchoformProcessor::setFxMakeup (float gain) { fxMakeup = gain; apvts.state.setProperty ("fxMakeup", gain, nullptr); }
+
+double EchoformProcessor::getTailLengthSeconds() const
+{
+    double t = 0.2, release = 0;
+    if (getParamValue ("synthOn") > 0.5f) release = std::max (release, (double) getParamValue ("ampR"));
+    if (getParamValue ("smpOn") > 0.5f)   release = std::max (release, (double) getParamValue ("smpR"));
+    if (getParamValue ("bassOn") > 0.5f)  release = std::max (release, (double) std::max (getParamValue ("bassR"), getParamValue ("kickDecay")));
+    if (getParamValue ("delayMix") > 0.001f)
+    {
+        const double step = getParamValue ("delaySync") > 0.5f ? divisionToBeats ((int) getParamValue ("delayDiv")) * 60.0 / std::max (20.0, lastBpm > 0 ? lastBpm : 120.0)
+                                                               : getParamValue ("delayTime") * 0.001;
+        const double fb = juce::jlimit (0.001, 0.95, (double) getParamValue ("delayFb"));
+        t += step * (1.0 + std::log (0.001) / std::log (fb));                    // until the echoes are 60 dB down
+    }
+    if (getParamValue ("reverbMix") > 0.001f) t += 1.0 + 7.0 * getParamValue ("reverbSize");
+    return juce::jlimit (0.2, 60.0, release + t);
+}
+
 void EchoformProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
-    auto g = getter();
-    synth.setParams (makeSynthParams (g));
-    sampler.setParams (makeSamplerParams (g));
+    live.begin (true); applyLiveParams (120.0); fxNow = makeFxParams (liveGetter); makeSidechainParams (liveGetter);
+    for (auto* id : { "scaleOn", "scaleRoot", "scaleType", "scaleMode" }) live.get (id);
     synth.prepare (sampleRate);
     sampler.prepare (sampleRate);
-    bass.setParams (makeBassParams (g));
     bass.prepare (sampleRate);
+    synth.settle(); sampler.settle(); bass.settle();
     ducker.prepare (sampleRate);
     const int bs = juce::jmax (512, samplesPerBlock);
-    synthBuf.setSize (2, bs); smpBuf.setSize (2, bs); bassBuf.setSize (2, bs); scBuf.setSize (2, bs);
+    for (auto* b : { &synthBuf, &smpBuf, &bassBuf, &kickBuf, &scBuf }) b->setSize (2, bs);
     gains.assign ((size_t) bs, 1.0f); triggers.reserve (256);
     for (auto& ch : noteMap) for (auto& n : ch) n = -1;
     fx.prepare (sampleRate, samplesPerBlock);
     keyboardState.reset();
+    snapRequest = true; flushRequest = false; wasPlaying = false; expectedPpq = -1.0e9;
+}
+
+bool EchoformProcessor::isDirectOutActive (int which) const
+{
+    auto* b = getBus (false, which + 1);
+    return b != nullptr && b->isEnabled();
 }
 
 void EchoformProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
@@ -62,14 +157,11 @@ void EchoformProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     juce::ScopedNoDenormals noDenormals;
     const int n = buffer.getNumSamples();
     if (n == 0) return;
-    auto g = getter();
-    const auto scp = makeSidechainParams (g);
 
     if (synthBuf.getNumSamples() < n)
     {
         // host sent a bigger block than announced: grow (rare)
-        synthBuf.setSize (2, n, false, false, true); smpBuf.setSize (2, n, false, false, true);
-        bassBuf.setSize (2, n, false, false, true); scBuf.setSize (2, n, false, false, true);
+        for (auto* b : { &synthBuf, &smpBuf, &bassBuf, &kickBuf, &scBuf }) b->setSize (2, n, false, false, true);
         gains.resize ((size_t) n, 1.0f);
     }
 
@@ -92,53 +184,118 @@ void EchoformProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     auto out = getBusBuffer (buffer, false, 0);
     if (out.getNumChannels() == 0) return;
 
-    // pick up newly loaded samples without blocking
+    // pick up newly loaded samples without blocking; an export has time to wait and must not miss them
+    bool dirty = false;
     {
-        const juce::SpinLock::ScopedTryLockType l (sampleLock);
-        if (l.isLocked())
+        const bool offline = isNonRealtime();
+        if (offline) sampleLock.enter();
+        const bool locked = offline || sampleLock.tryEnter();
+        if (locked)
         {
-            if (samplePending) { sampler.setSample (pendingSample); samplePending = false; }
-            if (kickPending)   { bass.setKickSample (pendingKick); kickPending = false; }
-            if (bassSmpPending) { bass.setBassSample (pendingBassSmp); bassSmpPending = false; }
-            if (tablePending)  { audioTable = pendingTable; tablePending = false; }
+            if (samplePending) { sampler.setSample (pendingSample); engineSample[0] = pendingSample; samplePending = false; }
+            if (kickPending)   { bass.setKickSample (pendingKick); engineSample[1] = pendingKick; kickPending = false; }
+            if (bassSmpPending) { bass.setBassSample (pendingBassSmp); engineSample[2] = pendingBassSmp; bassSmpPending = false; }
+            if (tablePending)  { audioTable = pendingTable; tablePending = false; dirty = true; }
+            sampleLock.exit();
         }
+        if (offline)
+            for (auto& s : engineSample)
+                for (int i = 0; s != nullptr && ! s->mipsReady.load (std::memory_order_acquire) && i < 5000; ++i) juce::Thread::sleep (1);
     }
 
     lastBlockTime.store (juce::Time::getMillisecondCounter());
     int swap = swapState.load();
-    if (swap == swapStart)
+    if (swap == swapStart || flushRequest.exchange (false))
     {
         synth.killAll(); sampler.killAll(); bass.killAll(); fx.reset();
-        swapState.compare_exchange_strong (swap, swapNone); swap = swapNone;
+        snapRequest = true;
+        if (swap == swapStart) { swapState.compare_exchange_strong (swap, swapNone); swap = swapNone; }
     }
     keyboardState.processNextMidiBuffer (midi, 0, n, true);
 
+    // ---- where the song is
     double bpm = 120.0;
     if (auto* ph = getPlayHead())
         if (auto pos = ph->getPosition())
+        {
             if (auto b = pos->getBpm()) bpm = *b;
-    synth.mod.bpm = bpm;
+            const bool playing = pos->getIsPlaying();
+            const auto ppq = pos->getPpqPosition();
+            // playback starts, or the cursor jumps (cycle, locate): random phases begin anew, so every pass and every export match
+            if (playing && (! wasPlaying || (ppq && std::abs (*ppq - expectedPpq) > 0.02))) { synth.restart(); sampler.restart(); bass.restart(); }
+            wasPlaying = playing;
+            if (playing && ppq)
+            {
+                bass.setTempo (bpm); bass.syncToSong (*ppq);
+                expectedPpq = *ppq + n / getSampleRate() * bpm / 60.0;
+            }
+        }
+    if (bpm != lastBpm) { lastBpm = bpm; synth.mod.bpm = bpm; dirty = true; }
 
+    const bool snap = snapRequest.exchange (false);
+    dirty = live.begin (snap) || dirty;
+    constexpr int ctl = 64;                                  // moving controls take a step at least every 64 samples
+    if (live.moving()) live.advance (std::min (1.0f, (float) ctl / (float) n));
+    if (dirty)
     {
-        auto sp = makeSynthParams (g);
-        if (sp.oscATable == customWavetableIndex()) sp.tableA = audioTable.get();
-        if (sp.oscBTable == customWavetableIndex()) sp.tableB = audioTable.get();
-        synth.setParams (sp);
+        applyLiveParams (bpm);
+        if (synth.isIdle()) synth.settle();
+        if (sampler.isIdle()) sampler.settle();
+        if (bass.isIdle()) bass.settle();
     }
-    sampler.setParams (makeSamplerParams (g));
-    { auto bp = makeBassParams (g); bp.bpm = bpm; bass.setParams (bp); }
-    const bool scaleOn = g ("scaleOn") > 0.5f;
-    const int scaleRoot = (int) g ("scaleRoot"), scaleType = (int) g ("scaleType"), scaleMode = (int) g ("scaleMode");
+    const auto scp = makeSidechainParams (liveGetter);
+    const bool scaleOn = live.get ("scaleOn") > 0.5f;
+    const int scaleRoot = (int) live.get ("scaleRoot"), scaleType = (int) live.get ("scaleType"), scaleMode = (int) live.get ("scaleMode");
+    const bool duck = (scp.source == 1 && haveSc) || scp.source == 2;
 
+    auto showOutput = [&] (const float* l, const float* r)
+    {
+        int w = scopeWrite.load (std::memory_order_relaxed);
+        for (int i = 0; i < n; ++i)
+        {
+            scopeL[(size_t) w].store (l != nullptr ? l[i] : 0.0f, std::memory_order_relaxed);
+            scopeR[(size_t) w].store (r != nullptr ? r[i] : 0.0f, std::memory_order_relaxed);
+            w = (w + 1) & (scopeSize - 1);
+        }
+        scopeWrite.store (w, std::memory_order_relaxed);
+        scopeCount.fetch_add (n, std::memory_order_release);
+    };
+
+    // ---- nothing to play and nothing ringing: a silent instance costs next to nothing
+    if (midi.isEmpty() && synth.isIdle() && sampler.isIdle() && bass.isIdle() && fx.isIdle() && previewPos.load() < 0 && swap == swapNone)
+    {
+        bass.skip (n);
+        if (scp.source == 1 && haveSc) ducker.fromAudio (scBuf.getArrayOfReadPointers(), 2, n, scp, gains.data());     // the next note comes in ducked
+        else if (scp.source == 2) { triggers.clear(); ducker.fromTriggers (triggers, n, scp, gains.data()); }
+        duckDisplay.store (duck ? ducker.currentReduction() : 0.0f);
+        live.finish(); if (dirty) { applyLiveParams (bpm); fxNow = makeFxParams (liveGetter); synth.settle(); sampler.settle(); bass.settle(); }
+        outputLevel.store (outputLevel.load() * 0.8f);
+        showOutput (nullptr, nullptr);
+        return;
+    }
+
+    const bool kickApart = isDirectOutActive (outKick);
     for (auto* b : { &synthBuf, &smpBuf, &bassBuf }) b->clear (0, n);
+    if (kickApart) kickBuf.clear (0, n);
     triggers.clear();
 
+    int nextCtl = ctl;
     auto renderTo = [&] (int from, int to)
     {
-        if (to <= from) return;
-        synth.render (synthBuf, from, to - from);
-        sampler.render (smpBuf, from, to - from);
-        bass.render (bassBuf, from, to - from);
+        while (from < to)
+        {
+            if (live.moving() && from >= nextCtl)
+            {
+                nextCtl = from - from % ctl + ctl;
+                live.advance (std::min (1.0f, (float) nextCtl / (float) n));
+                applyLiveParams (bpm);
+            }
+            const int end = live.moving() ? std::min (to, nextCtl) : to, len = end - from;
+            if (! synth.isIdle()) synth.render (synthBuf, from, len);
+            if (! sampler.isIdle()) sampler.render (smpBuf, from, len);
+            if (! bass.isIdle()) bass.render (bassBuf, from, len, kickApart ? &kickBuf : nullptr); else bass.skip (len);
+            from = end;
+        }
     };
 
     int pos = 0;
@@ -180,27 +337,46 @@ void EchoformProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         bass.handleMidi (msg);
     }
     renderTo (pos, n);
+    if (dirty)
+    {
+        if (synth.isIdle()) synth.settle();
+        if (sampler.isIdle()) sampler.settle();
+        if (bass.isIdle()) bass.settle();
+    }
 
     // ---- sidechain ducking
-    const bool duck = (scp.source == 1 && haveSc) || scp.source == 2;
     if (duck)
     {
         if (scp.source == 1) ducker.fromAudio (scBuf.getArrayOfReadPointers(), 2, n, scp, gains.data());
         else ducker.fromTriggers (triggers, n, scp, gains.data());
         auto apply = [&] (juce::AudioBuffer<float>& b)
         {
-            for (int c = 0; c < 2; ++c) { auto* d = b.getWritePointer (c); for (int i = 0; i < n; ++i) d[i] *= gains[(size_t) i]; }
+            for (int c = 0; c < 2; ++c) juce::FloatVectorOperations::multiply (b.getWritePointer (c), gains.data(), n);
         };
         if (scp.target == 0 || scp.target == 1) apply (synthBuf);
         if (scp.target == 0 || scp.target == 2) apply (smpBuf);
-        if (scp.target == 0 || scp.target == 3) apply (bassBuf);
+        if (scp.target == 0 || scp.target == 3) { apply (bassBuf); if (kickApart) apply (kickBuf); }
         duckDisplay.store (ducker.currentReduction());
     }
     else { ducker.reset(); duckDisplay.store (0.0f); }
 
+    // ---- modules with an output of their own leave the main mix here: dry, but as loud as they were in it
+    {
+        const float to = juce::Decibels::decibelsToGain (live.get ("master"), -48.0f) * fxMakeup.load(), from = snap ? to : directGain;
+        directGain = to;
+        juce::AudioBuffer<float>* mods[] = { &synthBuf, &smpBuf, &bassBuf, &kickBuf };
+        for (int i = 0; i < numDirectOuts; ++i)
+        {
+            if (! isDirectOutActive (i)) continue;
+            auto bus = getBusBuffer (buffer, false, i + 1);
+            for (int c = 0; c < std::min (2, bus.getNumChannels()); ++c) bus.copyFromWithRamp (c, 0, mods[i]->getReadPointer (c), n, from, to);
+            if (swap == swapFadeOut) bus.applyGainRamp (0, n, 1.0f, 0.0f); else if (swap == swapMuted) bus.clear();
+            mods[i]->clear (0, n);
+        }
+    }
+
     juce::AudioBuffer<float> st (synthBuf.getArrayOfWritePointers(), 2, n);
-    st.addFrom (0, 0, smpBuf, 0, 0, n); st.addFrom (1, 0, smpBuf, 1, 0, n);
-    st.addFrom (0, 0, bassBuf, 0, 0, n); st.addFrom (1, 0, bassBuf, 1, 0, n);
+    for (int c = 0; c < 2; ++c) { st.addFrom (c, 0, smpBuf, c, 0, n); st.addFrom (c, 0, bassBuf, c, 0, n); }
 
     // preview (imported reference or sample-finder file)
     if (previewPos.load() >= 0)
@@ -222,7 +398,24 @@ void EchoformProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         }
     }
 
-    fx.process (st, makeFxParams (g), bpm);
+    // ---- effects, in short steps while a control is on its way
+    if (live.moving())
+        for (int at = 0; at < n;)
+        {
+            const int len = std::min (2 * ctl, n - at);
+            live.advance ((float) (at + len) / (float) n);
+            fxNow = makeFxParams (liveGetter); fxNow.makeup = fxMakeup.load();
+            juce::AudioBuffer<float> part (st.getArrayOfWritePointers(), 2, at, len);
+            fx.process (part, fxNow, bpm);
+            at += len;
+        }
+    else
+    {
+        if (dirty) fxNow = makeFxParams (liveGetter);
+        fxNow.makeup = fxMakeup.load();
+        fx.process (st, fxNow, bpm);
+    }
+    live.finish();
     if (swap == swapFadeOut) { st.applyGainRamp (0, n, 1.0f, 0.0f); swapState.compare_exchange_strong (swap, swapMuted); }
     else if (swap == swapMuted) st.clear();
 
@@ -232,19 +425,8 @@ void EchoformProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     }
     else { out.copyFrom (0, 0, st, 0, 0, n); out.copyFrom (1, 0, st, 1, 0, n); }
 
-    outputLevel.store (std::max (outputLevel.load() * 0.8f, out.getMagnitude (0, n)));
-    {
-        const float* l = st.getReadPointer (0); const float* r = st.getReadPointer (1);
-        int w = scopeWrite.load (std::memory_order_relaxed);
-        for (int i = 0; i < n; ++i)
-        {
-            scopeL[(size_t) w].store (l[i], std::memory_order_relaxed);
-            scopeR[(size_t) w].store (r[i], std::memory_order_relaxed);
-            w = (w + 1) & (scopeSize - 1);
-        }
-        scopeWrite.store (w, std::memory_order_relaxed);
-        scopeCount.fetch_add (n, std::memory_order_release);
-    }
+    outputLevel.store (std::max (outputLevel.load() * 0.8f, buffer.getMagnitude (0, n)));
+    showOutput (st.getReadPointer (0), st.getReadPointer (1));
     midi.clear();
 }
 
@@ -268,6 +450,7 @@ void EchoformProcessor::setCurrentProgram (int index)
     apvts.state.setProperty ("program", index, nullptr);     // so the host shows the right name after reloading a project
     resetSynthToDefaults();
     for (auto& [id, v] : factoryPresets()[(size_t) index].values) setParamValue (id, v);
+    setFxMakeup (makeupFor (getParamValue ("reverbMix")));
     // the processor may be gone by the time the message arrives (host deleted the track)
     if (onPresetLoaded) juce::MessageManager::callAsync ([this, alive = std::weak_ptr<int> (lifeToken)] { if (! alive.expired() && onPresetLoaded) onPresetLoaded(); });
 }
@@ -325,7 +508,7 @@ void EchoformProcessor::pushUndoSnapshot()
     UndoStep step;
     for (auto& d : paramDefs())
         if (isPatchParam (d)) step.values.push_back (apvts.getParameter (d.id)->getValue());
-    step.table = customTable; step.presetId = currentPresetId(); step.presetName = currentPresetName();
+    step.makeup = fxMakeup; step.table = customTable; step.presetId = currentPresetId(); step.presetName = currentPresetName();
     undoStack.push_back (std::move (step));
     if (undoStack.size() > 64) undoStack.erase (undoStack.begin());
 }
@@ -343,6 +526,7 @@ bool EchoformProcessor::undo()
             if (juce::approximatelyEqual (p->getValue(), v)) continue;
             p->beginChangeGesture(); p->setValueNotifyingHost (v); p->endChangeGesture();
         }
+    setFxMakeup (step.makeup);
     if (step.table != nullptr && step.table != customTable) useWavetable (step.table);
     setCurrentPreset (step.presetId, step.presetName);
     return true;
@@ -449,6 +633,7 @@ bool EchoformProcessor::loadLibraryPreset (const PresetInfo& preset)
     v["synthOn"] = 1.0f; v["bassOn"] = 0.0f; v["smpOn"] = 0.0f;
     for (auto& [id, x] : preset.values) v[id] = x;
     for (auto& [id, x] : v) setParamValue (id, x);
+    setFxMakeup (makeupFor (v["reverbMix"]));
     setCurrentPreset (preset.id, preset.name);
     return true;
 }
@@ -457,6 +642,7 @@ bool EchoformProcessor::saveUserPreset (const juce::File& f, const PresetInfo* m
 {
     juce::ValueTree t ("ECHOFORM_PRESET");
     t.setProperty ("version", 2, nullptr);
+    t.setProperty ("makeup", fxMakeup.load(), nullptr);
     if (meta != nullptr)
     {
         t.setProperty ("name", meta->name, nullptr);
@@ -480,13 +666,7 @@ bool EchoformProcessor::saveUserPreset (const juce::File& f, const PresetInfo* m
     // a patch that plays the custom wavetable (e.g. a resynthesis from the sound import) carries it along
     const int ci = customWavetableIndex();
     if (customTable != nullptr && ((int) getParamValue ("oscATable") == ci || (int) getParamValue ("oscBTable") == ci))
-    {
-        auto frames = customTable->rawFrames();
-        juce::AudioBuffer<float> b (1, (int) frames.size() * Wavetable::size);
-        for (size_t fr = 0; fr < frames.size(); ++fr) b.copyFrom (0, (int) fr * Wavetable::size, frames[fr].data(), Wavetable::size);
-        SampleData::Ptr sd = makeSample (b, 44100.0, customTable->name, {});
-        writeSampleTree (t, "WAVETABLE", sd.get());
-    }
+        writeWavetable (t);
     if (withSampler) writeSampleTree (t, "SAMPLE", currentSample.get());
     if (getParamValue ("bassOn") > 0.5f && getParamValue ("kickSource") > 0.5f) writeSampleTree (t, "KICK", kickSample.get());
     if (auto xml = t.createXml()) return xml->writeTo (f);
@@ -517,6 +697,7 @@ bool EchoformProcessor::loadUserPreset (const juce::File& f)
     const bool old = (int) t["version"] < 2;
     for (auto c : t)
         if (c.hasType ("P") && ! (old && c["id"].toString() == "synthOn")) setParamValue (c["id"].toString(), (float) c["v"]);
+    setFxMakeup (t.hasProperty ("makeup") ? (float) t["makeup"] : makeupFor (getParamValue ("reverbMix")));
     setCurrentPreset ({}, t.getProperty ("name", f.getFileNameWithoutExtension()).toString());
     return true;
 }
@@ -561,6 +742,13 @@ void EchoformProcessor::getSamplerPlayPositions (juce::Array<float>& out) const 
 
 void EchoformProcessor::timerCallback()
 {
+    // The sidechain button in the host was pressed: listen to it, without a second switch to find. Once per project,
+    // so a source that was switched off on purpose stays off.
+    if (! (bool) apvts.state.getProperty ("scSeen", true) && isSidechainConnected())
+    {
+        apvts.state.setProperty ("scSeen", true, nullptr);
+        if (getParamValue ("scSource") < 0.5f) setParamValue ("scSource", 1.0f);
+    }
     for (int i = tableKeepAlive.size(); --i >= 0;)
     {
         auto* o = tableKeepAlive.getObjectPointerUnchecked (i);
@@ -755,17 +943,19 @@ const Wavetable* EchoformProcessor::tableForIndex (int index) const
     return builtinWavetable (index);
 }
 
-SampleData::Ptr EchoformProcessor::makeSample (const juce::AudioBuffer<float>& audio, double sr, const juce::String& name, const juce::String& path)
+SampleData::Ptr EchoformProcessor::makeSample (const juce::AudioBuffer<float>& audio, double sr, const juce::String& name, const juce::String& path, juce::MemoryBlock flac, bool forPlaying)
 {
     SampleData::Ptr s = new SampleData();
     s->audio.setSize (2, audio.getNumSamples());
     s->audio.copyFrom (0, 0, audio, 0, 0, audio.getNumSamples());
     s->audio.copyFrom (1, 0, audio, audio.getNumChannels() > 1 ? 1 : 0, 0, audio.getNumSamples());
-    s->sampleRate = sr; s->name = name; s->path = path;
+    s->sampleRate = sr; s->name = name; s->path = path; s->flac = std::move (flac);
+    if (! forPlaying) return s;
     juce::SharedResourcePointer<MipBuilder> builder;
     builder->pool.addJob ([s]
     {
         s->buildMips ([] { auto* job = juce::ThreadPoolJob::getCurrentThreadPoolJob(); return job != nullptr && job->shouldExit(); });
+        encodeFlac (*s);                                    // ready before the host saves for the first time
     });
     return s;
 }
@@ -827,13 +1017,24 @@ void EchoformProcessor::applyMatchResult (int index)
         setParamValue ("oscBFine", juce::jlimit (-100.0f, 100.0f, getParamValue ("oscBFine") - c));
     }
     // the reference already contains its own room/effects: recreate it dry
-    setParamValue ("reverbMix", 0.0f);
+    setParamValue ("reverbMix", 0.0f); setFxMakeup (1.0f);
     setParamValue ("delayMix", 0.0f);
     setParamValue ("chorusMix", 0.0f);
 }
 
 // =================================================================== state (Cubase project / .vstpreset)
-void EchoformProcessor::writeSampleTree (juce::ValueTree& parent, const char* tag, const SampleData* smp)
+void EchoformProcessor::encodeFlac (SampleData& s)
+{
+    const juce::ScopedLock l (s.flacLock);
+    if (s.flac.getSize() > 0 || s.audio.getNumSamples() == 0 || s.audio.getNumSamples() > (int) (s.sampleRate * maxEmbedSeconds)) return;
+    auto* mos = new juce::MemoryOutputStream (s.flac, false);
+    juce::FlacAudioFormat flac;
+    std::unique_ptr<juce::AudioFormatWriter> w (flac.createWriterFor (mos, s.sampleRate, 2, 24, {}, 0));
+    if (w != nullptr) w->writeFromAudioSampleBuffer (s.audio, 0, s.audio.getNumSamples());
+    else delete mos;
+}
+
+void EchoformProcessor::writeSampleTree (juce::ValueTree& parent, const char* tag, SampleData* smp)
 {
     if (smp == nullptr) return;
     juce::ValueTree s (tag);
@@ -841,29 +1042,35 @@ void EchoformProcessor::writeSampleTree (juce::ValueTree& parent, const char* ta
     s.setProperty ("path", smp->path, nullptr);
     s.setProperty ("rate", smp->sampleRate, nullptr);
     // embed the audio (FLAC) so the project stays self-contained
-    if (smp->audio.getNumSamples() < (int) (smp->sampleRate * 60.0))
-    {
-        juce::MemoryBlock mb;
-        {
-            auto* mos = new juce::MemoryOutputStream (mb, false);
-            juce::FlacAudioFormat flac;
-            std::unique_ptr<juce::AudioFormatWriter> w (flac.createWriterFor (mos, smp->sampleRate, 2, 24, {}, 0));
-            if (w != nullptr) w->writeFromAudioSampleBuffer (smp->audio, 0, smp->audio.getNumSamples());
-            else delete mos;
-        }
-        s.setProperty ("flac", mb, nullptr);
-    }
+    encodeFlac (*smp);
+    if (const juce::ScopedLock l (smp->flacLock); smp->flac.getSize() > 0) s.setProperty ("flac", smp->flac, nullptr);
     parent.appendChild (s, nullptr);
+}
+
+void EchoformProcessor::writeWavetable (juce::ValueTree& parent)
+{
+    if (customTable == nullptr) return;
+    if (tableAsSample == nullptr || tableAsSampleOf != customTable)
+    {
+        auto frames = customTable->rawFrames();
+        juce::AudioBuffer<float> b (1, (int) frames.size() * Wavetable::size);
+        for (size_t f = 0; f < frames.size(); ++f) b.copyFrom (0, (int) f * Wavetable::size, frames[f].data(), Wavetable::size);
+        tableAsSample = makeSample (b, 44100.0, customTable->name, {}, {}, false);
+        tableAsSampleOf = customTable;
+    }
+    writeSampleTree (parent, "WAVETABLE", tableAsSample.get());
 }
 
 SampleData::Ptr EchoformProcessor::readSampleTree (const juce::ValueTree& s)
 {
     if (! s.isValid()) return nullptr;
     std::unique_ptr<juce::AudioFormatReader> r;
+    juce::MemoryBlock embedded;
     if (auto* mb = s["flac"].getBinaryData(); mb != nullptr && mb->getSize() > 0)
     {
         juce::FlacAudioFormat flac;
         r.reset (flac.createReaderFor (new juce::MemoryInputStream (*mb, false), true));
+        if (r != nullptr && r->lengthInSamples <= (juce::int64) (r->sampleRate * 120.0)) embedded = *mb;       // saving again needs no new encoding
     }
     if (r == nullptr && s["path"].toString().isNotEmpty())
         r.reset (formatManager.createReaderFor (juce::File (s["path"].toString())));
@@ -871,7 +1078,7 @@ SampleData::Ptr EchoformProcessor::readSampleTree (const juce::ValueTree& s)
     const int len = (int) std::min (r->lengthInSamples, (juce::int64) (r->sampleRate * 120.0));
     juce::AudioBuffer<float> b ((int) juce::jlimit (1u, 2u, r->numChannels), len);
     r->read (&b, 0, len, 0, true, b.getNumChannels() > 1);
-    return makeSample (b, r->sampleRate, s["name"].toString(), s["path"].toString());
+    return makeSample (b, r->sampleRate, s["name"].toString(), s["path"].toString(), std::move (embedded));
 }
 
 void EchoformProcessor::getStateInformation (juce::MemoryBlock& destData)
@@ -884,21 +1091,23 @@ void EchoformProcessor::getStateInformation (juce::MemoryBlock& destData)
     writeSampleTree (state, "KICK", kickSample.get());
     writeSampleTree (state, "BASSSMP", bassSample.get());
     state.removeChild (state.getChildWithName ("WAVETABLE"), nullptr);
-    if (customTable != nullptr)
-    {
-        auto frames = customTable->rawFrames();
-        juce::AudioBuffer<float> b (1, (int) frames.size() * Wavetable::size);
-        for (size_t f = 0; f < frames.size(); ++f) b.copyFrom (0, (int) f * Wavetable::size, frames[f].data(), Wavetable::size);
-        SampleData::Ptr sd = makeSample (b, 44100.0, customTable->name, {});
-        writeSampleTree (state, "WAVETABLE", sd.get());
-    }
+    writeWavetable (state);
     if (auto xml = state.createXml()) copyXmlToBinary (*xml, destData);
+}
+
+juce::ValueTree EchoformProcessor::defaultState()
+{
+    EchoformProcessor fresh;
+    auto t = fresh.apvts.copyState();
+    t.removeProperty ("crt", nullptr); t.removeProperty ("uiScale", nullptr);        // a sound does not change the window
+    return t;
 }
 
 void EchoformProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
     auto xml = getXmlFromBinary (data, sizeInBytes);
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType())) return;
+    const SwapGuard guard (*this);                          // a preset chosen in the host while playing: fade, change in silence
     auto tree = juce::ValueTree::fromXml (*xml);
     auto s = tree.getChildWithName ("SAMPLE");
     auto k = tree.getChildWithName ("KICK");
@@ -908,6 +1117,9 @@ void EchoformProcessor::setStateInformation (const void* data, int sizeInBytes)
     tree.removeChild (k, nullptr);
     tree.removeChild (bsx, nullptr);
     tree.removeChild (wt, nullptr);
+    for (auto* look : { "crt", "uiScale" })                 // presets carry no window settings: keep the current ones
+        if (! tree.hasProperty (look) && apvts.state.hasProperty (look)) tree.setProperty (look, apvts.state[look], nullptr);
+    if (! tree.hasProperty ("scSeen")) tree.setProperty ("scSeen", true, nullptr);          // project from an older version: leave its sidechain alone
     apvts.replaceState (tree);
     currentProgram = juce::jlimit (0, juce::jmax (0, getNumPrograms() - 1), (int) tree.getProperty ("program", 0));
     // make sure every parameter really takes the stored value (bool/choice parameters holding an
@@ -919,6 +1131,7 @@ void EchoformProcessor::setStateInformation (const void* data, int sizeInBytes)
                 const float norm = prm->convertTo0to1 ((float) child["value"]);
                 if (std::abs (prm->getValue() - norm) > 1.0e-6f) prm->setValueNotifyingHost (norm);
             }
+    setFxMakeup (tree.hasProperty ("fxMakeup") ? (float) tree["fxMakeup"] : makeupFor (getParamValue ("reverbMix")));
     if (auto smp = readSampleTree (s))
     {
         const float root = getParamValue ("smpRoot"), fine = getParamValue ("smpFine");

@@ -94,6 +94,7 @@ struct FxParams
     float reverbMix = 0.15f, reverbSize = 0.6f, reverbDamp = 0.4f;
     float master = 0;
     float width = 0;      // mono-compatible stereo widener (side signal above ~150 Hz)
+    float makeup = 1;     // fixed level of the loaded sound (see EchoformProcessor::fxMakeup), not a control
 };
 
 FxParams makeFxParams (const ValueGetter& get);

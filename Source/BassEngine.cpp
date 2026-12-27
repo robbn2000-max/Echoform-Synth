@@ -230,8 +230,8 @@ void BassEngine::prepare (double sampleRate)
 {
     sr = sampleRate;
     for (auto& v : voices) { v.prepare (sampleRate); v.kill(); }
-    held.clear(); held.reserve (128);
-    scratch.setSize (4, 4096);
+    held.clear(); held.reserve (128); restart(); lfoPhase = 0;
+    scratch.setSize (5 + numSm + 1, 4096);
     gain.reset (sampleRate, 0.03); kickGain.reset (sampleRate, 0.03);
     for (auto& x : sm) x.reset (sampleRate, 0.03);
     smCutoff.reset (sampleRate, 0.03);
@@ -294,13 +294,31 @@ void BassEngine::handleMidi (const juce::MidiMessage& m)
     else if (m.isAllNotesOff() || m.isAllSoundOff()) allNotesOff();
 }
 
-void BassEngine::render (juce::AudioBuffer<float>& buffer, int start, int num)
+double BassEngine::wobbleHz() const { return params.lfoSync ? params.bpm / 60.0 / std::max (0.03125, divisionToBeats (params.lfoDiv)) : (double) params.lfoRate; }
+
+void BassEngine::skip (int num) { lfoPhase += wobbleHz() * num / sr; lfoPhase -= std::floor (lfoPhase); }
+
+void BassEngine::syncToSong (double ppq)
+{
+    if (! params.lfoSync) return;
+    const double x = ppq / std::max (0.03125, divisionToBeats (params.lfoDiv));
+    lfoPhase = x - std::floor (x);
+}
+
+void BassEngine::settle()
+{
+    smoothInit = false; compEnv = 0; dcYL = dcYR = dcXL = dcXR = 0;
+    gain.setCurrentAndTargetValue (params.on ? juce::Decibels::decibelsToGain (params.level, -48.0f) : 0.0f);
+    kickGain.setCurrentAndTargetValue (params.on ? juce::Decibels::decibelsToGain (params.kickLevel, -48.0f) : 0.0f);
+}
+
+void BassEngine::render (juce::AudioBuffer<float>& buffer, int start, int num, juce::AudioBuffer<float>* kickOut)
 {
     gain.setTargetValue (params.on ? juce::Decibels::decibelsToGain (params.level, -48.0f) : 0.0f);
     kickGain.setTargetValue (params.on ? juce::Decibels::decibelsToGain (params.kickLevel, -48.0f) : 0.0f);
     constexpr int modBase = 5;
     if (scratch.getNumSamples() < num || scratch.getNumChannels() < modBase + numSm + 1) scratch.setSize (modBase + numSm + 1, num, false, false, true);
-    scratch.clear (0, num);
+    for (int c = 0; c < 4; ++c) scratch.clear (c, 0, num);
     // smoothed controls
     {
         const float targets[numSm] = { params.shape, params.drive, params.subShape, params.subLevel, params.smpLevel, params.move, params.width, params.detune, params.comp };
@@ -328,8 +346,9 @@ void BassEngine::render (juce::AudioBuffer<float>& buffer, int start, int num)
     // wobble LFO (free running, tempo-synced); runs even when silent so the groove stays locked
     {
         auto* lf = scratch.getWritePointer (4);
-        const double hz = params.lfoSync ? params.bpm / 60.0 / std::max (0.03125, divisionToBeats (params.lfoDiv)) : (double) params.lfoRate;
-        for (int i = 0; i < num; ++i)
+        const double hz = wobbleHz();
+        if (params.lfoAmt <= 0) skip (num);
+        else for (int i = 0; i < num; ++i)
         {
             const float ph = (float) lfoPhase;
             float v;
@@ -392,6 +411,8 @@ void BassEngine::render (juce::AudioBuffer<float>& buffer, int start, int num)
     }
     auto* l = buffer.getWritePointer (0, start);
     auto* r = buffer.getNumChannels() > 1 ? buffer.getWritePointer (1, start) : l;
+    auto* kl = kickOut != nullptr ? kickOut->getWritePointer (0, start) : l;
+    auto* kr = kickOut != nullptr ? kickOut->getWritePointer (1, start) : r;
     const float dcR = 1.0f - kTwoPi * 5.0f / (float) sr;    // 5 Hz DC blocker on the bass body (asymmetric drive, detuned saws)
     for (int i = 0; i < num; ++i)
     {
@@ -399,8 +420,8 @@ void BassEngine::render (juce::AudioBuffer<float>& buffer, int start, int num)
         const float xl = scratch.getSample (0, i), xr = scratch.getSample (1, i);
         dcYL = xl - dcXL + dcR * dcYL; dcXL = xl;
         dcYR = xr - dcXR + dcR * dcYR; dcXR = xr;
-        l[i] += dcYL * g + scratch.getSample (2, i) * kg;
-        r[i] += dcYR * g + scratch.getSample (3, i) * kg;
+        l[i] += dcYL * g; r[i] += dcYR * g;
+        kl[i] += scratch.getSample (2, i) * kg; kr[i] += scratch.getSample (3, i) * kg;
     }
 }
 

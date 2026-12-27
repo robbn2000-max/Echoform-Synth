@@ -103,6 +103,9 @@ public:
     void killAll() { allNotesOff(); for (auto& v : voices) v.kill(); }     // silent at once (after a fade by the caller)
     ModState mod;
     int activeVoiceCount() const;
+    bool isIdle() const { for (auto& v : voices) if (v.isActive()) return false; return true; }
+    void settle();                                         // while idle: levels jump instead of gliding into the next note
+    void restart() { seedCounter = 1; if (isIdle()) lastPitch = -1; }     // playback starts: same random phases, no glide from an old song position
 
     // Offline render of a single note (used by the sound matcher)
     static void renderNote (const SynthParams& p, int note, float velocity, int holdSamples,

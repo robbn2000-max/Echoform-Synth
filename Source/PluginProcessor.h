@@ -23,6 +23,7 @@ public:
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
+    void reset() override { flushRequest = true; }          // the host stops processing: nothing old may sound when it starts again
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     using AudioProcessor::processBlock;
@@ -34,7 +35,7 @@ public:
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 6.0; }
+    double getTailLengthSeconds() const override;           // follows release, delay and reverb (freeze, export, plug-in suspend)
 
     int getNumPrograms() override;
     int getCurrentProgram() override { return currentProgram; }
@@ -83,6 +84,9 @@ public:
     ef::SampleData::Ptr getKickSample() const { return kickSample; }
     float getDuckReduction() const { return duckDisplay.load(); }
     bool isSidechainConnected() const;
+    // optional outputs after the main one: a module with its own output leaves the main mix (dry, same level)
+    enum DirectOut { outSynth, outSampler, outBass, outKick, numDirectOuts };
+    bool isDirectOutActive (int which) const;
     void stopPreview() { previewPos.store (-1); }
     bool isPreviewing() const { return previewPos.load() >= 0; }
 
@@ -103,6 +107,7 @@ public:
     juce::String currentPresetName() const { return apvts.state.getProperty ("presetName").toString(); }
     void setCurrentPreset (const juce::String& id, const juce::String& name);
     static juce::File userPresetFolder();
+    static juce::ValueTree defaultState();                  // every parameter at its default, synth only (for the host presets)
 
     std::atomic<float> outputLevel { 0.0f };
     // last output samples for the monitor screen on the effects page (written by the audio thread, read by the UI;
@@ -125,12 +130,46 @@ public:
 private:
     void timerCallback() override;
     ef::ValueGetter getter() const;
+
+    // Parameter values as the audio thread sees them. Hosts hand over one value per block; continuous controls travel
+    // there across the block, so automation sounds the same at 32 and at 2048 samples. Nothing is computed while no
+    // control moves.
+    struct LiveParams
+    {
+        void init (juce::AudioProcessorValueTreeState&, const std::unordered_map<std::string, std::atomic<float>*>&);
+        bool begin (bool snap);                             // new block; true if any value changed
+        void advance (float where);                         // 0..1 inside the block
+        void finish() { advance (1.0f); movers.clear(); }
+        bool moving() const { return ! movers.empty(); }
+        float get (const char* id) const;
+    private:
+        struct Move { int index; float from, to; };
+        std::vector<std::atomic<float>*> source; std::vector<float> now, target; std::vector<char> smooth;
+        std::vector<juce::NormalisableRange<float>> range; std::vector<Move> movers;
+        // ids are string literals: their address finds the value without building a string
+        struct Slot { const char* key = nullptr; int index = 0; };
+        mutable std::array<Slot, 1024> slots {};
+        const std::unordered_map<std::string, std::atomic<float>*>* byName = nullptr;
+    };
+    LiveParams live;
+    ef::ValueGetter liveGetter;
+    ef::FxParams fxNow;
+    void applyLiveParams (double bpm);
+    void setFxMakeup (float gain);
+    static float makeupFor (float reverbMix) { return reverbMix > 0.001f ? 2.0f : 1.0f; }
+    // Older versions doubled the dry level as soon as the reverb was on, and all sounds were levelled that way. The
+    // factor now belongs to the loaded sound and no longer jumps when the reverb knob is moved.
+    std::atomic<float> fxMakeup { 2.0f };
+    std::atomic<bool> flushRequest { false }, snapRequest { true };
+    double lastBpm = 0, expectedPpq = -1.0e9; bool wasPlaying = false;
+    float directGain = 1;
+    ef::SampleData::Ptr engineSample[3];                    // what the engines play (export waits for its band-limited copies)
     std::map<juce::String, float> synthValues() const;
 
     std::unordered_map<std::string, std::atomic<float>*> raw;
     ef::BassEngine bass;
     ef::Ducker ducker;
-    juce::AudioBuffer<float> synthBuf, smpBuf, bassBuf, scBuf;
+    juce::AudioBuffer<float> synthBuf, smpBuf, bassBuf, kickBuf, scBuf;
     std::vector<float> gains;
     std::vector<int> triggers;
     int noteMap[17][128];
@@ -146,8 +185,13 @@ private:
     int swapDepth = 0;
     bool tablePending = false;
     juce::ReferenceCountedArray<ef::Wavetable> tableKeepAlive;
-    static ef::SampleData::Ptr makeSample (const juce::AudioBuffer<float>& audio, double sr, const juce::String& name, const juce::String& path);
-    static void writeSampleTree (juce::ValueTree& parent, const char* tag, const ef::SampleData* s);
+    static ef::SampleData::Ptr makeSample (const juce::AudioBuffer<float>& audio, double sr, const juce::String& name, const juce::String& path,
+                                           juce::MemoryBlock flac = {}, bool forPlaying = true);
+    static constexpr double maxEmbedSeconds = 121.0;        // everything the sampler can load travels with the project
+    static void writeSampleTree (juce::ValueTree& parent, const char* tag, ef::SampleData* s);
+    void writeWavetable (juce::ValueTree& parent);
+    ef::SampleData::Ptr tableAsSample; ef::Wavetable::Ptr tableAsSampleOf;
+    static void encodeFlac (ef::SampleData& s);
     ef::SampleData::Ptr readSampleTree (const juce::ValueTree& t);
     ef::SynthEngine synth;
     ef::SamplerEngine sampler;
@@ -178,7 +222,7 @@ private:
     juce::SpinLock previewLock;
     std::vector<float> previewBuf;
     double previewStep = 1.0, previewFrac = 0, previewRate = 44100.0;
-    struct UndoStep { std::vector<float> values; ef::Wavetable::Ptr table; juce::String presetId, presetName; };
+    struct UndoStep { std::vector<float> values; float makeup = 2; ef::Wavetable::Ptr table; juce::String presetId, presetName; };
     std::vector<UndoStep> undoStack;
     void useWavetable (ef::Wavetable::Ptr t);
     void resetPatch();

@@ -23,6 +23,8 @@ struct SampleData : public juce::ReferenceCountedObject
     static constexpr int maxMips = 8;                    // half-octave steps: up to four octaves
     std::vector<juce::AudioBuffer<float>> mips;
     std::atomic<bool> mipsReady { false };               // built in the background; until then the original is read
+    // compressed copy for projects and presets, made once: hosts ask for the state on every (auto-)save
+    juce::CriticalSection flacLock; juce::MemoryBlock flac;
     void buildMips (const std::function<bool()>& shouldStop = {});
     // the copy to read for a playback speed (samples of the original per output sample) and its position scale
     inline int mipFor (double inc) const
@@ -78,10 +80,14 @@ public:
     void render (juce::AudioBuffer<float>& buffer, int start, int num);
     void allNotesOff();
     void killAll() { allNotesOff(); for (auto& v : voices) v.kill(); }     // silent at once (after a fade by the caller)
+    bool isIdle() const { for (auto& v : voices) if (v.isActive()) return false; return true; }
+    void settle();
+    void restart() { seed = 7; }
     // positions (0..1) of active voices, for the UI
     void getPlayPositions (juce::Array<float>& out) const;
 
 private:
+    void targetGains (float& l, float& r) const;
     SamplerParams params;
     SampleData::Ptr sample;
     SamplerVoice voices[maxVoices];
