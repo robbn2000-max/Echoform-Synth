@@ -6,7 +6,7 @@ namespace st
 enum class Mode { major, minor };
 struct Key
 {
-    int root = -1; Mode mode = Mode::minor; float confidence = 0;                    // root -1: unknown
+    int root = -1; Mode mode = Mode::minor; float confidence = 0, lead = 0;          // lead: how far before the next key with other notes; root -1: unknown
     bool known() const { return root >= 0; }
     juce::String text() const;
     static Key fromText (const juce::String&);                                      // "Am", "C#min", "F major" ...
@@ -36,7 +36,7 @@ NameHints hintsFromName (const juce::String& fileName);                         
 
 std::vector<Hit> findHits (const std::vector<float>& mono, double sr, float sensitivity = 0.5f);
 Key findKey (const std::vector<float>& mono, double sr, float* cents = nullptr);
-Key keyFromChroma (const float* chroma12);
+Key keyFromChroma (const float* chroma12); double keyFit (const float* chroma12, const Key&);      // -1 to 1
 double findTempo (const std::vector<float>& mono, double sr, double* beats);         // for a recording cut to whole bars as well as for longer ones
 Analysis analyse (const Buffer&, double sr, const juce::String& name);
 } // namespace st

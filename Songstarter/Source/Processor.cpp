@@ -45,7 +45,8 @@ void Processor::processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer& mid
         const bool rest = fresh || restFor > 0.05 * rate; gliding = ! rest; aim (c.bpm, lastBpm, rest); lastBpm = c.bpm; update(); if (renderer.busy()) renderer.wait (60000);
     }
     else { lastBpm = 0; gliding = false; }
-    wasRunning = c.running; nextPpq = c.ppq + total / rate * c.bpm / 60.0;
+    if (c.running && ! wasRunning && ! isNonRealtime()) { for (auto& x : chords) x = 0; for (auto& x : engine.chroma) x = 0; chordCount = 0; forgetHeard = true; if (const int first = lastChord.exchange (-1); first >= 0) hostChord (first / 4096, first % 4096); }      // what is heard from here on decides
+    hostRuns = c.running; wasRunning = c.running; nextPpq = c.ppq + total / rate * c.bpm / 60.0;
     if (auto* in = getBus (true, 0); in != nullptr && in->isEnabled()) { auto e = getBusBuffer (b, true, 0); if (e.getNumChannels() > 0) listen (e.getReadPointer (0), e.getReadPointer (e.getNumChannels() > 1 ? 1 : 0), total); }
     for (int s = 0; s < kSlots; ++s) live[s] = params.live (s);
     const int block = scratch.getNumSamples(); juce::MidiBuffer part; const float top = gainOf (params.master->load()); const bool lim = params.limiter->load() > 0.5f; const float back = std::exp (-1.0f / (float) (0.12 * rate));
@@ -61,23 +62,37 @@ void Processor::processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer& mid
 }
 
 // ---------------------------------------------------------------------------------------------------------------- key of the song
-void Processor::hostChord (int root, int mask) { juce::ignoreUnused (root); for (int i = 0; i < 12; ++i) { const float v = chords[i].load() * 0.9995f + ((mask >> i) & 1 ? 0.01f : 0.0f); chords[i].store (v); } }
+void Processor::hostChord (int root, int mask)
+{
+    // a host may tell a chord all along or only once, when it comes: both count
+    const int id = root * 4096 + mask; const bool fresh = lastChord.exchange (id) != id; if (fresh) chordCount.fetch_add (1); const float v = fresh ? 1.0f : 0.002f; for (int i = 0; i < 12; ++i) if ((mask >> i) & 1) chords[i].store (chords[i].load() + v);
+}
 void Processor::listen (const float* l, const float* r, int n)
 {
     if (ear.empty()) return; const double step = 11025.0 / rate; const float k = 1 - std::exp (-2 * 3.14159f * 2600.0f / (float) rate);
     for (int i = 0; i < n; ++i) { earLow += k * (0.5f * (l[i] + r[i]) - earLow); earPhase += step; if (earPhase >= 1) { earPhase -= 1; ear[(size_t) earPos] = earLow; if (++earPos >= (int) ear.size()) { earPos = (int) ear.size() / 2; if (! earReady.load()) { std::copy (ear.begin(), ear.end(), earCopy.begin()); earReady = true; } std::copy (ear.begin() + earPos, ear.end(), ear.begin()); } } }
 }
-Key Processor::heardKey() const
+// The key that was heard. It is decided while the song stands still, from what was played last; only the very first time while it runs,
+// once it is clear. In an export it never changes, so that two exports are the same.
+Key Processor::heardKey() const { Key k; const int v = found.load(); if (v >= 0) { k.root = v % 12; k.mode = v >= 12 ? Mode::minor : Mode::major; k.confidence = 1; } return k; }
+void Processor::reconsiderKey()
 {
-    float c[12], sum = 0; for (int i = 0; i < 12; ++i) { c[i] = chords[i].load(); sum += c[i]; } if (sum > 0.5f) return keyFromChroma (c);
-    { const juce::ScopedLock l (model); if (heardNow.known()) return heardNow; }
-    int notes = 0; for (int i = 0; i < 12; ++i) { c[i] = (float) engine.chroma[i].load(); notes += (int) c[i]; } return notes >= 12 ? keyFromChroma (c) : Key();
+    if (isNonRealtime()) return; if (forgetHeard.exchange (false)) { const juce::ScopedLock l (model); heardNow = {}; } float c[12], sum = 0; int by = 1; bool some = false, enough = false; Key k; for (int i = 0; i < 12; ++i) { c[i] = chords[i].load(); sum += c[i]; }
+    if (chordCount.load() >= 3 && sum > 0) { k = keyFromChroma (c); some = true; enough = chordCount.load() >= 4; }
+    else
+    {
+        { const juce::ScopedLock l (model); k = heardNow; } by = 2; some = k.known(); enough = k.confidence > 0.3f;
+        if (! some) { int n = 0; for (int i = 0; i < 12; ++i) { const int v = engine.chroma[i].load(); c[i] = (float) v; n += v; } k = keyFromChroma (c); by = 3; some = n >= 9; enough = n >= 16; }
+    }
+    const auto now = heardKey(), was = now.known() ? now : fixedKey(); if (! k.known() || ! some) return; if (hostRuns.load() && (now.known() || ! enough)) return;
+    if (by != 2 && (k.lead < 0.04f || (was.known() && semitonesBetween (was, k) != 0 && keyFit (c, k) - keyFit (c, was) < 0.06))) return;      // too close to call: stay
+    foundBy = by; found = k.root + (k.mode == Mode::minor ? 12 : 0);
 }
-juce::String Processor::keySourceText() const { float sum = 0; for (auto& c : chords) sum += c.load(); if (sum > 0.5f) return "Akkordspur"; { const juce::ScopedLock l (model); if (heardNow.known()) return T ("Mithören"); } return heardKey().known() ? "MIDI" : T ("noch nichts gehört"); }
-void Processor::forgetKey() { for (auto& c : chords) c = 0; for (auto& c : engine.chroma) c = 0; const juce::ScopedLock l (model); heardNow = {}; }
-Key Processor::songKey() const
+juce::String Processor::keySourceText() const { if (found.load() < 0) return T ("noch nichts gehört"); const int by = foundBy.load(); return by == 1 ? juce::String ("Akkordspur") : by == 2 ? T ("Mithören") : juce::String ("MIDI"); }
+void Processor::forgetKey() { for (auto& c : chords) c = 0; for (auto& c : engine.chroma) c = 0; chordCount = 0; lastChord = -1; found = -1; const juce::ScopedLock l (model); heardNow = {}; }
+Key Processor::songKey() const { if (params.keyAuto->load() > 0.5f) if (const auto k = heardKey(); k.known()) return k; return fixedKey(); }
+Key Processor::fixedKey() const
 {
-    if (params.keyAuto->load() > 0.5f) if (const auto k = heardKey(); k.known()) return k;
     const int r = juce::roundToInt (params.keyRoot->load()); Key k; if (r > 0) { k.root = r - 1; k.mode = params.keyMode->load() > 0.5f ? Mode::minor : Mode::major; k.confidence = 1; return k; }
     const juce::ScopedLock l (model); if (meta.key.known()) return meta.key; for (auto& s : info) if (s.source != nullptr && ! isDrum (s.role) && s.source->info.key.known()) return s.source->info.key; return {};
 }
@@ -103,6 +118,7 @@ void Processor::update()
     const juce::ScopedLock l (model);
     for (int s = 0; s < kSlots; ++s)
     {
+        engine.mute[s] = info[s].source != nullptr && (isDrum (info[s].role) || juce::roundToInt (params.get (s, pPlay)) != (int) Play::keys);
         if (info[s].source == nullptr || (gliding.load() && params.get (s, pOn) < 0.5f)) continue; auto q = specFor (s); if (info[s].pattern.on && ! info[s].source->info.isLoop) { q.quantise = q.swing = 0; } const auto k = q.key(); if (wanted[s].exchange (k) != k && info[s].pattern.on) publish (s);
         if (! engine.slots[s].has (0, k)) renderer.request (s, 0, q);
         if (info[s].pattern.on) { juce::uint64 asked = 0; for (auto& t : info[s].pattern.steps) if (const int k2 = t.semis; k2 != 0 && std::abs (k2) <= 24 && ((asked >> (k2 + 24)) & 1) == 0) { asked |= (juce::uint64) 1 << (k2 + 24); if (! engine.slots[s].has (k2, k)) renderer.request (s, k2, q); } }      // every key of the rhythm is ready before it is due
@@ -114,7 +130,7 @@ bool Processor::settle (int ms) { madeFor = bpm.load(); update(); return rendere
 void Processor::timerCallback()
 {
     if (! isNonRealtime()) { const double b = bpm.load(), before = stableBpm; if (b != stableBpm) { stableBpm = b; stableFor = 0; } else ++stableFor; if (stableFor >= 3 || ! renderer.busy()) aim (b, before, stableFor >= 3); update(); }      // what is being made while the tempo glides is finished first
-    renderer.collect();
+    reconsiderKey(); renderer.collect();
     if (earReady.load() && jobs.getNumJobs() == 0) { juce::WeakReference<Processor> me (this); jobs.addJob ([this] { const auto k = findKey (earCopy, 11025.0); { const juce::ScopedLock l (model); if (k.confidence > 0.15f) heardNow = k; } earReady = false; }); }
 }
 
@@ -269,7 +285,7 @@ void Processor::writeState (juce::OutputStream& out, const PresetMeta& head, int
         const int at = store (i.source->clip); o->setProperty ("audio", at); o->setProperty ("gain", scales[ids[(size_t) at]]); if (! i.source->tuned.empty()) { juce::Array<juce::var> t; for (auto& q : i.source->tuned) { const int k = store (q.second->clip); t.add (q.first); t.add (k); t.add (scales[ids[(size_t) k]]); } o->setProperty ("tuned", t); }
         if (! i.source->shots.empty()) { juce::Array<juce::var> t; for (auto& q : i.source->shots) { const int k = store (q->clip); t.add (k); t.add (scales[ids[(size_t) k]]); t.add (q->origin); } o->setProperty ("shots", t); } slots.add (v);
     }
-    if (only < 0) packed = keep; auto* body = new juce::DynamicObject(); juce::var bv (body); body->setProperty ("slots", slots); body->setProperty ("audio", (int) keep.size()); auto* g = new juce::DynamicObject(); for (auto* id : { "master", "keyroot", "keymode", "keyauto", "transpose", "limiter" }) g->setProperty (id, params.state.getRawParameterValue (id)->load()); body->setProperty ("song", juce::var (g)); body->setProperty ("width", uiWidth.load()); body->setProperty ("crt", tube.load());
+    if (only < 0) packed = keep; auto* body = new juce::DynamicObject(); juce::var bv (body); body->setProperty ("slots", slots); body->setProperty ("audio", (int) keep.size()); auto* g = new juce::DynamicObject(); for (auto* id : { "master", "keyroot", "keymode", "keyauto", "transpose", "limiter" }) g->setProperty (id, params.state.getRawParameterValue (id)->load()); body->setProperty ("song", juce::var (g)); if (only < 0) { body->setProperty ("heardKey", found.load()); body->setProperty ("heardBy", foundBy.load()); } body->setProperty ("width", uiWidth.load()); body->setProperty ("crt", tube.load());
     auto m = head; m.slots = slots.size(); const auto a = juce::JSON::toString (m.toVar(), true), b = juce::JSON::toString (bv, true); out.writeInt (kMagic); out.writeInt (1); out.writeInt ((int) a.getNumBytesAsUTF8()); out.write (a.toRawUTF8(), a.getNumBytesAsUTF8()); out.writeInt ((int) b.getNumBytesAsUTF8()); out.write (b.toRawUTF8(), b.getNumBytesAsUTF8());
     for (auto& q : keep) { out.writeInt ((int) q.flac.getSize()); out.write (q.flac.getData(), q.flac.getSize()); }
 }
@@ -296,6 +312,7 @@ bool Processor::readState (juce::InputStream& in, juce::String& e, int into)
     if (into >= 0) { if (params.get (into, pDuckBy) >= 3) params.set (into, pDuckBy, 1); update(); sendChangeMessage(); return true; }
     for (int s = 0; s < kSlots; ++s) if (! seen[s]) params.resetSlot (s);
     meta = PresetMeta::fromVar (head); if (getPlayHead() == nullptr && meta.bpm > 0) bpm = meta.bpm; madeFor = bpm.load(); if (const int w = body["width"]; w > 300) uiWidth = w; if (body.hasProperty ("crt")) tube = (bool) body["crt"];
+    found = body.hasProperty ("heardKey") ? juce::jlimit (-1, 23, (int) body["heardKey"]) : -1; foundBy = (int) body["heardBy"];
     if (auto* g = body["song"].getDynamicObject()) for (auto& q : g->getProperties()) if (auto* p = params.state.getParameter (q.name.toString())) p->setValueNotifyingHost (p->convertTo0to1 ((float) q.value));
     update(); sendChangeMessage(); return true;
 }
@@ -335,8 +352,8 @@ bool Processor::savePreset (const juce::File& f, PresetMeta m) { if (m.bpm <= 0)
 bool Processor::loadPreset (const juce::File& f, juce::String& e)
 {
     juce::FileInputStream i (f); if (! i.openedOk()) { e = T ("Das Preset fehlt: ") + f.getFileName(); return false; }
-    const float keep[] { params.keyRoot->load(), params.keyMode->load(), params.keyAuto->load(), params.master->load() }; juce::BufferedInputStream b (i, 1 << 16); if (! readState (b, e)) return false; meta.file = f;      // tempo, key and volume belong to the song, not to the preset
-    int k = 0; for (auto* id : { "keyroot", "keymode", "keyauto", "master" }) { auto* p = params.state.getParameter (id); p->setValueNotifyingHost (p->convertTo0to1 (keep[k++])); } update(); return true;
+    const float keep[] { params.keyRoot->load(), params.keyMode->load(), params.keyAuto->load(), params.master->load() }; const int heardWas = found.load(), byWas = foundBy.load(); juce::BufferedInputStream b (i, 1 << 16); if (! readState (b, e)) return false; meta.file = f;      // tempo, key and volume belong to the song, not to the preset
+    int k = 0; for (auto* id : { "keyroot", "keymode", "keyauto", "master" }) { auto* p = params.state.getParameter (id); p->setValueNotifyingHost (p->convertTo0to1 (keep[k++])); } found = heardWas; foundBy = byWas; update(); return true;
 }
 bool Processor::readMeta (const juce::File& f, PresetMeta& m) { juce::FileInputStream i (f); if (! i.openedOk() || i.readInt() != kMagic || i.readInt() != 1) return false; const auto v = juce::JSON::parse (readText (i, 1 << 20)); if (! v.isObject()) return false; m = PresetMeta::fromVar (v); m.file = f; return true; }
 

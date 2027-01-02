@@ -71,7 +71,7 @@ public:
     bool previewing() const { return preview; }
     std::atomic<int> auditionStart { 0 }; std::atomic<float> auditionLevel { 0.8f };   // 1 start, -1 stop
     std::atomic<double> songBeat { 0 }; std::atomic<bool> running { false };
-    std::atomic<int> chroma[12] {};                                     // what the keys play, for finding the key of the song
+    std::atomic<int> chroma[12] {}; std::atomic<bool> mute[kSlots] {};                                    // what the keys play, for finding the key of the song
 private:
     double sr = 48000; int maxBlock = 512; Buffer work; std::vector<Slot::Trigger> duckers; std::atomic<bool> preview { false }; std::atomic<double> previewAt { -1 }; double ppq = 0; bool auditioning = false, auditionNew = false;
 };

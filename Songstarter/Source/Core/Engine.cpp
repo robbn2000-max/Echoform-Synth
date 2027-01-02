@@ -219,7 +219,7 @@ void Engine::process (float* const* main, float* const (*single)[2], int n, cons
         const auto msg = m.getMessage(); const int ch = msg.getChannel() - 1; if (ch < 0) continue; const int at = juce::jlimit (0, n - 1, m.samplePosition);
         if (msg.isNoteOnOrOff())
         {
-            const int note = msg.getNoteNumber(); const bool on = msg.isNoteOn(); const float v = msg.getFloatVelocity(); if (on) chroma[note % 12].fetch_add (1);
+            const int note = msg.getNoteNumber(); const bool on = msg.isNoteOn(); const float v = msg.getFloatVelocity(); if (on && note > kSlots && ! mute[ch].load()) chroma[note % 12].fetch_add (1);      // a key that only starts a loop or a drum says nothing about the music
             auto send = [&] (int s, int key) { if (on) slots[s].noteOn (key, v, at); else slots[s].noteOff (key, at); };
             if (note == 0) for (int s = 0; s < kSlots; ++s) send (s, 60); else if (note <= kSlots) send (note - 1, 60); else send (ch, note);      // lowest key: everything; the next sixteen: one slot each
         }

@@ -195,6 +195,20 @@ std::vector<Note> Transcriber::transcribe (const Buffer& b, double sr, const Opt
         { bool other = false; for (auto& q : r) other = other || std::abs (q.start - h.time) < 0.07; if (! other) { auto c = r[i]; c.start = h.time; r[i].end = h.time; r.push_back (c); } break; }
         std::sort (r.begin(), r.end(), [] (const Note& p, const Note& q) { return p.start < q.start; }); for (size_t i = 0; i + 1 < r.size(); ++i) r[i].end = std::min (r[i].end, r[i + 1].start);
     }
+    // The wobble of a held tone (two close voices beating, a tremolo) looks like new strokes. A real one makes this very note louder, at
+    // once: the same pitch again without that is still the same note.
+    {
+        auto loud = [&] (int pitch, double t) { double top2 = 0; for (int h = 1; h <= 3; ++h) { const double f = 440 * std::exp2 ((pitch - 69) / 12.0) * h, w = 6.283185307179586 * f / sr; const int len2 = (int) (sr * juce::jlimit (0.03, 0.06, 3 / f)), a = (int) (t * sr) - len2 / 2; if (a < 0 || a + len2 > (int) in.size()) continue; double re = 0, im = 0; for (int i = 0; i < len2; ++i) { const double g = 0.5 - 0.5 * std::cos (6.283185307179586 * i / len2), s = g * in[(size_t) (a + i)]; re += s * std::cos (w * i); im += s * std::sin (w * i); } top2 += (re * re + im * im) / ((double) len2 * len2); } return 10 * std::log10 (top2 + 1e-12); };
+        std::vector<Note> held; for (auto& q : r)
+        {
+            Note* l = nullptr; for (auto& p : held) if (p.pitch == q.pitch && q.start - p.end < 0.08 && q.start > p.start) l = &p;
+            if (l != nullptr) { double low = 1e9, high = -1e9; for (double t = -0.07; t < -0.015; t += 0.01) low = std::min (low, loud (q.pitch, q.start + t)); for (double t = 0.02; t < 0.1; t += 0.01) high = std::max (high, loud (q.pitch, q.start + t)); bool same = high - low < 4.5;
+                if (! same && o.mono && high - low < 9) { double before = -1e9; for (double t = 0.07; t < 0.4 && q.start - t > l->start + 0.02; t += 0.01) before = std::max (before, loud (q.pitch, q.start - t)); same = high < before + 1.0; }      // it only comes back to where it was
+                if (same) { l->end = std::max (l->end, q.end); l->velocity = std::max (l->velocity, q.velocity); continue; } }
+            held.push_back (q);
+        }
+        r = std::move (held);
+    }
     // the network says how sure it is, not how loud the note was: take the level from the recording
     std::vector<Note> out; std::vector<float> lv; float top = 1e-6f;
     for (auto& q : r)

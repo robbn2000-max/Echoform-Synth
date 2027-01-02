@@ -18,7 +18,7 @@ struct PresetMeta                                                        // what
     juce::var toVar() const; static PresetMeta fromVar (const juce::var&);
 };
 
-class Processor : public juce::AudioProcessor, public juce::ChangeBroadcaster, private juce::Timer
+class Processor : public juce::AudioProcessor, public juce::VST3ClientExtensions, public juce::ChangeBroadcaster, private juce::Timer
 {
 public:
     Processor(); ~Processor() override;
@@ -77,9 +77,11 @@ public:
     juce::AudioProcessorEditor* createEditor() override; bool hasEditor() const override { return true; } const juce::String getName() const override { return "Songstarter"; } bool acceptsMidi() const override { return true; } bool producesMidi() const override { return false; } double getTailLengthSeconds() const override { return 4.0; }
     int getNumPrograms() override { return 1; } int getCurrentProgram() override { return 0; } void setCurrentProgram (int) override {} const juce::String getProgramName (int) override { return {}; } void changeProgramName (int, const juce::String&) override {}
     void getStateInformation (juce::MemoryBlock&) override; void setStateInformation (const void*, int) override;
+    juce::VST3ClientExtensions* getVST3ClientExtensions() override { return this; } bool getPluginHasMainInput() const override { return false; }      // the input is for listening only: a side chain
     void hostChord (int root, int mask);                                 // the chord track, where the host tells it
     std::atomic<float> level { 0 }; std::atomic<int> uiWidth { 1240 }; std::atomic<bool> tube { false };
 private:
+    std::atomic<int> found { -1 }, foundBy { 0 }, chordCount { 0 }, lastChord { -1 }; std::atomic<bool> hostRuns { false }, forgetHeard { false }; void reconsiderKey(); Key fixedKey() const;
     static BusesProperties buses(); void timerCallback() override; RenderSpec specFor (int slot) const; void publish (int slot); void listen (const float* l, const float* r, int n);
     mutable juce::CriticalSection model, textLock; SlotInfo info[kSlots]; juce::String jobLabel; std::atomic<bool> jobCancel { false }; juce::ThreadPool jobs { 1 };
     std::atomic<double> bpm { 120 }; double rate = 48000, stableBpm = 0; int stableFor = 0; std::atomic<double> madeFor { 120 }; double lastBpm = 0, nextPpq = 0; int restFor = 0; bool wasRunning = false; std::atomic<bool> gliding { false }; void aim (double now, double before, bool exact); std::atomic<juce::uint64> wanted[kSlots] {}; std::atomic<int> extra[kSlots][2] {}, pending[kSlots] {};

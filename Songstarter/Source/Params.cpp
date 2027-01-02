@@ -80,7 +80,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout Params::layout()
     main->addChild (std::make_unique<juce::AudioParameterFloat> (id ("master"), T ("Lautstärke"), juce::NormalisableRange<float> (-48, 12, 0.1f), 0.0f, juce::AudioParameterFloatAttributes().withLabel ("dB")));
     main->addChild (std::make_unique<juce::AudioParameterChoice> (id ("keyroot"), "Tonart", juce::StringArray { "Original", "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, 0));
     main->addChild (std::make_unique<juce::AudioParameterChoice> (id ("keymode"), "Tongeschlecht", juce::StringArray { "Dur", "Moll" }, 1));
-    main->addChild (std::make_unique<juce::AudioParameterBool> (id ("keyauto"), "Tonart automatisch", false));
+    main->addChild (std::make_unique<juce::AudioParameterBool> (id ("keyauto"), "Tonart automatisch", true));
     main->addChild (std::make_unique<juce::AudioParameterInt> (id ("transpose"), "Transponieren", -12, 12, 0));
     main->addChild (std::make_unique<juce::AudioParameterBool> (id ("limiter"), "Limiter", true));
     l.add (std::move (main));

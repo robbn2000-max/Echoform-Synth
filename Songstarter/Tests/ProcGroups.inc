@@ -53,6 +53,35 @@ static void testDuck()
 }
 static bool same (const Pattern& a, const Pattern& b) { if (a.on != b.on || a.beats != b.beats || a.steps.size() != b.steps.size()) return false; for (size_t i = 0; i < a.steps.size(); ++i) if (std::abs (a.steps[i].beat - b.steps[i].beat) > 1e-5 || a.steps[i].slice != b.steps[i].slice || std::abs (a.steps[i].velocity - b.steps[i].velocity) > 1e-3f) return false; return true; }
 // a tempo that glides in an export: 110 to 104 over four beats, a new value in every block
+static void chordsOn (Rig& r, const std::vector<std::vector<int>>& chords, int channel) { const int bar = (int) std::lround (4 * 60 / r.h.bpm * 48000); for (auto& c : chords) { juce::MidiBuffer m; for (int n : c) { m.addEvent (juce::MidiMessage::noteOn (channel, n, 0.8f), 10); m.addEvent (juce::MidiMessage::noteOff (channel, n), bar - 100); } r.run (bar, m); } }
+static void testHeldNotes()
+{
+    for (const bool held : { true, false })
+    {
+        // four bass notes: held, with two voices that beat; or the same ones played in eighths
+        const double sr = 44100, step = held ? 2.4 : 0.3; Buffer b (1, (int) (9.6 * sr)); b.clear(); static const int keys[] { 36, 36, 39, 34 }; const int count = held ? 4 : 32;
+        for (int i = 0; i < count; ++i) { const double f = 440 * std::exp2 ((keys[held ? i : i / 8] - 69) / 12.0), len = step - 0.02 - (held ? 0.08 : 0); const int a = (int) (i * step * sr), n = (int) (len * sr); for (int k = 0; k < n; ++k) { const double t = k / sr; double v = 0; for (int h = 1; h <= 6; ++h) v += (std::sin (2 * M_PI * f * h * t) + (held ? 0.25 * std::sin (2 * M_PI * f * h * 1.004 * t + h) : 0)) / h; b.addSample (0, a + k, (float) (0.15 * v * std::min (1.0, t / 0.004) * std::exp (-t * (held ? 0.3 : 5)) * std::min (1.0, (len - t) / 0.02) * (held ? 1 + 0.12 * std::sin (2 * M_PI * 5 * t) : 1))); } }
+        auto s = makeSource (new Clip (std::move (b), sr), held ? "held 100 bass loop Cmin" : "eighths 100 bass loop Cmin"); int right = 0; const auto& n = s->notes(); for (auto& q : n) right += q.pitch == 36 || q.pitch == 39 || q.pitch == 34; check (held ? right >= 4 && right <= 6 : right >= 30 && right <= 33, juce::String (held ? "gehaltene Töne bleiben ganz: " : "echte Achtel bleiben einzeln: ") + juce::String (right) + " statt " + juce::String (count));
+    }
+}
+static void testHeardKey()
+{
+    const std::vector<std::vector<int>> dm { { 62, 65, 69 }, { 67, 70, 74 }, { 70, 74, 77 }, { 69, 72, 76 } };
+    auto tick = [] (Rig& r) { r.p.setNonRealtime (false); juce::MessageManager::getInstance()->runDispatchLoopUntil (150); };
+    Rig r (100); r.add (0, kLoop + "Bass.wav"); check (r.p.params.keyAuto->load() > 0.5f, "Automatik ist ab Werk an"); const int before = r.p.transposeFor (0); r.p.setNonRealtime (false); r.h.on = false; r.run (512, {}); r.h.on = true; r.h.ppq = 0;
+    for (int i = 0; i < 3; ++i) { chordsOn (r, { dm[(size_t) i] }, 16); tick (r); } check (! r.p.heardKey().known() && r.p.transposeFor (0) == before, "nach drei Akkorden noch keine voreilige Tonart: " + r.p.heardKey().text());
+    chordsOn (r, { dm[3] }, 16); tick (r); r.h.on = false; r.run (512, {}); tick (r); const auto k = r.p.heardKey(); check (k.root == 2 && k.mode == Mode::minor, "D Moll aus Dm, Gm, B, Am: " + k.text() + ", " + r.p.keySourceText());
+    // another song while it runs: nothing moves until it stops
+    std::vector<std::vector<int>> up; for (auto c : dm) { for (auto& n : c) n += 3; up.push_back (c); } r.h.on = true; r.h.ppq = 0; const int t0 = r.p.transposeFor (0); for (auto& c : up) { chordsOn (r, { c }, 16); tick (r); check (r.p.transposeFor (0) == t0, "läuft, bleibt"); } r.h.on = false; r.run (512, {}); tick (r); check (r.p.heardKey().root == 5, "beim Anhalten: F Moll, ist " + r.p.heardKey().text());
+    // the keys that start loops are no music
+    r.h.on = true; r.h.ppq = 0; for (int i = 0; i < 12; ++i) chordsOn (r, { { 60 } }, 1); chordsOn (r, { { 0 }, { 1, 2, 3 }, { 4, 5, 6, 7 }, { 8, 9, 10, 11 } }, 1); r.h.on = false; r.run (512, {}); tick (r); check (r.p.heardKey().root == 5, "Auslöser zählen nicht: " + r.p.heardKey().text());
+    // an export keeps the key, whatever is played in it
+    r.p.setNonRealtime (true); r.h.on = true; r.h.ppq = 0; chordsOn (r, dm, 16); juce::MessageManager::getInstance()->runDispatchLoopUntil (150); check (r.p.heardKey().root == 5, "im Export fest: " + r.p.heardKey().text()); r.h.on = false; r.run (512, {});
+    juce::MemoryBlock m; r.p.getStateInformation (m); Rig q (100); q.p.setStateInformation (m.getData(), (int) m.getSize()); check (q.p.heardKey().root == 5 && q.p.transposeFor (0) == r.p.transposeFor (0), "Tonart gespeichert");
+    // the chord track, told once per chord
+    Rig h (100, 512, false); h.add (0, kLoop + "Bass.wav"); h.p.setNonRealtime (false); h.run (512, {}); h.h.on = true; for (int root : { 2, 7, 10, 9 }) { h.p.hostChord (root, root == 10 ? (1 << 10 | 1 << 2 | 1 << 5) : (1 << root | 1 << ((root + 3) % 12) | 1 << ((root + 7) % 12))); h.run (48000, {}); } tick (h); check (h.p.heardKey().root == 2 && h.p.keySourceText() == "Akkordspur", "Akkordspur: " + h.p.heardKey().text() + ", " + h.p.keySourceText());
+    check (! h.p.getPluginHasMainInput(), "Eingang ist ein Side-Chain");
+}
 static void testSeam()
 {
     for (auto* f : { "Strings", "Keys", "Bass", "Lead" }) for (const double bpm : { 83.0, 97.0, 110.0 })
@@ -92,4 +121,4 @@ static void testDrumTools()
     juce::SharedResourcePointer<ef::PresetLibrary> lib; const ef::PresetInfo* kick = nullptr; for (auto& p : lib->all()) if (p.category == "Kick") { kick = &p; break; } auto s = r.p.cellSound (*kick); check (s != nullptr && ! s->info.isLoop, "Kick aus CELL"); const int l = r.p.addLayer (0, Lane::kick, s, "Layer"); check (l > 0 && r.p.slot (l).pattern.steps.size() == r.p.slot (0).pattern.steps.size(), "Kick-Layer folgt jedem Kick");
     const auto m = r.p.midi (0); check (m.getNumTracks() == 1 && m.getTrack (0)->getNumEvents() > 8, "MIDI der Kicks");
 }
-static std::vector<std::pair<juce::String, std::function<void()>>> procGroups() { return { { "follow", testFollow }, { "tempokey", testTempoKey }, { "seam", testSeam }, { "ramp", testRamp }, { "midikeys", testMidiKeys }, { "sequencer", testSequencer }, { "duck", testDuck }, { "state", testState }, { "drumtools", testDrumTools } }; }
+static std::vector<std::pair<juce::String, std::function<void()>>> procGroups() { return { { "follow", testFollow }, { "tempokey", testTempoKey }, { "held", testHeldNotes }, { "heardkey", testHeardKey }, { "seam", testSeam }, { "ramp", testRamp }, { "midikeys", testMidiKeys }, { "sequencer", testSequencer }, { "duck", testDuck }, { "state", testState }, { "drumtools", testDrumTools } }; }

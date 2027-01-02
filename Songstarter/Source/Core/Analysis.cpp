@@ -120,17 +120,18 @@ std::vector<Hit> findHits (const std::vector<float>& x, double sr, float sensiti
 }
 
 // ---------------------------------------------------------------------------------------------------------------- key
-Key keyFromChroma (const float* c)
+double keyFit (const float* c, const Key& k)
 {
     static const double maj[12] { 0.748, 0.060, 0.488, 0.082, 0.670, 0.460, 0.096, 0.715, 0.104, 0.366, 0.057, 0.400 }, mnr[12] { 0.712, 0.084, 0.474, 0.618, 0.049, 0.460, 0.105, 0.747, 0.404, 0.067, 0.133, 0.330 };   // Temperley, after Kostka and Payne
-    Key k; double best = -2, second = -2, mean = 0; for (int i = 0; i < 12; ++i) mean += c[i] / 12.0; if (mean <= 0) return k;
-    for (int m = 0; m < 2; ++m) for (int r = 0; r < 12; ++r)
-    {
-        const auto* p = m == 0 ? maj : mnr; double pm = 0; for (int i = 0; i < 12; ++i) pm += p[i] / 12.0; double a = 0, b = 0, d = 0;
-        for (int i = 0; i < 12; ++i) { const double u = c[(i + r) % 12] - mean, v = p[i] - pm; a += u * v; b += u * u; d += v * v; } const double q = a / std::sqrt (b * d + 1e-18);
-        if (q > best) { second = best; best = q; k.root = r; k.mode = m == 0 ? Mode::major : Mode::minor; } else second = std::max (second, q);
-    }
-    k.confidence = (float) juce::jlimit (0.0, 1.0, (best - second) * 5.0 + std::max (0.0, best - 0.5)); return k;
+    double mean = 0, pm = 0, a = 0, b = 0, d = 0; const auto* p = k.mode == Mode::major ? maj : mnr; for (int i = 0; i < 12; ++i) { mean += c[i] / 12.0; pm += p[i] / 12.0; }
+    for (int i = 0; i < 12; ++i) { const double u = c[(i + k.root) % 12] - mean, v = p[i] - pm; a += u * v; b += u * u; d += v * v; } return a / std::sqrt (b * d + 1e-18);
+}
+Key keyFromChroma (const float* c)
+{
+    Key k; double best = -2, second = -2, other = -2, mean = 0; for (int i = 0; i < 12; ++i) mean += c[i] / 12.0; if (mean <= 0) return k;
+    for (int m = 0; m < 2; ++m) for (int r = 0; r < 12; ++r) { Key t; t.root = r; t.mode = m == 0 ? Mode::major : Mode::minor; const double q = keyFit (c, t); if (q > best) { second = best; best = q; k = t; } else second = std::max (second, q); }
+    for (int m = 0; m < 2; ++m) for (int r = 0; r < 12; ++r) { Key t; t.root = r; t.mode = m == 0 ? Mode::major : Mode::minor; if (semitonesBetween (k, t) != 0) other = std::max (other, keyFit (c, t)); }
+    k.confidence = (float) juce::jlimit (0.0, 1.0, (best - second) * 5.0 + std::max (0.0, best - 0.5)); k.lead = (float) (best - other); return k;
 }
 
 Key findKey (const std::vector<float>& x, double sr, float* centsOut)
