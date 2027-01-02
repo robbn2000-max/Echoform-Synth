@@ -8,7 +8,7 @@ class StepGrid : public juce::Component, public juce::SettableTooltipClient, pri
 {
 public:
     explicit StepGrid (Ctx& c) : ctx (c), proc (c.proc) { setTooltip (T ("Klick setzt oder löscht einen Schlag, Ziehen ändert die Stärke, Rechtsklick öffnet Rolls, Zufall, Tonhöhe und mehr.")); startTimerHz (30); }
-    int brush = 0, page = 0;
+    int brush = 0, page = 0; juce::Rectangle<float> cellArea() const { return area; }
     void paint (juce::Graphics& g) override
     {
         const auto& s = proc.slot (ctx.selected); const auto glass = Theme::crt (g, *this, getLocalBounds().toFloat()); area = glass.reduced (8, 6); if (! s.used()) return; const auto& p = s.pattern; const auto c = roleColour (s.role).brighter (0.3f);
