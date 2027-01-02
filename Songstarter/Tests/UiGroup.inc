@@ -8,6 +8,21 @@ static void drag (juce::Component& c, juce::Point<float> a, juce::Point<float> b
 static void paintAll (Editor& e) { e.createComponentSnapshot (e.getLocalBounds(), true, 0.5f); }
 static bool waitFor (const std::function<bool()>& f) { for (int i = 0; i < 400 && ! f(); ++i) pump (50); return f(); }
 
+static double meanPitch (const Buffer& b, double sr) { auto m = ef::prepareMono (b, sr, 3); return ef::analyseSound (m, sr).f0; }
+static void testClone()
+{
+    Rig r (100); auto& p = r.p; r.add (0, kLoop + "Kick.wav"); r.add (1, kLoop + "Bass.wav"); r.add (2, kLoop + "Strings.wav"); juce::String e; check (! p.cloner.start (2, 0, e, {}) && e.isNotEmpty(), "Flächen werden abgelehnt"); check (Cloner::whyNot (p.slot (2).source.get()).isNotEmpty(), "Grund");
+    for (int s : { 0, 1 })
+    {
+        if (s == 1 && p.slot (s).role != Role::bass) p.setRole (s, Role::bass); const auto before = p.slot (s).source; bool done = false; int score = 0; juce::String err; check (p.cloner.start (s, 0, e, [&] (juce::String x, int q) { done = true; err = x; score = q; }), "Start: " + e); check (waitFor ([&] { return done; }) && err.isEmpty(), "geklont: " + err);
+        const auto& q = p.slot (s); std::cout << "  " << q.name << ": Ähnlichkeit " << score << ", " << q.pattern.steps.size() << " Schritte, " << q.source->clip->length() / q.source->clip->sr << " s, Patch " << q.source->patch.getSize() / 1024 << " KB, Grundton " << meanPitch (q.source->clip->audio, q.source->clip->sr) << " Hz, Note " << q.source->patchNote << "\n"; check (q.source != before && q.source->origin == "clone" && ! q.source->patch.isEmpty() && q.pattern.on && q.pattern.steps.size() >= 4, "Klon spielt den Rhythmus"); p.params.set (0, pOn, s == 0); p.params.set (1, pOn, s == 1); p.params.set (2, pOn, 0); r.h.ppq = 0; p.reset(); const auto out = r.run (48000 * 4, {}); check (out.getMagnitude (0, 48000 * 4) > 0.05f, "klingt");
+        if (s == 1) { Rig o (100); o.add (0, kLoop + "Bass.wav"); const auto was = o.run (48000 * 9, {}); r.h.ppq = 0; p.reset(); const auto now = r.run (48000 * 9, {}); auto ch = [] (const Buffer& b) { auto s2 = makeSource (new Clip (Buffer (b), 48000, "x"), "bass"); std::vector<double> v (12, 0); for (auto& n : s2->notes()) v[(size_t) (n.pitch % 12)] += n.end - n.start; return v; }; const auto x = ch (was), y = ch (now); double xy = 0, xx = 1e-9, yy = 1e-9; for (size_t i = 0; i < 12; ++i) { xy += x[i] * y[i]; xx += x[i] * x[i]; yy += y[i] * y[i]; } std::cout << "  Melodie gegen Original: " << xy / std::sqrt (xx * yy) << "\n"; check (xy / std::sqrt (xx * yy) > 0.85, "der Bass-Klon spielt dieselben Töne"); }
+    }
+    // editing in CELL changes the element, saving keeps the patch
+    auto* lab = p.cloner.edit (0); check (lab != nullptr, "in CELL öffnen"); if (lab != nullptr) { const auto was = p.slot (0).source; const auto steps = p.slot (0).pattern.steps.size(); lab->setParamValue ("ampD", 0.05f); lab->setParamValue ("oscAWave", 2); check (waitFor ([&] { return p.slot (0).source != was; }), "Änderung kommt an"); check (p.slot (0).pattern.steps.size() == steps && against (was->clip->audio, p.slot (0).source->clip->audio) > -30, "klingt anders, gleicher Rhythmus"); lab->keyboardState.noteOn (1, 48, 0.8f); r.h.on = false; const auto k = r.run (24000, {}); check (k.getMagnitude (0, 24000) > 0.01f, "Tasten in CELL klingen"); lab->keyboardState.noteOff (1, 48, 0); r.h.on = true; p.cloner.endEdit(); }
+    juce::MemoryBlock m; p.getStateInformation (m); Rig z (100); z.p.setStateInformation (m.getData(), (int) m.getSize()); check (z.p.slot (0).source != nullptr && z.p.slot (0).source->patch == p.slot (0).source->patch, "Patch wird mitgespeichert"); std::cout << "  Projektgröße " << m.getSize() / 1024 << " KB\n";
+    { Rig n (100); n.add (0, kLoop + "Kick.wav"); juce::String q; n.p.cloner.start (0, 1, q, {}); pump (300); }      // closing in the middle
+}
 static void testUi()
 {
     Rig r (100); auto& p = r.p; std::unique_ptr<juce::AudioProcessorEditor> made (p.createEditor()); auto& e = dynamic_cast<Editor&> (*made); auto& w = e.window(); auto& c = w.ctx; paintAll (e); auto used = [&] { int n = 0; for (int s = 0; s < kSlots; ++s) n += p.slot (s).used(); return n; };

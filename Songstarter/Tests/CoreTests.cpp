@@ -74,7 +74,7 @@ int main (int argc, char** argv)
     if (a.size() > 0 && a[0] == "run") return tool (a);
     if (a.size() > 1 && a[0] == "beat") return beat (juce::File (a[1]));
     if (a.size() > 1 && a[0] == "names") { juce::StringArray l; juce::File (a[1]).readLines (l); std::map<juce::String, int> n, g; int noKey = 0, noBpm = 0; for (auto& x : l) if (x.isNotEmpty()) { const auto i = Library::describe (juce::File (x)); ++n[(i.song ? "* " : "") + roleName (i.role)]; if (i.genres.isEmpty()) ++g["-"]; for (auto& q : i.genres) ++g[q]; noBpm += i.bpm == 0; noKey += ! i.key.known() && ! isDrum (i.role); if (a.size() > 2 && roleName (i.role) == a[2]) std::cout << juce::File (x).getFileName() << "  | " << i.pack << "\n"; } for (auto& q : n) std::cout << q.first << " " << q.second << "\n"; for (auto& q : g) std::cout << "   " << q.first << " " << q.second << "\n"; std::cout << "ohne Tempo " << noBpm << ", melodisch ohne Tonart " << noKey << "\n"; return 0; }
-    juce::ScopedJuceInitialiser_GUI gui; auto all = groups(); for (auto& g : procGroups()) all.push_back (g); all.push_back ({ "ui", testUi });
+    juce::ScopedJuceInitialiser_GUI gui; auto all = groups(); for (auto& g : procGroups()) all.push_back (g); all.push_back ({ "ui", testUi }); all.push_back ({ "clone", testClone });
     for (auto& g : all) if (a.isEmpty() || a.contains (g.first)) { const auto t = juce::Time::getMillisecondCounterHiRes(); const int f = failed; g.second(); std::cout << (failed == f ? "ok      " : "FEHLER  ") << g.first << "  " << juce::String ((juce::Time::getMillisecondCounterHiRes() - t) / 1000, 2) << " s\n"; }
     std::cout << passed << " bestanden, " << failed << " fehlgeschlagen\n"; return failed > 0;
 }

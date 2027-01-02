@@ -26,13 +26,13 @@ class Window : public juce::Component, public juce::DragAndDropContainer, privat
 public:
     explicit Window (Processor&); ~Window() override;
     void paint (juce::Graphics&) override; void paintOverChildren (juce::Graphics&) override; void resized() override; void tick(); void mouseDown (const juce::MouseEvent&) override;
-    void use (const Item&, int slot); void useFile (const juce::File&, int slot); void slotMenu (int slot); void save (bool onlySlot); void takeApart (int slot);
+    void use (const Item&, int slot); void useFile (const juce::File&, int slot); void slotMenu (int slot); void save (bool onlySlot); void takeApart (int slot); void clone (int slot); void editInCell (int slot);
     bool keyPressed (const juce::KeyPress&) override;
-    std::function<void (bool)> onTube;
+    std::function<void (bool)> onTube; std::function<void()> onCellClosed;
     Ctx ctx; Processor& proc; Browser browser; Rack rack; Detail detail;
     juce::TextButton prev { "<" }, next { ">" }, saveKey { "Speichern" }, back { T ("Zurück") }, play { "Start" }, tube { T ("Röhre") }; DragOut mix; juce::ComboBox root, mode; juce::Slider master;
 private:
-    struct SavePanel; std::unique_ptr<SavePanel> panel; void changeListenerCallback (juce::ChangeBroadcaster*) override { sync(); } void sync(); void step (int by); void say (const juce::String&);
+    struct SavePanel; std::unique_ptr<SavePanel> panel; struct CellWindow; std::unique_ptr<CellWindow> cellWindow; void closeCell(); int shownPercent = -1; void changeListenerCallback (juce::ChangeBroadcaster*) override { sync(); } void sync(); void step (int by); void say (const juce::String&);
     juce::Rectangle<int> lcd, song, meter; juce::String message; juce::uint32 messageAt = 0; float needle = 0; double shownBpm = 0; juce::String shownKey; std::unique_ptr<juce::SliderParameterAttachment> masterTie; int firstFree() const;
 };
 } // namespace st

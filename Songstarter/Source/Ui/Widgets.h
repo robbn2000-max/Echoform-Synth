@@ -25,6 +25,7 @@ struct Ctx
     void select (int s) { selected = juce::jlimit (0, kSlots - 1, s); if (onSelect) onSelect(); }
     void say (const juce::String& t) { if (onSay && t.isNotEmpty()) onSay (t); }
     void remember() { past.push_back (proc.snapshot()); if (past.size() > 40) past.erase (past.begin()); }      // before every step that changes more than one value
+    void forget() { if (! past.empty()) past.pop_back(); }
     bool undo() { if (past.empty()) return false; auto s = past.back(); past.pop_back(); proc.restore (*s); return true; }
 private:
     std::vector<std::shared_ptr<Processor::Snapshot>> past;

@@ -11,7 +11,7 @@ const std::vector<Note>& Source::notes (const std::function<bool (float)>& progr
     std::lock_guard<std::mutex> l (lock); if (! ready.load()) { if (clip != nullptr && ! isDrum (info.role)) { Buffer part (clip->audio.getNumChannels(), std::min (clip->length(), std::max (1024, (int) std::lround (info.loopSeconds * clip->sr)))); for (int c = 0; c < part.getNumChannels(); ++c) part.copyFrom (c, 0, clip->audio, c, 0, std::min (part.getNumSamples(), clip->length())); bool given = false; auto n = Transcriber::transcribe (part, clip->sr, options(), [&] (float p) { if (progress && ! progress (p)) given = true; return ! given; }); if (given) return found; found = std::move (n); } ready = true; }
     return found;
 }
-Source::Ptr Source::copy() const { auto s = std::make_shared<Source>(); s->clip = clip; s->info = info; s->file = file; s->origin = origin; std::lock_guard<std::mutex> l (lock); s->found = found; s->ready = ready.load(); return s; }
+Source::Ptr Source::copy() const { auto s = std::make_shared<Source>(); s->clip = clip; s->info = info; s->file = file; s->origin = origin; s->patch = patch; s->patchNote = patchNote; s->patchHold = patchHold; s->patchGain = patchGain; std::lock_guard<std::mutex> l (lock); s->found = found; s->ready = ready.load(); return s; }
 
 Source::Ptr makeSource (Clip::Ptr c, const juce::String& name, const juce::String& file) { auto s = std::make_shared<Source>(); s->clip = c; s->file = file; s->info = analyse (c->audio, c->sr, name); s->origin = s->info.isLoop ? "loop" : "shot"; return s; }
 

@@ -1,6 +1,7 @@
 #pragma once
 #include "Params.h"
 #include "Core/Separator.h"
+#include "Cloner.h"
 
 class EchoformProcessor;
 namespace ef { struct PresetInfo; }
@@ -82,6 +83,9 @@ private:
     struct Packed { juce::uint64 id; juce::MemoryBlock flac; }; std::vector<Packed> packed;
     std::atomic<float> heard[12] {}, chords[12] {}; std::vector<float> ear; int earPos = 0; double earRate = 0, earPhase = 0; float earLow = 0; std::atomic<bool> earReady { false }; std::vector<float> earCopy; Key heardNow; float heardFrom = 0;
     juce::File auditionFile; bool auditionOn = false; std::atomic<juce::uint32> auditionId { 0 }; std::unique_ptr<EchoformProcessor> cellEngine; float limGain = 1; Buffer scratch; LiveParams live[kSlots];
+public:
+    Cloner cloner { *this };
+private:
     JUCE_DECLARE_WEAK_REFERENCEABLE (Processor)
 };
 } // namespace st

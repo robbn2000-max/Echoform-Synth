@@ -1,5 +1,6 @@
 #include "Editor.h"
 #include "../../../Source/PresetLibrary.h"
+#include "../../../Source/PluginProcessor.h"
 
 namespace st
 {
@@ -26,13 +27,31 @@ struct Window::SavePanel : public juce::Component
     Window& owner; bool one; juce::TextEditor name; juce::ComboBox genre, part; juce::TextButton ok { "Speichern" }, no { "Abbrechen" };
 };
 
+// CELL itself, opened on the patch of one element
+struct Window::CellWindow : public juce::DocumentWindow
+{
+    CellWindow (Window& o, EchoformProcessor& p, const juce::String& n) : juce::DocumentWindow ("CELL: " + n, Col::bg, juce::DocumentWindow::closeButton), owner (o) { setUsingNativeTitleBar (true); setContentOwned (p.createEditor(), true); setResizable (false, false); setAlwaysOnTop (true); }
+    void closeButtonPressed() override { juce::MessageManager::callAsync ([w = juce::Component::SafePointer<Window> (&owner)] { if (w != nullptr) w->closeCell(); }); }
+    Window& owner;
+};
+void Window::closeCell() { if (cellWindow == nullptr) return; proc.cloner.endEdit(); cellWindow = nullptr; if (onCellClosed) onCellClosed(); }
+void Window::editInCell (int s)
+{
+    closeCell(); ctx.select (s); ctx.remember(); auto* p = proc.cloner.edit (s); if (p == nullptr) { say (T ("Dieses Element stammt nicht aus CELL. Klone es zuerst.")); return; } cellWindow = std::make_unique<CellWindow> (*this, *p, proc.slot (s).name); if (juce::SystemStats::getEnvironmentVariable ("ECHOFORM_SNAPSHOTS", {}).isEmpty()) { cellWindow->centreAroundComponent (this, cellWindow->getWidth(), cellWindow->getHeight()); cellWindow->setVisible (true); cellWindow->toFront (true); }
+}
+void Window::clone (int s)
+{
+    juce::String e; ctx.select (s); ctx.remember(); juce::Component::SafePointer<Window> me (this);
+    if (proc.cloner.start (s, 2, e, [me] (juce::String x, int score) { if (me != nullptr) me->say (x.isNotEmpty() ? x : T ("Geklont, Ähnlichkeit ") + juce::String (score) + T (" von 100. „In CELL öffnen“ macht jeden Teil des Klangs veränderbar.")); })) say (T ("Der Klang wird nachgebaut, das Original spielt solange weiter.")); else { ctx.forget(); say (e); }
+}
+
 // ---------------------------------------------------------------------------------------------------------------- window
 Window::Window (Processor& p) : ctx (p), proc (p), browser (ctx), rack (ctx), detail (ctx), mix (T ("Mix ziehen"), Col::synth, [this] { return proc.mixFile(); })
 {
     for (auto* c : std::initializer_list<juce::Component*> { &browser, &rack, &detail, &prev, &next, &saveKey, &back, &play, &tube, &mix, &root, &mode, &master }) addAndMakeVisible (c);
     for (auto* b : { &prev, &next, &saveKey, &back }) styleKey (*b, Col::amber, false); styleKey (play, Col::phosphor, true); styleKey (tube, Col::import, true); mix.setTooltip (T ("Alles zusammen als Audiodatei herausziehen."));
     ctx.onSelect = [this] { detail.refresh(); rack.repaint(); }; ctx.onSay = [this] (juce::String t) { say (t); };
-    browser.onUse = [this] (const Item& i, int s) { use (i, s); }; rack.onDropItem = [this] (int i, int s) { const auto l = browser.all; if (l != nullptr && i >= 0 && i < (int) l->size()) { browser.stop(); use ((*l)[(size_t) i], s); } }; rack.onMenu = [this] (int s) { slotMenu (s); }; detail.onMenu = [this] (int s) { slotMenu (s); };
+    browser.onUse = [this] (const Item& i, int s) { use (i, s); }; rack.onDropItem = [this] (int i, int s) { const auto l = browser.all; if (l != nullptr && i >= 0 && i < (int) l->size()) { browser.stop(); use ((*l)[(size_t) i], s); } }; rack.onMenu = [this] (int s) { slotMenu (s); }; detail.onMenu = [this] (int s) { slotMenu (s); }; detail.onClone = [this] (int s) { const auto& q = proc.slot (s).source; if (q != nullptr && ! q->patch.isEmpty()) editInCell (s); else clone (s); };
     prev.onClick = [this] { step (-1); }; next.onClick = [this] { step (1); }; saveKey.onClick = [this] { juce::PopupMenu m; m.addItem (1, T ("Ganzen Songstarter speichern …")); m.addItem (2, T ("Nur das gewählte Element speichern …"), proc.slot (ctx.selected).used()); m.addSeparator(); m.addItem (3, T ("Neu anfangen (alles leeren)")); juce::Component::SafePointer<Window> me (this); m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&saveKey), [me] (int k) { if (me == nullptr) return; if (k == 1 || k == 2) me->save (k == 2); else if (k == 3) { me->ctx.remember(); me->proc.clearAll(); } }); };
     back.onClick = [this] { if (! ctx.undo()) say (T ("Es gibt nichts zurückzunehmen.")); }; play.onClick = [this] { if (play.getToggleState()) proc.engine.startPreview(); else proc.engine.stopPreview(); play.setButtonText (play.getToggleState() ? "Stopp" : "Start"); }; play.setTooltip (T ("Spielt den Songstarter, auch wenn Cubase steht.")); tube.onClick = [this] { if (onTube) onTube (tube.getToggleState()); }; tube.setToggleState (proc.tube.load(), juce::dontSendNotification);
     root.addItemList ({ T ("Tonart: automatisch"), "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "H" }, 1); mode.addItemList ({ "Dur", "Moll" }, 1);
@@ -41,7 +60,7 @@ Window::Window (Processor& p) : ctx (p), proc (p), browser (ctx), rack (ctx), de
     master.setSliderStyle (juce::Slider::LinearHorizontal); master.setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0); master.setColour (juce::Slider::trackColourId, Col::synth); master.setTooltip (T ("Gesamtlautstärke")); masterTie = std::make_unique<juce::SliderParameterAttachment> (*proc.params.state.getParameter ("master"), master);
     for (int s = 0; s < kSlots; ++s) if (proc.slot (s).used()) { ctx.selected = s; break; } detail.refresh(); proc.addChangeListener (this); sync(); setWantsKeyboardFocus (true);
 }
-Window::~Window() { proc.removeChangeListener (this); proc.engine.stopPreview(); proc.stopAudition(); }
+Window::~Window() { closeCell(); proc.removeChangeListener (this); proc.engine.stopPreview(); proc.stopAudition(); }
 void Window::sync() { root.setSelectedId (proc.params.keyAuto->load() > 0.5f ? 1 : juce::roundToInt (proc.params.keyRoot->load()) + 1, juce::dontSendNotification); mode.setSelectedId (proc.params.keyMode->load() > 0.5f ? 2 : 1, juce::dontSendNotification); mode.setEnabled (root.getSelectedId() > 1); repaint (0, 0, getWidth(), 56); }
 void Window::say (const juce::String& t) { message = t; messageAt = juce::Time::getMillisecondCounter(); repaint(); }
 int Window::firstFree() const { return proc.slot (ctx.selected).used() ? proc.freeSlot() : ctx.selected; }
@@ -83,14 +102,14 @@ void Window::slotMenu (int s)
     const auto& i = proc.slot (s); juce::PopupMenu m; const bool used = i.used(), drums = used && i.source->info.hits.size() > 1 && isDrum (i.role), rhythm = used && (i.pattern.on || i.source->info.isLoop);
     juce::SharedResourcePointer<ef::PresetLibrary> lib; static const struct { const char* cat; const char* text; Lane lane; } kinds[] { { "Kick", "Kick dazu", Lane::kick }, { "Snare", "Snare dazu", Lane::snare }, { "Clap", "Clap dazu", Lane::snare }, { "Hi-Hat", "Hi-Hat dazu", Lane::hat } }; juce::PopupMenu layers;
     for (int k = 0; k < 4; ++k) { juce::PopupMenu one; int n = 0, at = 0; for (auto& p : lib->all()) { if (p.category == kinds[k].cat && p.isFactory()) { one.addItem (10000 * (k + 1) + at, p.name); if (++n % 26 == 0) one.addColumnBreak(); } ++at; } layers.addSubMenu (kinds[k].text, one); }
-    m.addSubMenu (T ("One-Shot aus CELL auf die Schläge legen"), layers, rhythm); m.addItem (2, T ("Drums in Kick, Snare und Hi-Hat aufteilen"), drums); m.addItem (3, T ("In einzelne Elemente zerlegen (Stem Separation)"), used); m.addSeparator();
+    m.addSubMenu (T ("One-Shot aus CELL auf die Schläge legen"), layers, rhythm); m.addItem (2, T ("Drums in Kick, Snare und Hi-Hat aufteilen"), drums); m.addItem (3, T ("In einzelne Elemente zerlegen (Stem Separation)"), used); m.addItem (8, T ("Klonen: mit dem Synthesizer von CELL nachbauen"), used && ! proc.cloner.busy() && Cloner::whyNot (i.source.get()).isEmpty()); m.addItem (9, T ("Klang in CELL öffnen …"), used && ! i.source->patch.isEmpty()); m.addSeparator();
     juce::PopupMenu tempo; if (used && i.source->info.isLoop) { const double b = i.source->info.bpm; tempo.addItem (20, juce::String (b / 2, 1) + " BPM (halb)"); tempo.addItem (21, juce::String (b * 2, 1) + " BPM (doppelt)"); } m.addSubMenu (T ("Tempo der Aufnahme berichtigen"), tempo, used && i.source->info.isLoop); juce::PopupMenu keys; if (used) for (int k = 0; k < 24; ++k) { Key q; q.root = k % 12; q.mode = k < 12 ? Mode::minor : Mode::major; keys.addItem (40 + k, q.text(), true, i.source->info.key.root == q.root && i.source->info.key.mode == q.mode); if (k == 11) keys.addColumnBreak(); } m.addSubMenu (T ("Tonart der Aufnahme berichtigen"), keys, used && ! isDrum (i.role)); m.addSeparator();
     m.addItem (4, "Duplizieren", used && proc.freeSlot() >= 0); m.addItem (5, T ("Alles zurücksetzen"), used); m.addItem (6, T ("Element speichern …"), used); m.addItem (7, "Entfernen", used); juce::Component::SafePointer<Window> me (this);
     m.showMenuAsync (juce::PopupMenu::Options(), [me, s] (int k)
     {
         if (me == nullptr || k == 0) return; auto& p = me->proc; auto& c = me->ctx;
         if (k >= 10000) { juce::SharedResourcePointer<ef::PresetLibrary> l; const auto& q = l->all()[(size_t) (k % 10000)]; c.remember(); const int t = p.addLayer (s, kinds[k / 10000 - 1].lane, p.cellSound (q), q.name); if (t < 0) me->say (T ("Kein Platz mehr frei.")); else { c.select (t); me->say (q.name + T (" spielt jetzt jeden dieser Schläge mit.")); } return; }
-        if (k == 3) { me->takeApart (s); return; } if (k == 6) { c.select (s); me->save (true); return; } c.remember();
+        if (k == 3) { me->takeApart (s); return; } if (k == 6) { c.select (s); me->save (true); return; } if (k == 8) { me->clone (s); return; } if (k == 9) { me->editInCell (s); return; } c.remember();
         if (k == 2) { if (! p.splitDrums (s)) me->say (T ("Dafür sind zu wenige Plätze frei oder zu wenige verschiedene Schläge da.")); } else if (k == 4) { const int t = p.freeSlot (s); p.copySlot (s, t); c.select (t); } else if (k == 5) p.params.resetSlot (s); else if (k == 7) p.clearSlot (s);
         else { auto src = p.slot (s).source->copy(); auto& a = src->info; if (k == 20) { a.bpm /= 2; a.beats /= 2; } else if (k == 21) { a.bpm *= 2; a.beats *= 2; } else { a.key.root = (k - 40) % 12; a.key.mode = k < 52 ? Mode::minor : Mode::major; a.key.confidence = 1; } p.setSource (s, src, p.slot (s).name, false); }
     });
@@ -131,6 +150,7 @@ void Window::resized()
 }
 void Window::tick()
 {
+    if (cellWindow != nullptr && proc.cloner.edited() < 0) closeCell(); if (const int p = proc.cloner.busy() ? (int) (100 * proc.cloner.progress()) : -1; p != shownPercent) { shownPercent = p; detail.showClone(); }
     const float t = juce::jlimit (0.0f, 1.0f, (db (proc.level.load()) + 48) / 48), was = needle; needle += (t - needle) * (t > needle ? 0.7f : 0.2f); if (std::abs (needle - was) > 0.004f) repaint (meter); const auto k = proc.songKey().text() + (proc.params.keyAuto->load() > 0.5f ? proc.keySourceText() : juce::String()); if (proc.tempo() != shownBpm || k != shownKey) { shownBpm = proc.tempo(); shownKey = k; repaint (song); rack.repaint(); }
     if (message.isNotEmpty()) { if (juce::Time::getMillisecondCounter() - messageAt > 4600) message.clear(); if (message.isEmpty() || juce::Time::getMillisecondCounter() - messageAt > 3400) repaint (rack.getBounds()); } if (play.getToggleState() != proc.engine.previewing()) { play.setToggleState (proc.engine.previewing(), juce::dontSendNotification); play.setButtonText (play.getToggleState() ? "Stopp" : "Start"); }
 }
@@ -139,7 +159,7 @@ void Window::tick()
 static bool quiet() { return juce::SystemStats::getEnvironmentVariable ("ECHOFORM_SNAPSHOTS", {}).isNotEmpty(); }
 Editor::Editor (Processor& p) : juce::AudioProcessorEditor (p), proc (p)
 {
-    setLookAndFeel (&look); juce::LookAndFeel::setDefaultLookAndFeel (&look); content = std::make_unique<Window> (p); addAndMakeVisible (stage); stage.addAndMakeVisible (*content); content->setBounds (0, 0, baseW, baseH); crt = std::make_unique<ef::CrtScreen> (stage); addChildComponent (*crt); crt->setAmbient (quiet() ? 0 : 1); content->onTube = [this] (bool on) { setTube (on); }; setTube (p.tube.load());
+    setLookAndFeel (&look); juce::LookAndFeel::setDefaultLookAndFeel (&look); content = std::make_unique<Window> (p); addAndMakeVisible (stage); stage.addAndMakeVisible (*content); content->setBounds (0, 0, baseW, baseH); crt = std::make_unique<ef::CrtScreen> (stage); addChildComponent (*crt); crt->setAmbient (quiet() ? 0 : 1); content->onCellClosed = [this] { juce::LookAndFeel::setDefaultLookAndFeel (&look); }; content->onTube = [this] (bool on) { setTube (on); }; setTube (p.tube.load());
     const int w = juce::jlimit (baseW / 2, baseW * 2, p.uiWidth.load()); setResizable (true, true); setResizeLimits (baseW / 2, baseH / 2, baseW * 2, baseH * 2); if (auto* c = getConstrainer()) c->setFixedAspectRatio ((double) baseW / baseH); setSize (w, w * baseH / baseW); startTimerHz (30);
 }
 Editor::~Editor() { stopTimer(); crt = nullptr; content = nullptr; juce::LookAndFeel::setDefaultLookAndFeel (nullptr); setLookAndFeel (nullptr); }

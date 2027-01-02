@@ -26,6 +26,7 @@ struct Source
     void setNotes (std::vector<Note> n) { std::lock_guard<std::mutex> l (lock); found = std::move (n); ready = true; }
     Transcriber::Options options() const;
     std::shared_ptr<Source> copy() const;
+    juce::MemoryBlock patch; int patchNote = 60; double patchHold = 0.5; float patchGain = 1;       // sounds made by CELL: the patch and the key that plays them
     const juce::uint64 id = nextId();
 private:
     static juce::uint64 nextId() { static std::atomic<juce::uint64> n { 1 }; return n++; }
