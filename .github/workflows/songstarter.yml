@@ -1,0 +1,31 @@
+name: Build Songstarter
+
+on:
+  push:
+    paths: ['Songstarter/**', '.github/workflows/songstarter.yml']
+  workflow_dispatch:
+
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-14]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S Songstarter -B build -DCMAKE_BUILD_TYPE=Release -DSONGSTARTER_BUILD_TESTS=OFF
+      - name: Build
+        run: cmake --build build --config Release --parallel 4
+      - name: Pack
+        run: |
+          mkdir -p dist
+          for b in VST3/Songstarter.vst3 Standalone/Songstarter.app; do codesign --force --deep -s - "build/Songstarter_artefacts/Release/$b"; done
+          lipo -info build/Songstarter_artefacts/Release/VST3/Songstarter.vst3/Contents/MacOS/Songstarter
+          ditto -c -k --keepParent build/Songstarter_artefacts/Release/VST3/Songstarter.vst3 dist/Songstarter-VST3-macOS.zip
+          ditto -c -k --keepParent build/Songstarter_artefacts/Release/Standalone/Songstarter.app dist/Songstarter-App-macOS.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Songstarter-${{ matrix.os }}
+          path: dist/*.zip

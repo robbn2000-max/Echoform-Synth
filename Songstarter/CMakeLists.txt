@@ -15,7 +15,7 @@ if(DEFINED JUCE_DIR)
   add_subdirectory(${JUCE_DIR} JUCE)
 else()
   FetchContent_Declare(JUCE GIT_REPOSITORY https://github.com/juce-framework/JUCE.git GIT_TAG 8.0.4 GIT_SHALLOW TRUE
-    PATCH_COMMAND ${CMAKE_COMMAND} -P ${CELL}/cmake/PatchJuce.cmake)
+    PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/PatchJuce.cmake)
   FetchContent_MakeAvailable(JUCE)
 endif()
 if(NOT DEFINED RUBBERBAND_DIR)

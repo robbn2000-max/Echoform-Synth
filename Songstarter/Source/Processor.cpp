@@ -308,5 +308,8 @@ juce::AudioProcessorEditor* Processor::createEditor()
 } // namespace st
 
 #ifndef SONGSTARTER_NO_ENTRY
+// called by the VST3 wrapper (see cmake/PatchJuce.cmake): bit 0 of the mask is a semitone above the root, the root itself is always there
+static void chordOfHost (juce::AudioProcessor& p, int root, int mask) { if (auto* s = dynamic_cast<st::Processor*> (&p)) { int all = 1 << (root % 12); for (int i = 0; i < 11; ++i) if ((mask >> i) & 1) all |= 1 << ((root + 1 + i) % 12); s->hostChord (root % 12, all); } }
+void (*songstarterHostChord) (juce::AudioProcessor&, int, int) = chordOfHost;
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new st::Processor(); }
 #endif
