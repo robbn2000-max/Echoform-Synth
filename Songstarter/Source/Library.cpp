@@ -82,13 +82,30 @@ void vary (Processor& p, int s, float amount, juce::Random& r)
         if (chance (0.6f)) q.set (s, pLength, 1 - f() * 0.5f * a); q.set (s, pPunch, (0.05f + 0.25f * f()) * a * (chance (0.8f) ? 1.0f : -1.0f)); q.set (s, pRing, (both() * 0.22f - 0.03f) * a); q.set (s, pDriveType, 0); if (chance (0.6f)) q.set (s, pDrive, 0.18f * f() * a);
         q.set (s, pLow, both() * 2.5f * a); q.set (s, pHigh, both() * 2.5f * a); if (chance (0.5f)) q.set (s, pComp, f() * 0.15f * a); if (chance (0.3f)) q.set (s, pReverb, 0.12f * f() * a); if (i.role == Role::hat && chance (0.3f * a)) q.set (s, pTrem, 0.3f * f()); if (i.role == Role::percussion && chance (0.25f * a)) q.set (s, pReverse, 1);
     }
+    else if (i.role == Role::bass || i.role == Role::lead)
+    {
+        // one voice: rebuilt with its glides, that holds even far from the recording
+        if (chance (0.85f)) q.set (s, pRebuild, (0.25f + 0.75f * f()) * a); q.set (s, pWave, (float) r.nextInt (5)); q.set (s, pCharacter, 0.3f + 0.6f * f()); q.set (s, pBright, both() * 0.5f * a); q.set (s, pBody, both() * 3 * a); q.set (s, pNoise, juce::jmin (0.25f, both() * 0.6f) * a); q.set (s, pDriveType, 0);
+        if (i.role == Role::bass) { if (chance (0.5f)) q.set (s, pSub, 0.5f * f() * a); q.set (s, pDrive, 0.3f * f() * a); }
+        else { if (chance (0.6f)) q.set (s, pUnison, f() * 0.7f * a); q.set (s, pStroke, juce::jmin (0.2f, both() * 0.5f) * a); if (chance (0.35f * a)) q.set (s, pTrem, 0.15f + 0.35f * f()); if (chance (0.4f)) q.set (s, pDrive, 0.15f * f() * a); if (chance (0.5f)) q.set (s, pReverb, 0.25f * f() * a); }
+    }
     else
     {
-        // several notes at once: waveforms whose overtones beat against each other (metal) sound cheap there, and the recording has to stay in front
-        const bool single = i.role == Role::bass || i.role == Role::lead; static const int kind[] { 0, 1, 2, 5, 6, 7, 9 }; if (chance (0.85f)) q.set (s, pRebuild, juce::jlimit (0.0f, 1.0f, single ? (0.25f + 0.75f * f()) * a : (0.2f + 0.42f * f()) * a)); q.set (s, pWave, (float) (single ? r.nextInt (5) : kind[r.nextInt (7)])); q.set (s, pCharacter, single ? 0.3f + 0.6f * f() : 0.5f + 0.4f * f()); q.set (s, pBright, both() * 0.5f * a); q.set (s, pBody, both() * 3 * a); q.set (s, pNoise, juce::jmin (0.25f, both() * 0.6f) * a);
-        if (i.role == Role::bass) { if (chance (0.5f)) q.set (s, pSub, 0.5f * f() * a); q.set (s, pDrive, 0.3f * f() * a); q.set (s, pDriveType, 0); }
-        else { q.set (s, pUnison, chance (0.6f) ? f() * 0.7f * a : 0.0f); if (chance (0.4f)) q.set (s, pSmear, f() * 0.5f * a); q.set (s, pStroke, juce::jmin (0.2f, both() * 0.5f) * a); if (chance (0.35f * a)) q.set (s, pTrem, 0.15f + 0.35f * f()); if (chance (0.4f)) { q.set (s, pDrive, 0.15f * f() * a); q.set (s, pDriveType, 0); } // echoes only where there is room for them: with fast runs they pile up
-            const auto& h = i.source->info.hits; size_t most = 0; for (size_t x = 0, y = 0; y < h.size(); ++y) { while (h[y].time - h[x].time > 1) ++x; most = std::max (most, y - x + 1); } const bool busy = most > 4; if (! busy && chance (0.4f * a)) q.set (s, pDelay, 0.2f * f()); if (chance (0.5f)) q.set (s, pReverb, (busy ? 0.08f : 0.25f) * f() * a); }
+        // Several notes at once stay the recording. Oscillators next to it cancel overtones, moved resonances and smearing colour it:
+        // measured against the original that is 1 to 2 dB of narrow peaks and 3 to 4 dB of flicker, heard as a speakerphone. Broad tone, movement and room stay near 0.7 and 0.8 dB
+        for (int k : { pFilter, pCutoff, pReso, pWidth, pTremType, pTremDiv, pDelayType, pReverbType, pReverbSize }) q.set (s, k, def (k).def); q.set (s, pDriveType, 0);
+        switch (r.nextInt (3))
+        {
+            case 0: q.set (s, pHigh, -(1.5f + 3 * f()) * a); q.set (s, pLow, (0.5f + 1.5f * f()) * a); q.set (s, pDrive, (0.08f + 0.14f * f()) * a); break;      // warm
+            case 1: q.set (s, pHigh, (1.5f + 2.5f * f()) * a); q.set (s, pLow, -f() * a); if (chance (0.5f)) q.set (s, pDrive, 0.08f * a); break;               // open
+            default: q.set (s, pFilter, 1); q.set (s, pCutoff, 12000 - (4500 + 2000 * f()) * a); q.set (s, pReso, 0); q.set (s, pLow, f() * a); break;              // muted
+        }
+        // fast runs pile up in echoes and long rooms
+        const auto& h = i.source->info.hits; size_t most = 0; for (size_t x = 0, y = 0; y < h.size(); ++y) { while (h[y].time - h[x].time > 1) ++x; most = std::max (most, y - x + 1); } const bool busy = most > 4; static const int kinds[] { 0, 1, 2, 3, 3, 4, 4 }; const int move = kinds[r.nextInt (busy ? 5 : 7)];
+        if (move == 1 || move == 2) { static const int div[] { 4, 7, 7, 9 }; q.set (s, pTrem, (0.15f + 0.2f * f()) * a); q.set (s, pTremType, (float) (move - 1)); q.set (s, pTremDiv, (float) div[r.nextInt (4)]); }
+        if (move == 3) q.set (s, pWidth, (0.25f + 0.35f * f()) * a); if (move == 4) { q.set (s, pDelay, (0.08f + 0.14f * f()) * a); q.set (s, pDelayType, 1); }
+        if (chance (0.6f)) { q.set (s, pReverb, (busy ? 0.1f : 0.22f) * (0.4f + 0.6f * f()) * a); q.set (s, pReverbType, chance (0.5f) ? 1.0f : 3.0f); }
+        if (i.role == Role::fx && chance (0.3f * a)) q.set (s, pReverse, 1);
     }
 }
 
