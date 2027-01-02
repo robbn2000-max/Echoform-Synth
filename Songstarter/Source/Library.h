@@ -26,12 +26,13 @@ public:
     Library(); ~Library() override;
     Items items() const { const juce::ScopedLock l (lock); return list; }
     void rescan();
-    bool busy() const { return isThreadRunning(); }
+    bool busy() const { return isThreadRunning(); } void stopWaiting() { waitForThreadToExit (20000); }
     // where recordings come from: folders, or lists of files (one path per line), so a collection stays exactly the collection
     juce::StringArray sources() const { const juce::ScopedLock l (lock); return roots; } void addSource (const juce::File&); void removeSource (const juce::String&);
     bool isFavourite (const juce::String& id) const { const juce::ScopedLock l (lock); return stars.contains (id); } void toggleFavourite (const juce::String& id);
     static juce::File folder();                                           // Documents/Songstarter
     static Item describe (const juce::File&);
+    static juce::String shortName (const juce::File&);                    // without the code of the label, tempo and key: "drum loop fresco"
 private:
     void run() override; void save() const; void load();
     juce::CriticalSection lock; Items list; juce::StringArray roots, stars;

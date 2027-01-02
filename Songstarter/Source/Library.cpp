@@ -25,9 +25,15 @@ Item Library::describe (const juce::File& f)
     // .../packs/<name of the pack>/...
     juce::StringArray parts; parts.addTokens (f.getParentDirectory().getFullPathName(), "/\\", ""); const int at = parts.indexOf ("packs"); i.pack = at >= 0 && at + 1 < parts.size() ? parts[at + 1] : f.getParentDirectory().getFileName();
     if (i.role == Role::other) { const auto d = hintsFromName (f.getParentDirectory().getFileName() + "_x"); if (d.role != Role::mix && d.role != Role::drums) i.role = d.role; else if (at < 0 || f.getParentDirectory().getFileName() != i.pack) i.role = d.role; }
-    i.name = f.getFileNameWithoutExtension().replaceCharacter ('_', ' ').trim(); i.genres = genresFromText (i.pack + " " + i.name); i.haystack = (i.name + " " + i.pack + " " + roleName (i.role) + " " + i.genres.joinIntoString (" ") + " " + i.key.text()).toLowerCase(); return i;
+    i.name = shortName (f); i.genres = genresFromText (i.pack + " " + i.name); i.haystack = (i.name + " " + f.getFileNameWithoutExtension() + " " + i.pack + " " + roleName (i.role) + " " + i.genres.joinIntoString (" ") + " " + i.key.text()).toLowerCase(); return i;
 }
 
+juce::String Library::shortName (const juce::File& f)
+{
+    juce::StringArray w, o; w.addTokens (f.getFileNameWithoutExtension(), "_ ", ""); w.removeEmptyStrings(); const int n = w.size(); int tempo = -1; for (int i = 0; i < n; ++i) if (w[i].containsOnly ("0123456789") && w[i].getIntValue() >= 55 && w[i].getIntValue() <= 220 && w[i].length() <= 3) { tempo = i; break; }
+    for (int i = 0; i < n; ++i) { const auto& t = w[i]; const auto l = t.toLowerCase(); if (i == tempo || l == "bpm" || l.endsWith ("bpm") || l == "songstarter") continue; if (tempo > 0 && tempo < 4 && i < tempo) continue; if (i == n - 1 && Key::fromText (t).known() && (t.length() > 1 || juce::CharacterFunctions::isUpperCase (t[0]))) continue; if (i == 0 && t.toUpperCase() == t && t.length() < 9 && n > 3) continue; o.add (t); }
+    auto s = o.joinIntoString (" ").trim(); return s.isEmpty() ? f.getFileNameWithoutExtension() : s.substring (0, 1).toUpperCase() + s.substring (1);
+}
 juce::File Library::folder() { return Processor::presetFolder().getParentDirectory(); }
 static juce::File settingsFile() { return Library::folder().getChildFile ("library.json"); }
 Library::Library() : juce::Thread ("library") { load(); rescan(); }

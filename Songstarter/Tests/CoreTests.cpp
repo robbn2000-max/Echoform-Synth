@@ -38,7 +38,7 @@ static Drums drums (double bpm, int bars, double sr)
 
 #include "CoreGroups.inc"
 #include "ProcGroups.inc"
-#include "../Source/Library.h"
+#include "../Source/Ui/Editor.h"
 
 // beat script.txt: builds a song the way the plug-in does and writes it to files. One command per line:
 // bpm 86 | key Cm | load 1 file.wav | cell 2 Hochhaus Kick | layer 1 kick Hochhaus Kick | beat 2 Kick: Trap | set 1 drive 0.3 | split 1 | copy 1 2 | swap | clear 1 | vary 3 0.7 seed | render out.wav bars
@@ -57,6 +57,11 @@ static int beat (const juce::File& f)
         else if (w[0] == "vary") { juce::Random d (w[3].getIntValue()); vary (p, s, w[2].getFloatValue(), d); for (int k = 0; k < kSlotParams; ++k) if (p.params.get (s, k) != def (k).def) std::cout << def (k).id << "=" << p.params.get (s, k) << " "; std::cout << "\n"; }
         else if (w[0] == "set") { bool ok = false; for (int k = 0; k < kSlotParams; ++k) if (w[2] == def (k).id) { p.params.set (s, k, w[3].getFloatValue()); ok = true; } if (! ok) std::cout << "kein Parameter " << w[2] << "\n"; }
         else if (w[0] == "solo") { for (int k = 0; k < kSlots; ++k) p.params.set (k, pSolo, k == s ? 1.0f : 0.0f); }
+        else if (w[0] == "shot")      // shot out.png page slot [parts group]: a picture of the window
+        {
+            p.update(); p.renderer.wait (60000); if (auto q = p.slot (w[3].getIntValue() - 1).source) q->notes(); std::unique_ptr<juce::AudioProcessorEditor> e (p.createEditor()); auto& ed = dynamic_cast<Editor&> (*e); auto& v = ed.window(); v.ctx.lib->stopWaiting(); v.ctx.select (w[3].getIntValue() - 1); v.detail.show (w[2].getIntValue()); if (w.size() > 4) { v.browser.showParts(); v.browser.pick (w[5].getIntValue()); }
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (500); juce::Image img = ed.createComponentSnapshot (ed.getLocalBounds(), true, 1.0f); juce::File o (w[1]); o.deleteFile(); juce::FileOutputStream f2 (o); juce::PNGImageFormat().writeImageToStream (img, f2); std::cout << w[1] << "\n";
+        }
         else if (w[0] == "render") { const int n = (int) std::lround (w[2].getDoubleValue() * 4 * 60 / r.h.bpm * 48000); const auto t = juce::Time::getMillisecondCounterHiRes(); r.h.ppq = 0; p.reset(); const auto b = r.run (n, {}); writeWav (juce::File (w[1]), b, 48000); std::cout << w[1] << " " << juce::String (db (b.getMagnitude (0, n)), 1) << " dBFS, RMS " << juce::String (db (b.getRMSLevel (0, 0, n)), 1) << ", " << juce::String ((juce::Time::getMillisecondCounterHiRes() - t) / 1000, 1) << " s\n"; }
     }
     return 0;

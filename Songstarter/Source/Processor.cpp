@@ -1,4 +1,4 @@
-#include "Processor.h"
+#include "Library.h"
 #include "../../Source/PluginProcessor.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 
@@ -107,7 +107,7 @@ void Processor::timerCallback()
 
 // ---------------------------------------------------------------------------------------------------------------- slots
 int Processor::freeSlot (int from) const { for (int i = from; i < kSlots; ++i) if (! info[i].used()) return i; for (int i = 0; i < from; ++i) if (! info[i].used()) return i; return -1; }
-bool Processor::loadFile (int s, const juce::File& f, juce::String& e) { auto c = readAudio (f, e); if (c == nullptr) return false; setSource (s, makeSource (c, f.getFileName(), f.getFullPathName()), f.getFileNameWithoutExtension()); return true; }
+bool Processor::loadFile (int s, const juce::File& f, juce::String& e) { auto c = readAudio (f, e); if (c == nullptr) return false; setSource (s, makeSource (c, f.getFileName(), f.getFullPathName()), Library::shortName (f)); return true; }
 
 void Processor::setSource (int s, Source::Ptr src, const juce::String& name, bool fresh)
 {
@@ -278,7 +278,7 @@ void Processor::restore (const Snapshot& q)
 void Processor::loadLater (int s, const juce::File& f, std::function<void (juce::String)> done)
 {
     ++pending[s]; juce::WeakReference<Processor> me (this); sendChangeMessage();
-    juce::Thread::launch ([me, s, f, done] { juce::String e; auto c = readAudio (f, e); auto src = c != nullptr ? makeSource (c, f.getFileName(), f.getFullPathName()) : Source::Ptr(); juce::MessageManager::callAsync ([me, s, f, e, src, done] { if (me == nullptr) return; --me->pending[s]; if (src != nullptr) me->setSource (s, src, f.getFileNameWithoutExtension()); else me->sendChangeMessage(); if (done) done (e); }); });
+    juce::Thread::launch ([me, s, f, done] { juce::String e; auto c = readAudio (f, e); auto src = c != nullptr ? makeSource (c, f.getFileName(), f.getFullPathName()) : Source::Ptr(); juce::MessageManager::callAsync ([me, s, f, e, src, done] { if (me == nullptr) return; --me->pending[s]; if (src != nullptr) me->setSource (s, src, Library::shortName (f)); else me->sendChangeMessage(); if (done) done (e); }); });
 }
 void Processor::findNotes (int s)
 {
