@@ -1,0 +1,30 @@
+name: Build CELL for Mac
+
+on:
+  push:
+    paths: ['Source/**', 'CMakeLists.txt', '.github/workflows/cell-mac.yml']
+  workflow_dispatch:
+
+jobs:
+  mac:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DECHOFORM_BUILD_TESTS=OFF
+      - name: Build
+        run: cmake --build build --config Release --parallel 4 --target Echoform_VST3
+      - name: Pack
+        run: |
+          mkdir -p dist
+          codesign --force --deep -s - build/Echoform_artefacts/Release/VST3/CELL.vst3
+          lipo -info build/Echoform_artefacts/Release/VST3/CELL.vst3/Contents/MacOS/CELL
+          ditto -c -k --keepParent build/Echoform_artefacts/Release/VST3/CELL.vst3 dist/CELL-VST3-macOS.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CELL-mac-vst3
+          path: dist/*.zip
+      - name: Open, close and quit like a host
+        run: |
+          curl -sSL -o pv.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.3/pluginval_macOS.zip && unzip -q pv.zip
+          pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --validate-in-process --validate build/Echoform_artefacts/Release/VST3/CELL.vst3 > pv.txt 2>&1 && code=0 || code=$?; tail -5 pv.txt; echo "exit code $code"; exit $code

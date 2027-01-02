@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.22)
 # macOS: universal binary (Apple Silicon + Intel). Must be set before project(); ignored elsewhere.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
-project(Echoform VERSION 1.1.0 LANGUAGES C CXX)
+project(Echoform VERSION 1.1.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -24,7 +24,7 @@ endif()
 option(ECHOFORM_BUILD_TESTS "Build headless engine tests" ON)
 
 juce_add_plugin(Echoform
-  COMPANY_NAME "CELL Audio"
+  COMPANY_NAME "Redline Rig"
   COMPANY_WEBSITE "https://example.invalid"
   BUNDLE_ID "audio.echoform.synth"
   PLUGIN_MANUFACTURER_CODE Echf

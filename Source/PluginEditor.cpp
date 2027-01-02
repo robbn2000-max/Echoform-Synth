@@ -1667,6 +1667,7 @@ public:
             g.setColour (Colours::ink); g.strokePath (logo, juce::PathStrokeType (1.4f));
             g.setColour (Colours::phosphor.withAlpha (0.85f)); g.setFont (juce::FontOptions (9.0f, juce::Font::bold));
             g.drawText (T ("BIO-SYNTH-LABOR"), 20, 40, 130, 10, juce::Justification::left);
+            g.setColour (Colours::cream); g.setFont (juce::FontOptions (10.5f, juce::Font::bold)); g.drawText ("REDLINE", 118, 13, 46, 11, juce::Justification::left); g.setColour (cols[current]); g.drawText ("RIG", 118, 24, 46, 11, juce::Justification::left);
         }
         });
         // keyboard shelf

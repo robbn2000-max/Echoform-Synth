@@ -13,7 +13,9 @@ juce::File HostPresets::folder()
    #else
     auto root = juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile (".vst3/presets");
    #endif
-    return root.getChildFile ("CELL Audio").getChildFile ("CELL");
+    // sounds that were put there under the first maker's name stay where they are, so none appears twice
+    if (const auto old = root.getChildFile ("CELL Audio").getChildFile ("CELL"); old.getChildFile ("Drums").isDirectory()) return old;
+    return root.getChildFile ("Redline Rig").getChildFile ("CELL");
 }
 
 std::vector<PresetInfo> HostPresets::classics()
@@ -76,7 +78,7 @@ juce::String HostPresets::metaInfo (const PresetInfo& p)
             if (p.genres[0] == s.genre) { add ("MusicalStyle", s.main, false); if (s.sub != nullptr) add ("MusicalSubStyle", juce::String (s.main) + "|" + s.sub, false); break; }
     add ("PlugInCategory", "Instrument|Synth|Sampler", true);
     add ("PlugInName", "CELL", true);
-    add ("PlugInVendor", "CELL Audio", true);
+    add ("PlugInVendor", "Redline Rig", true);
     return root.toString (juce::XmlElement::TextFormat());
 }
 
