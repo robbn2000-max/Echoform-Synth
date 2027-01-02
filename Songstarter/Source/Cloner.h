@@ -1,5 +1,6 @@
 #pragma once
 #include "Core/Model.h"
+#include <set>
 
 class EchoformProcessor;
 namespace ef { struct PresetInfo; }
@@ -20,9 +21,10 @@ public:
     EchoformProcessor* edit (int slot); void endEdit(); int edited() const { return editSlot; }
     void play (juce::AudioBuffer<float>&, int samples); void prepare (double rate, int block);      // audio thread: the keys of CELL's window sound
 private:
-    struct Cut { juce::AudioBuffer<float> audio; double sr = 48000; Pattern pattern; int pitch = 60; bool tonal = false; float peak = 0; };
+    struct Cut { juce::AudioBuffer<float> audio; double sr = 48000; Pattern pattern; int pitch = 60; double hold = 0; bool tonal = false; float peak = 0; };
     static bool cut (Source&, const Pattern& now, Cut&, juce::String& error); void timerCallback() override; void finish(); void begin (Cut); EchoformProcessor& get (std::unique_ptr<EchoformProcessor>&);
-    Source::Ptr render (const juce::MemoryBlock& patch, int note, double hold, float gain, const Source& like, float wantPeak);
+    Source::Ptr play (const juce::MemoryBlock& patch, int note, double hold, float gain, const Source& like, float wantPeak);
+    Source::Ptr render (const juce::MemoryBlock& patch, int note, double hold, float gain, const Source& like, float wantPeak, const std::set<int>& keys); static std::set<int> keysOf (const Pattern&);
     Processor& proc; std::unique_ptr<EchoformProcessor> match, lab, player; int slot = -1, editSlot = -1; Source::Ptr from, editing; Cut piece; std::function<void (juce::String, int)> done; juce::uint32 begun = 0; bool started = false;
     std::vector<float> values, newer; juce::uint32 changedAt = 0; std::vector<float> read() const; juce::SpinLock live; bool liveOn = false; juce::AudioBuffer<float> buf; double rate = 48000; int block = 512; std::shared_ptr<bool> alive = std::make_shared<bool> (true);
 };

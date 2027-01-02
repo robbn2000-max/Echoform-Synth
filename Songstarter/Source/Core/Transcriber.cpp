@@ -160,7 +160,8 @@ std::vector<Note> Transcriber::notes (const Activations& a, const Options& opt)
             {
                 auto& l = v.back();
                 if (q.start - l.start < 0.05) { if (q.velocity * (q.end - q.start) > l.velocity * (l.end - l.start) * (q.pitch > l.pitch ? 1.6 : 0.7)) l = q; continue; }
-                if (q.velocity < l.velocity * 0.75f || (q.pitch - l.pitch) % 12 == 0) continue;
+                const bool inside = std::min (l.end, q.end) - q.start > 0.5 * (q.end - q.start);      // one that goes on alone afterwards is a note of its own
+                if (inside && (q.velocity < l.velocity * 0.75f || (q.pitch - l.pitch) % 12 == 0)) continue;
                 l.end = q.start;
             }
             v.push_back (q);

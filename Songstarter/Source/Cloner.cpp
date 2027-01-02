@@ -31,7 +31,7 @@ bool Cloner::cut (Source& s, const Pattern& now, Cut& o, juce::String& e)
         double both = 0, all = 0; for (size_t i = 0; i < v.size(); ++i) { all += v[i].end - v[i].start; if (i + 1 < v.size()) both += std::max (0.0, std::min (v[i].end, v[i + 1].end) - v[i + 1].start - 0.04); } if (both > 0.35 * all) { e = T ("Hier klingen mehrere Töne zugleich. Dafür ist „Neu gespielt“ der bessere Weg."); return false; }
         double best = -1; const Note* pick = nullptr; for (size_t i = 0; i < v.size(); ++i) { const double free = (i + 1 < v.size() ? v[i + 1].start : s.info.loopSeconds) - v[i].start, q = std::min (1.5, std::min (free, v[i].end - v[i].start + 0.1)) * (0.4 + v[i].velocity); if (q > best) { best = q; pick = &v[i]; i0 = (int) (std::max (0.0, v[i].start - 0.004) * sr); i1 = (int) ((v[i].start + std::min (free, std::min (4.0, v[i].end - v[i].start + 0.15))) * sr); } }
         o.pitch = pick->pitch; if (now.on && now.steps.size() > 0) { o.pattern = now; const auto& h = s.info.hits; for (auto& q : o.pattern.steps) { const double at = q.slice < (int) h.size() ? h[(size_t) q.slice].time : 0; const Note* near = &v[0]; for (auto& x : v) if (std::abs (x.start - at) < std::abs (near->start - at)) near = &x; q.semis += near->pitch - o.pitch; q.slice = 0; } }
-        else { o.pattern.on = true; o.pattern.beats = std::max (1.0, s.info.beats); const double k = s.info.bpm / 60; for (auto& x : v) { Step q; q.beat = x.start * k; if (q.beat >= o.pattern.beats - 0.01) continue; q.semis = x.pitch - o.pitch; q.velocity = juce::jlimit (0.3f, 1.0f, x.velocity); q.length = (float) std::max (0.1, (x.end - x.start) * k); o.pattern.steps.push_back (q); } }
+        else { o.pattern.on = true; o.pattern.beats = std::max (1.0, s.info.beats); const double k = s.info.bpm / 60; for (auto& x : v) { if (std::abs (x.pitch - o.pitch) > 24) continue; o.hold = std::max (o.hold, x.end - x.start); Step q; q.beat = x.start * k; if (q.beat >= o.pattern.beats - 0.01) continue; q.semis = x.pitch - o.pitch; q.velocity = juce::jlimit (0.3f, 1.0f, x.velocity); q.length = (float) std::max (0.1, (x.end - x.start) * k); o.pattern.steps.push_back (q); } }
     }
     else o.pattern = now;
     i0 = juce::jlimit (0, n - 1, i0); i1 = juce::jlimit (i0 + 1, n, i1); if (i1 - i0 < (int) (0.02 * sr)) { e = T ("Der Klang ist zu kurz zum Klonen."); return false; } o.audio.setSize (a.getNumChannels(), i1 - i0); for (int c = 0; c < a.getNumChannels(); ++c) o.audio.copyFrom (c, 0, a, c, i0, i1 - i0); const int f = std::min ((i1 - i0) / 4, (int) (0.006 * sr)); if (i1 < n) o.audio.applyGainRamp (i1 - i0 - f, f, 1, 0); o.peak = o.audio.getMagnitude (0, i1 - i0); if (o.peak < 1e-4f) { e = T ("Der Klang ist zu leise zum Klonen."); return false; } return true;
@@ -49,7 +49,12 @@ bool Cloner::start (int s, int quality, juce::String& e, std::function<void (juc
 void Cloner::cancel() { if (! busy()) return; if (match != nullptr) match->getMatcher().cancel(); slot = -1; from = nullptr; done = nullptr; started = false; }
 float Cloner::progress() const { return ! busy() ? 0.0f : ! started ? 0.02f : std::max (0.02f, match->getMatcher().progress()); }
 
-Source::Ptr Cloner::render (const juce::MemoryBlock& patch, int note, double hold, float gain, const Source& like, float wantPeak)
+Source::Ptr Cloner::render (const juce::MemoryBlock& patch, int note, double hold, float gain, const Source& like, float wantPeak, const std::set<int>& keys)
+{
+    auto one = play (patch, note, hold, gain, like, wantPeak); if (one == nullptr) return nullptr; for (int k : keys) if (k != 0 && note + k >= 0 && note + k <= 127) if (auto q = play (patch, note + k, hold, one->patchGain, like, 0)) one->tuned[k] = q; return one;
+}
+std::set<int> Cloner::keysOf (const Pattern& p) { std::set<int> k; for (auto& s : p.steps) k.insert (s.semis); return k; }
+Source::Ptr Cloner::play (const juce::MemoryBlock& patch, int note, double hold, float gain, const Source& like, float wantPeak)
 {
     auto& r = get (player); r.setNonRealtime (true); constexpr double sr = 48000; constexpr int bs = 512; r.setStateInformation (patch.getData(), (int) patch.getSize()); r.prepareToPlay (sr, bs); Buffer b (2, bs), all (2, (int) (7 * sr)); all.clear(); juce::MidiBuffer m; for (int i = 0; i < 4; ++i) { b.clear(); m.clear(); r.processBlock (b, m); }
     const int off = (int) (hold * sr); int len = 0, quiet = 0; bool down = true; float peak = 0;
@@ -68,14 +73,14 @@ void Cloner::timerCallback()
     if (editSlot >= 0)
     {
         if (proc.slot (editSlot).source != editing) { endEdit(); return; } auto v = read(); const auto t = juce::Time::getMillisecondCounter(); if (v != newer) { newer = std::move (v); changedAt = t; }
-        if (newer != values && t - changedAt > 250) { values = newer; juce::MemoryBlock m; lab->getStateInformation (m); if (auto q = render (m, editing->patchNote, editing->patchHold, editing->patchGain, *editing, 0)) { q->info.key = editing->info.key; const auto name = proc.slot (editSlot).name; editing = q; proc.setSource (editSlot, q, name, false); } }
+        if (newer != values && t - changedAt > 250) { values = newer; juce::MemoryBlock m; lab->getStateInformation (m); if (auto q = render (m, editing->patchNote, editing->patchHold, editing->patchGain, *editing, 0, isDrum (editing->info.role) ? std::set<int>() : keysOf (proc.slot (editSlot).pattern))) { q->info.key = editing->info.key; const auto name = proc.slot (editSlot).name; editing = q; proc.setSource (editSlot, q, name, false); } }
     }
     else if (! busy()) stopTimer();
 }
 void Cloner::finish()
 {
     const int s = slot; auto src = from; auto d = std::move (done); slot = -1; from = nullptr; started = false; if (proc.slot (s).source != src) return; auto& m = *match; if (m.getMatcher().results().empty()) { if (d) d (T ("Der Klang ließ sich nicht nachbauen."), 0); return; }
-    m.applyMatchResult (0); const int score = m.getMatcher().bestScore(); juce::MemoryBlock patch; m.getStateInformation (patch); const auto& a = m.getReferenceAnalysis(); const double len = piece.audio.getNumSamples() / piece.sr; auto q = render (patch, a.midiNote, piece.tonal ? std::min (4.0, std::max (0.1, len - 0.1)) : std::min (1.5, len), 1, *src, piece.peak); if (q == nullptr) { if (d) d (T ("Der Klang ließ sich nicht nachbauen."), 0); return; }
+    m.applyMatchResult (0); const int score = m.getMatcher().bestScore(); juce::MemoryBlock patch; m.getStateInformation (patch); const auto& a = m.getReferenceAnalysis(); const double len = piece.audio.getNumSamples() / piece.sr; auto q = render (patch, a.midiNote, piece.tonal ? std::min (4.0, std::max (piece.hold, std::max (0.1, len - 0.1))) : std::min (1.5, len), 1, *src, piece.peak, piece.tonal ? keysOf (piece.pattern) : std::set<int>()); if (q == nullptr) { if (d) d (T ("Der Klang ließ sich nicht nachbauen."), 0); return; }
     proc.setSource (s, q, proc.slot (s).name, false); if (src->info.isLoop) proc.setPattern (s, piece.pattern); proc.params.set (s, pPlay, 2); proc.params.set (s, pRebuild, 0); if (d) d ({}, score);
 }
 

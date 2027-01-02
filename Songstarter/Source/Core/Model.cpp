@@ -6,12 +6,20 @@ Transcriber::Options Source::options() const
 {
     Transcriber::Options o; o.loop = info.isLoop; if (info.role == Role::bass) { o.mono = true; o.lowest = 21; o.highest = 72; } else if (info.role == Role::vocal || info.role == Role::lead) o.mono = false; return o;
 }
+// The net hears low notes late and lets go of them early. The strokes of the recording say where they really begin, its level where they end.
+static void settleNotes (std::vector<Note>& v, const Buffer& b, double sr, const std::vector<Hit>& hits)
+{
+    const int hop = (int) (0.01 * sr), n = b.getNumSamples() / std::max (1, hop); if (n < 4) return; std::vector<float> lev ((size_t) n); for (int i = 0; i < n; ++i) { float s = 0; for (int c = 0; c < b.getNumChannels(); ++c) s = std::max (s, b.getRMSLevel (c, i * hop, hop)); lev[(size_t) i] = s; }
+    std::sort (v.begin(), v.end(), [] (auto& x, auto& y) { return x.start < y.start; }); auto at = [&] (double t) { return juce::jlimit (0, n - 1, (int) (t * sr / hop)); };
+    for (size_t i = 0; i < v.size(); ++i) { auto& q = v[i]; const double floor = i > 0 ? v[i - 1].start + 0.03 : -1; double best = -1; float how = 0; for (auto& h : hits) if (h.time > floor && h.time > q.start - 0.19 && h.time < q.start + 0.05) { const float w = (0.2f + h.strength) * (1 - 2.0f * (float) std::abs (h.time - q.start)); if (w > how) { how = w; best = h.time; } } if (best >= 0) q.start = best; }
+    for (size_t i = 0; i < v.size(); ++i) { auto& q = v[i]; const double stop = i + 1 < v.size() ? v[i + 1].start : n * hop / sr; if (q.end >= stop) { if (i + 1 < v.size()) q.end = std::max (q.start + 0.02, stop); continue; } float top = 0; for (int k = at (q.start); k <= at (q.end); ++k) top = std::max (top, lev[(size_t) k]); int k = at (q.end); while (k + 1 < n && (k + 1) * hop / sr < stop && lev[(size_t) k + 1] > top * 0.1f && lev[(size_t) k + 1] < lev[(size_t) k] * 1.4f) ++k; q.end = std::min (stop, std::max (q.end, (k + 1) * hop / sr)); }
+}
 const std::vector<Note>& Source::notes (const std::function<bool (float)>& progress)
 {
-    std::lock_guard<std::mutex> l (lock); if (! ready.load()) { if (clip != nullptr && ! isDrum (info.role)) { Buffer part (clip->audio.getNumChannels(), std::min (clip->length(), std::max (1024, (int) std::lround (info.loopSeconds * clip->sr)))); for (int c = 0; c < part.getNumChannels(); ++c) part.copyFrom (c, 0, clip->audio, c, 0, std::min (part.getNumSamples(), clip->length())); bool given = false; auto n = Transcriber::transcribe (part, clip->sr, options(), [&] (float p) { if (progress && ! progress (p)) given = true; return ! given; }); if (given) return found; found = std::move (n); } ready = true; }
+    std::lock_guard<std::mutex> l (lock); if (! ready.load()) { if (clip != nullptr && ! isDrum (info.role)) { Buffer part (clip->audio.getNumChannels(), std::min (clip->length(), std::max (1024, (int) std::lround (info.loopSeconds * clip->sr)))); for (int c = 0; c < part.getNumChannels(); ++c) part.copyFrom (c, 0, clip->audio, c, 0, std::min (part.getNumSamples(), clip->length())); bool given = false; auto n = Transcriber::transcribe (part, clip->sr, options(), [&] (float p) { if (progress && ! progress (p)) given = true; return ! given; }); if (given) return found; if (options().mono) settleNotes (n, part, clip->sr, info.hits); found = std::move (n); } ready = true; }
     return found;
 }
-Source::Ptr Source::copy() const { auto s = std::make_shared<Source>(); s->clip = clip; s->info = info; s->file = file; s->origin = origin; s->patch = patch; s->patchNote = patchNote; s->patchHold = patchHold; s->patchGain = patchGain; std::lock_guard<std::mutex> l (lock); s->found = found; s->ready = ready.load(); return s; }
+Source::Ptr Source::copy() const { auto s = std::make_shared<Source>(); s->clip = clip; s->info = info; s->file = file; s->origin = origin; s->patch = patch; s->patchNote = patchNote; s->patchHold = patchHold; s->patchGain = patchGain; s->tuned = tuned; std::lock_guard<std::mutex> l (lock); s->found = found; s->ready = ready.load(); return s; }
 
 Source::Ptr makeSource (Clip::Ptr c, const juce::String& name, const juce::String& file) { auto s = std::make_shared<Source>(); s->clip = c; s->file = file; s->info = analyse (c->audio, c->sr, name); s->origin = s->info.isLoop ? "loop" : "shot"; return s; }
 
