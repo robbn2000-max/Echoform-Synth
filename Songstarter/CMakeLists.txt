@@ -40,10 +40,12 @@ set_target_properties(SongstarterData PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 set(CORE Source/Core/Common.cpp Source/Core/Transcriber.cpp Source/Core/Analysis.cpp Source/Core/Stretch.cpp Source/Core/Sculptor.cpp Source/Core/Model.cpp
   Source/Core/Renderer.cpp Source/Core/Engine.cpp Source/Core/Separator.cpp Source/Params.cpp Source/Processor.cpp Source/Library.cpp Source/Cloner.cpp)
-set(UI Source/Ui/Editor.cpp)
+set(UI Source/Ui/Editor.cpp Source/Ui/Look.cpp)
 set(DEFS JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_DISPLAY_SPLASH_SCREEN=0 JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_FLAC=1 JUCE_USE_OGGVORBIS=1)
 
 # all of CELL as a library: its presets and its sound matcher make the single sounds, its look is the look of Songstarter
+juce_add_binary_data(SongstarterFonts NAMESPACE SongstarterFonts HEADER_NAME SongstarterFonts.h SOURCES Resources/Fonts/Roboto-Regular.ttf Resources/Fonts/Roboto-Medium.ttf)
+set_target_properties(SongstarterFonts PROPERTIES POSITION_INDEPENDENT_CODE ON)
 juce_add_binary_data(CellFontData NAMESPACE CellFonts SOURCES
   ${CELL}/Resources/Fonts/ChakraPetch-Medium.ttf ${CELL}/Resources/Fonts/ChakraPetch-SemiBold.ttf ${CELL}/Resources/Fonts/ChakraPetch-Bold.ttf ${CELL}/Resources/Fonts/ShareTechMono-Regular.ttf
   ${CELL}/Resources/Fonts/BarlowSemiCondensed-Medium.ttf ${CELL}/Resources/Fonts/BarlowSemiCondensed-SemiBold.ttf ${CELL}/Resources/Fonts/BarlowSemiCondensed-Bold.ttf)
@@ -51,13 +53,13 @@ juce_add_binary_data(CellPresetData NAMESPACE CellLibrary HEADER_NAME CellLibrar
 set_target_properties(CellFontData CellPresetData PROPERTIES POSITION_INDEPENDENT_CODE ON)
 file(GLOB CELL_SOURCES ${CELL}/Source/*.cpp)
 set_source_files_properties(${CELL_SOURCES} PROPERTIES COMPILE_DEFINITIONS "createPluginFilter=createCellFilter")
-set(CORE_LIBS RubberBand SongstarterData CellFontData CellPresetData juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
+set(CORE_LIBS RubberBand SongstarterData SongstarterFonts CellFontData CellPresetData juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
 
 juce_add_plugin(Songstarter COMPANY_NAME "CELL Audio" COMPANY_WEBSITE "https://example.invalid" BUNDLE_ID "audio.echoform.songstarter" PLUGIN_MANUFACTURER_CODE Echf PLUGIN_CODE Sgs1
   FORMATS VST3 Standalone PRODUCT_NAME "Songstarter" IS_SYNTH TRUE NEEDS_MIDI_INPUT TRUE NEEDS_MIDI_OUTPUT FALSE IS_MIDI_EFFECT FALSE EDITOR_WANTS_KEYBOARD_FOCUS FALSE VST3_CATEGORIES Instrument Sampler Drum COPY_PLUGIN_AFTER_BUILD FALSE)
 target_sources(Songstarter PRIVATE ${CORE} ${UI} ${CELL_SOURCES})
 target_compile_definitions(Songstarter PUBLIC ${DEFS})
-target_link_libraries(Songstarter PRIVATE RubberBand SongstarterData CellFontData CellPresetData juce::juce_audio_utils juce::juce_dsp PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags)
+target_link_libraries(Songstarter PRIVATE RubberBand SongstarterData SongstarterFonts CellFontData CellPresetData juce::juce_audio_utils juce::juce_dsp PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags)
 
 option(SONGSTARTER_BUILD_TESTS "Build the headless tests" ON)
 if(SONGSTARTER_BUILD_TESTS)

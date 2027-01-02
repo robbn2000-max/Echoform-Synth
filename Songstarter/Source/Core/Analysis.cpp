@@ -50,6 +50,7 @@ NameHints hintsFromName (const juce::String& fileName)
     auto has = [&] (std::initializer_list<const char*> l) { for (auto* x : l) if (low.contains (x)) return true; return false; };
     h.songstarter = has ({ "songstarter", "song_starter", "song starter", "starter" }); h.loop = has ({ "loop", "break", "groove", "top" }) || h.songstarter; h.oneShot = has ({ "one_shot", "oneshot", "one shot", "one-shot" });
     if (h.songstarter) h.role = Role::mix;
+    else if (has ({ "drum_loop", "drums_", "kick_snare", "kick snare" }) && ! has ({ "perc_loop" })) h.role = Role::drums;
     else if (has ({ "hihat", "hi_hat", "hi-hat", "hi hat", "hat_", "hats", "_hh", "ride", "cymbal" })) h.role = Role::hat;
     else if (has ({ "drum", "break", "beat", "full_loop", "kick_snare", "kit_" })) h.role = Role::drums;
     else if (has ({ "kick", "_bd" })) h.role = Role::kick; else if (has ({ "snare", "clap", "rimshot", "_rim" })) h.role = Role::snare;

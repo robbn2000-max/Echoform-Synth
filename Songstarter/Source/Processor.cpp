@@ -238,7 +238,7 @@ void Processor::writeState (juce::OutputStream& out, const PresetMeta& head, int
         };
         const int at = store (i.source->clip); o->setProperty ("audio", at); o->setProperty ("gain", scales[ids[(size_t) at]]); if (! i.source->tuned.empty()) { juce::Array<juce::var> t; for (auto& q : i.source->tuned) { const int k = store (q.second->clip); t.add (q.first); t.add (k); t.add (scales[ids[(size_t) k]]); } o->setProperty ("tuned", t); } slots.add (v);
     }
-    if (only < 0) packed = keep; auto* body = new juce::DynamicObject(); juce::var bv (body); body->setProperty ("slots", slots); body->setProperty ("audio", (int) keep.size()); auto* g = new juce::DynamicObject(); for (auto* id : { "master", "keyroot", "keymode", "keyauto", "transpose", "limiter" }) g->setProperty (id, params.state.getRawParameterValue (id)->load()); body->setProperty ("song", juce::var (g)); body->setProperty ("width", uiWidth.load()); body->setProperty ("tube", tube.load());
+    if (only < 0) packed = keep; auto* body = new juce::DynamicObject(); juce::var bv (body); body->setProperty ("slots", slots); body->setProperty ("audio", (int) keep.size()); auto* g = new juce::DynamicObject(); for (auto* id : { "master", "keyroot", "keymode", "keyauto", "transpose", "limiter" }) g->setProperty (id, params.state.getRawParameterValue (id)->load()); body->setProperty ("song", juce::var (g)); body->setProperty ("width", uiWidth.load()); body->setProperty ("crt", tube.load());
     auto m = head; m.slots = slots.size(); const auto a = juce::JSON::toString (m.toVar(), true), b = juce::JSON::toString (bv, true); out.writeInt (kMagic); out.writeInt (1); out.writeInt ((int) a.getNumBytesAsUTF8()); out.write (a.toRawUTF8(), a.getNumBytesAsUTF8()); out.writeInt ((int) b.getNumBytesAsUTF8()); out.write (b.toRawUTF8(), b.getNumBytesAsUTF8());
     for (auto& q : keep) { out.writeInt ((int) q.flac.getSize()); out.write (q.flac.getData(), q.flac.getSize()); }
 }
@@ -262,7 +262,7 @@ bool Processor::readState (juce::InputStream& in, juce::String& e, int into)
     }
     if (into >= 0) { if (params.get (into, pDuckBy) >= 3) params.set (into, pDuckBy, 1); update(); sendChangeMessage(); return true; }
     for (int s = 0; s < kSlots; ++s) if (! seen[s]) params.resetSlot (s);
-    meta = PresetMeta::fromVar (head); if (getPlayHead() == nullptr && meta.bpm > 0) bpm = meta.bpm; if (const int w = body["width"]; w > 300) uiWidth = w; if (body.hasProperty ("tube")) tube = (bool) body["tube"];
+    meta = PresetMeta::fromVar (head); if (getPlayHead() == nullptr && meta.bpm > 0) bpm = meta.bpm; if (const int w = body["width"]; w > 300) uiWidth = w; if (body.hasProperty ("crt")) tube = (bool) body["crt"];
     if (auto* g = body["song"].getDynamicObject()) for (auto& q : g->getProperties()) if (auto* p = params.state.getParameter (q.name.toString())) p->setValueNotifyingHost (p->convertTo0to1 ((float) q.value));
     update(); sendChangeMessage(); return true;
 }

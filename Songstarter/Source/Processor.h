@@ -75,7 +75,7 @@ public:
     int getNumPrograms() override { return 1; } int getCurrentProgram() override { return 0; } void setCurrentProgram (int) override {} const juce::String getProgramName (int) override { return {}; } void changeProgramName (int, const juce::String&) override {}
     void getStateInformation (juce::MemoryBlock&) override; void setStateInformation (const void*, int) override;
     void hostChord (int root, int mask);                                 // the chord track, where the host tells it
-    std::atomic<float> level { 0 }; std::atomic<int> uiWidth { 1240 }; std::atomic<bool> tube { true };
+    std::atomic<float> level { 0 }; std::atomic<int> uiWidth { 1240 }; std::atomic<bool> tube { false };
 private:
     static BusesProperties buses(); void timerCallback() override; RenderSpec specFor (int slot) const; void publish (int slot); void listen (const float* l, const float* r, int n);
     mutable juce::CriticalSection model, textLock; SlotInfo info[kSlots]; juce::String jobLabel; std::atomic<bool> jobCancel { false }; juce::ThreadPool jobs { 1 };

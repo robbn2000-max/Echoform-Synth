@@ -1,18 +1,18 @@
 #pragma once
 #include "../Library.h"
+#include "Look.h"
 #include "../../../Source/UiComponents.h"
 #include "../../../Source/PresetLibrary.h"
 
 namespace st
 {
-namespace Theme = ef::Theme; namespace Col = ef::Colours;
 inline juce::Colour roleColour (Role r)
 {
     switch (r)
     {
-        case Role::drums: return juce::Colour (0xffd2694a); case Role::kick: return Col::synth; case Role::snare: return Col::sampler; case Role::hat: return juce::Colour (0xffd9b84a); case Role::percussion: return juce::Colour (0xff86ab54);
-        case Role::bass: return juce::Colour (0xff9a68b8); case Role::chords: return Col::import; case Role::lead: return juce::Colour (0xff5d93cf); case Role::pad: return Col::fx; case Role::vocal: return juce::Colour (0xffcf7fa6); case Role::guitar: return juce::Colour (0xffb9554e);
-        case Role::piano: return juce::Colour (0xff6fb39a); case Role::fx: return juce::Colour (0xff7f93a6); case Role::mix: return Col::amber; default: return Col::dim;
+        case Role::drums: return juce::Colour (0xffff7f4d); case Role::kick: return juce::Colour (0xffff5a57); case Role::snare: return juce::Colour (0xffffb648); case Role::hat: return juce::Colour (0xff62dcec); case Role::percussion: return juce::Colour (0xffff6f9c);
+        case Role::bass: return juce::Colour (0xffb184ff); case Role::chords: return juce::Colour (0xff6c96ff); case Role::lead: return juce::Colour (0xff4fb8ff); case Role::pad: return juce::Colour (0xff918eff); case Role::vocal: return juce::Colour (0xfff083cf); case Role::guitar: return juce::Colour (0xffe3a06c);
+        case Role::piano: return juce::Colour (0xff63d391); case Role::fx: return juce::Colour (0xff9aa9bd); case Role::mix: return juce::Colour (0xffffcc55); default: return Col::dim;
     }
 }
 
@@ -47,13 +47,14 @@ public:
         if (slot == bound) return; bound = slot; sa = nullptr; ca = nullptr; ba = nullptr; auto& q = *proc.params.state.getParameter (paramId (slot, k));
         if (d.kind == Def::number) sa = std::make_unique<juce::SliderParameterAttachment> (q, slider); else if (d.kind == Def::choice) ca = std::make_unique<juce::ComboBoxParameterAttachment> (q, combo); else ba = std::make_unique<juce::ButtonParameterAttachment> (q, button); repaint();
     }
+    void tint (juce::Colour c) { slider.setColour (juce::Slider::rotarySliderFillColourId, c); button.setColour (juce::ToggleButton::tickColourId, c); repaint(); }
     bool wide() const { return d.kind == Def::choice; }
     void paint (juce::Graphics& g) override
     {
-        g.setColour (Col::text.withAlpha (isEnabled() ? 1.0f : 0.4f)); g.setFont (juce::FontOptions (11.0f, juce::Font::bold)); const auto up = Theme::upper (name);
-        if (d.kind != Def::number) { g.drawFittedText (up, getLocalBounds().withHeight (14).reduced (2, 0), juce::Justification::centred, 1, 0.6f); return; }
-        g.drawFittedText (up, 0, getHeight() - 30, getWidth(), 14, juce::Justification::centred, 1, 0.7f); const auto w = juce::Rectangle<float> (0, (float) getHeight() - 15, (float) getWidth(), 15).reduced (4, 0.5f); Theme::lcdWindow (g, w);
-        g.setColour (Col::lcdInk); g.setFont (Theme::mono (12)); g.drawFittedText (d.text ((float) slider.getValue()), w.toNearestInt(), juce::Justification::centred, 1, 0.7f);
+        const float a = isEnabled() ? 1.0f : 0.4f; g.setColour (Col::dim.withAlpha (a)); g.setFont (Theme::browser (12.5f));
+        if (d.kind != Def::number) { g.drawFittedText (name, getLocalBounds().withHeight (14).reduced (2, 0), juce::Justification::centred, 1, 0.7f); return; }
+        g.drawFittedText (name, 0, getHeight() - 15, getWidth(), 14, juce::Justification::centred, 1, 0.75f);
+        g.setColour (Col::text.withAlpha (a)); g.drawFittedText (d.text ((float) slider.getValue()), 0, getHeight() - 30, getWidth(), 14, juce::Justification::centred, 1, 0.75f);
     }
     void resized() override { auto r = getLocalBounds(); if (d.kind == Def::number) slider.setBounds (r.withTrimmedBottom (30).reduced (4, 1)); else { r = r.withTrimmedTop (18).withHeight (24).reduced (3, 0); combo.setBounds (r); button.setBounds (r.withSizeKeepingCentre (std::min (56, r.getWidth()), 24)); } }
     const int k;
@@ -69,8 +70,9 @@ public:
     Box (Processor& p, const juce::String& t, juce::Colour c, std::initializer_list<std::initializer_list<int>> lines) : title (t), colour (c)
     { for (auto& l : lines) { rows.push_back ({}); for (int k : l) { auto* q = all.add (new Ctl (p, k, c)); addAndMakeVisible (q); rows.back().push_back (q); } } }
     void bind (int s) { for (auto* q : all) q->bind (s); }
+    void tint (juce::Colour c) { for (auto* q : all) q->tint (c); }
     float units() const { float m = 0; for (auto& r : rows) { float u = 0; for (auto* q : r) u += q->wide() ? 1.55f : 1.0f; m = std::max (m, u); } return m; }
-    void paint (juce::Graphics& g) override { Theme::metalPanel (g, *this, getLocalBounds().toFloat(), Col::panel); Theme::labelPlate (g, { 10, 5, std::min ((float) getWidth() - 20, 24.0f + 8.2f * (float) title.length()), 16 }, Theme::upper (title), colour); }
+    void paint (juce::Graphics& g) override { Theme::panel (g, getLocalBounds().toFloat(), Col::panelHi); Theme::title (g, { 13, 6, (float) getWidth() - 20, 18 }, title); }
     void resized() override
     {
         auto r = getLocalBounds().reduced (10, 6).withTrimmedTop (20); const int h = r.getHeight() / std::max (1, (int) rows.size()), unit = std::min (96, (int) ((float) r.getWidth() / std::max (1.0f, units())));
@@ -81,8 +83,9 @@ private:
 };
 
 inline void styleField (juce::TextEditor& e, const juce::String& empty)
-{ e.setColour (juce::TextEditor::backgroundColourId, Col::slot); e.setColour (juce::TextEditor::outlineColourId, Col::ink); e.setColour (juce::TextEditor::focusedOutlineColourId, Col::import); e.setColour (juce::TextEditor::textColourId, Col::phosphor); e.setFont (Theme::browser (15)); e.setTextToShowWhenEmpty (empty, Col::phosphor.withAlpha (0.45f)); }
-inline void styleKey (juce::TextButton& b, juce::Colour on, bool toggles) { b.setColour (juce::TextButton::buttonColourId, juce::Colour (0xffd3c9b1)); b.setColour (juce::TextButton::buttonOnColourId, on); b.setColour (juce::TextButton::textColourOffId, Col::text); b.setColour (juce::TextButton::textColourOnId, Col::ink); b.setClickingTogglesState (toggles); }
+{ e.setColour (juce::TextEditor::backgroundColourId, Col::slot); e.setColour (juce::TextEditor::textColourId, Col::text); e.setFont (Theme::browser (14.5f)); e.setIndents (8, 0); e.setJustification (juce::Justification::centredLeft); e.setTextToShowWhenEmpty (empty, Col::dim.withAlpha (0.8f)); }
+inline void styleKey (juce::TextButton& b, juce::Colour on, bool toggles) { b.setColour (juce::TextButton::buttonColourId, Col::raised); b.setColour (juce::TextButton::buttonOnColourId, on); b.setColour (juce::TextButton::textColourOffId, Col::text); b.setColour (juce::TextButton::textColourOnId, Col::ink); b.setClickingTogglesState (toggles); }
+inline void styleTab (juce::TextButton& b, juce::Colour on) { styleKey (b, on, true); b.getProperties().set ("tab", true); }
 
 // something to take hold of and drag out of the window, into the host or onto the desktop
 class DragOut : public juce::Component, public juce::SettableTooltipClient
@@ -91,8 +94,8 @@ public:
     DragOut (const juce::String& t, juce::Colour c, std::function<juce::File()> make) : text (t), colour (c), maker (std::move (make)) { setMouseCursor (juce::MouseCursor::DraggingHandCursor); }
     void paint (juce::Graphics& g) override
     {
-        auto r = getLocalBounds().toFloat().reduced (1); g.setColour (Col::ink); g.fillRoundedRectangle (r, 4); auto f = r.reduced (1.5f); g.setColour (colour.darker (isMouseOver() ? 0.0f : 0.12f)); g.fillRoundedRectangle (f, 3); g.setColour (Col::ink.withAlpha (0.6f));
-        for (int i = 0; i < 3; ++i) for (int k = 0; k < 2; ++k) g.fillEllipse (f.getX() + 6 + 4.0f * (float) k, f.getCentreY() - 6 + 5.0f * (float) i, 2, 2); g.setColour (Col::ink); g.setFont (juce::FontOptions (12.5f, juce::Font::bold)); g.drawFittedText (text, f.withTrimmedLeft (15).toNearestInt(), juce::Justification::centred, 1, 0.7f);
+        const auto r = getLocalBounds().toFloat(); const bool over = isMouseOver(); g.setColour (over ? colour : Col::raised); g.fillRoundedRectangle (r, 4); g.setColour (over ? Col::ink : colour); for (int i = 0; i < 3; ++i) for (int k = 0; k < 2; ++k) g.fillEllipse (r.getX() + 8 + 4.5f * (float) k, r.getCentreY() - 6 + 5.0f * (float) i, 2, 2);
+        g.setColour (over ? Col::ink : Col::text); g.setFont (Theme::browser (13.5f, true)); g.drawFittedText (text, r.withTrimmedLeft (17).toNearestInt(), juce::Justification::centred, 1, 0.7f);
     }
     void mouseEnter (const juce::MouseEvent&) override { repaint(); } void mouseExit (const juce::MouseEvent&) override { repaint(); } void mouseDown (const juce::MouseEvent&) override { busy = false; }
     void mouseDrag (const juce::MouseEvent& e) override { if (busy || e.getDistanceFromDragStart() < 6) return; busy = true; const auto f = maker(); if (f.existsAsFile()) juce::DragAndDropContainer::performExternalDragDropOfFiles ({ f.getFullPathName() }, false, this); }

@@ -18,7 +18,7 @@ public:
     void setTube (bool on);
 private:
     void timerCallback() override; juce::Point<int> inside (int x, int y) const;
-    Processor& proc; ef::EfLookAndFeel look; juce::Component stage; std::unique_ptr<Window> content; std::unique_ptr<ef::CrtScreen> crt; juce::TooltipWindow tips { this, 600 };
+    Processor& proc; Look look; juce::Component stage; std::unique_ptr<Window> content; std::unique_ptr<ef::CrtScreen> crt; juce::TooltipWindow tips { this, 600 };
 };
 
 class Window : public juce::Component, public juce::DragAndDropContainer, private juce::ChangeListener
