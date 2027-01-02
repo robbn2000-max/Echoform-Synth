@@ -41,13 +41,20 @@ std::vector<Stem> Separator::separate (const Clip& clip, juce::String& error, co
     const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("songstarter-stems", ""); dir.createDirectory(); struct Clean { juce::File d; ~Clean() { d.deleteRecursively(); } } clean { dir };
     if (! writeWav (dir.getChildFile ("input.wav"), clip.audio, clip.sr, 32)) { error = T ("Kein Platz für die Zwischendatei."); return out; }
     cmd.addArray ({ "--input", dir.getChildFile ("input.wav").getFullPathName(), "--output", dir.getFullPathName() }); juce::ChildProcess p; if (! p.start (cmd)) { error = T ("Die Stem Separation startet nicht."); return out; }
-    juce::String line, last; for (;;)
+    std::string line; juce::StringArray said; bool stop = false;      // stdout and stderr arrive together; bytes are kept until the line is complete, so umlauts stay whole
+    auto take = [&] (const std::string& raw) { const auto s = juce::String::fromUTF8 (raw.data(), (int) raw.size()).trim(); if (s.startsWith ("progress ")) { const auto r = s.substring (9).trim(); if (progress && ! progress (r.getFloatValue(), r.fromFirstOccurrenceOf (" ", false, false))) stop = true; } else if (s.isNotEmpty()) said.add (s); };
+    for (;;)
     {
-        char c[256]; const int n = p.readProcessOutput (c, sizeof (c)); if (n > 0) line += juce::String::fromUTF8 (c, n); else if (! p.isRunning()) break; else juce::Thread::sleep (30);
-        while (line.containsChar ('\n')) { const auto s = line.upToFirstOccurrenceOf ("\n", false, false).trim(); line = line.fromFirstOccurrenceOf ("\n", false, false); if (s.startsWith ("progress ")) { const auto r = s.substring (9).trim(); if (progress && ! progress (r.getFloatValue(), r.fromFirstOccurrenceOf (" ", false, false))) { p.kill(); error = T ("Abgebrochen."); return out; } } else if (s.isNotEmpty()) last = s; }
-        if (n <= 0 && progress && ! progress (-1, {})) { p.kill(); error = T ("Abgebrochen."); return out; }
+        char c[256]; const int n = p.readProcessOutput (c, sizeof (c)); if (n > 0) line.append (c, (size_t) n); else if (! p.isRunning()) break; else juce::Thread::sleep (30);
+        for (size_t at; ! stop && (at = line.find ('\n')) != std::string::npos;) { const auto s = line.substr (0, at); line.erase (0, at + 1); take (s); }
+        if (n <= 0 && progress && ! progress (-1, {})) stop = true; if (stop) { p.kill(); error = T ("Abgebrochen."); return out; }
     }
-    const auto list = juce::JSON::parse (dir.getChildFile ("stems.json")); auto* a = list["stems"].getArray(); if (p.getExitCode() != 0 || a == nullptr) { error = problem(); if (error.isEmpty()) error = T ("Die Stem Separation ist fehlgeschlagen: ") + last; return out; }      // the disk may have been pulled in between
+    take (line); const auto code = (int) p.getExitCode();
+    const auto list = juce::JSON::parse (dir.getChildFile ("stems.json")); auto* a = list["stems"].getArray(); if (code != 0 || a == nullptr)
+    {
+        home().getChildFile ("letzter-fehler.txt").replaceWithText (cmd.joinIntoString (" ") + "\nCode " + juce::String (code) + "\n\n" + said.joinIntoString ("\n") + "\n"); error = problem(); if (error.isNotEmpty()) return out;
+        auto last = said.isEmpty() ? T ("Das Programm startet nicht oder meldet nichts (Code ") + juce::String (code) + ")." : said[said.size() - 1]; if (last.length() > 110) last = last.substring (0, 110) + "..."; error = T ("Die Stem Separation ist fehlgeschlagen: ") + last; return out;
+    }      // the disk may have been pulled in between
     for (auto& s : *a) { juce::String e; if (auto c = readAudio (dir.getChildFile (s["file"].toString()), e)) { Stem q; q.clip = c; q.name = s["name"].toString(); q.role = roleFromId (s["role"].toString()); c->name = q.name; out.push_back (q); } }
     if (out.empty()) error = T ("Die Stem Separation hat keine Spuren geliefert."); return out;
 }

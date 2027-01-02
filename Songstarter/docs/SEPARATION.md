@@ -12,6 +12,14 @@ Songstarter ruft die Separation als eigenes Programm auf. So lässt sich das Mod
 
 Liegt etwas davon auf einer anderen Festplatte, prüft Songstarter vor dem Start alle absoluten Pfade aus `command` und nennt die Platte, wenn sie fehlt. Weitere nötige Pfade, zum Beispiel Modelle, stehen optional in `"requires": ["/Volumes/…/models"]`.
 
+**Cubase unter Rosetta:** Läuft Cubase als Intel-Programm auf Apple Silicon, startet macOS auch Kindprozesse zuerst als Intel. Ein Python mit reinen arm64-Bibliotheken bricht dann sofort ab. Deshalb die Architektur fest vorgeben, das schadet auch ohne Rosetta nicht:
+
+```json
+{ "command": ["/usr/bin/arch", "-arm64", "{home}/venv/bin/python", "{home}/separate.py"] }
+```
+
+**Fehlersuche:** stdout und stderr werden gelesen. Songstarter zeigt die letzte Zeile an und speichert die ganze Ausgabe samt Aufruf und Rückgabewert in `letzter-fehler.txt` in diesem Ordner.
+
 **Aufruf:** `<command> --input <input.wav> --output <Ordner>`. `input.wav` ist 32-bit-Float in der Abtastrate der Datei.
 
 **Ausgabe auf stdout**, eine Zeile pro Meldung, sofort geschrieben (flush): `progress 0.42 Schlagzeug zerlegen`
