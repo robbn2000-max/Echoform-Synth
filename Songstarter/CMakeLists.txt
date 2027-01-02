@@ -38,7 +38,7 @@ endif()
 juce_add_binary_data(SongstarterData NAMESPACE SongstarterData HEADER_NAME SongstarterData.h SOURCES Resources/basicpitch.bin)
 set_target_properties(SongstarterData PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-set(CORE Source/Core/Common.cpp Source/Core/Transcriber.cpp Source/Core/Analysis.cpp Source/Core/Stretch.cpp Source/Core/Sculptor.cpp Source/Core/Model.cpp
+set(CORE Source/Core/Common.cpp Source/Core/Transcriber.cpp Source/Core/Analysis.cpp Source/Core/Stretch.cpp Source/Core/Sculptor.cpp Source/Core/Glide.cpp Source/Core/Rhythm.cpp Source/Core/Model.cpp
   Source/Core/Renderer.cpp Source/Core/Engine.cpp Source/Core/Separator.cpp Source/Params.cpp Source/Processor.cpp Source/Library.cpp Source/Cloner.cpp)
 set(UI Source/Ui/Editor.cpp Source/Ui/Look.cpp)
 set(DEFS JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_DISPLAY_SPLASH_SCREEN=0 JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_FLAC=1 JUCE_USE_OGGVORBIS=1)

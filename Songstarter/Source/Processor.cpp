@@ -159,19 +159,31 @@ bool Processor::splitDrums (int from)
     return true;
 }
 
+Processor::Parts Processor::partsOf (const std::vector<Stem>& stems, const Source& src)
+{
+    Parts list; for (auto& s : stems)
+    {
+        // tempo, length and key belong to the whole loop; strokes and notes to the single part
+        auto q = std::make_shared<Source>(); q->clip = s.clip; q->file = src.file; q->origin = "stem"; q->info = src.info; q->info.role = s.role; q->info.hits = findHits (toMono (s.clip->audio), s.clip->sr); q->info.peak = s.clip->audio.getMagnitude (0, s.clip->length()); if (isDrum (s.role)) q->info.key = {}; list.push_back ({ q, s.name });
+    }
+    return list;
+}
+// the parts from slot s on, all with the gain of the whole, so that together they sound like the loop; the loop itself follows, silent
+int Processor::placeParts (int s, const Parts& parts, Source::Ptr whole)
+{
+    std::vector<int> to; for (int k = s; k < s + kSlots && to.size() < parts.size() + 1; ++k) if (const int i = k % kSlots; i == s || ! info[i].used()) to.push_back (i); if (to.size() < parts.size() + 1) return -1;
+    setSource (to.back(), whole, whole->clip->name.isNotEmpty() ? T ("Original: ") + whole->clip->name : juce::String ("Original")); const float level = params.get (to.back(), pLevel); params.set (to.back(), pDuckBy, 0); params.set (to.back(), pOn, 0);
+    for (size_t i = 0; i < parts.size(); ++i) { setSource (to[i], parts[i].first, parts[i].second); params.set (to[i], pLevel, level); params.set (to[i], pDuckBy, 0); params.set (to[i], pOn, 1); } return to.back();
+}
+
 void Processor::separateIntoSlots (Source::Ptr src, std::function<void (juce::String)> done)
 {
     if (src == nullptr || jobProgress.load() >= 0) return; jobCancel = false; jobProgress = 0; { const juce::ScopedLock l (textLock); jobLabel = T ("Loop wird zerlegt"); } juce::WeakReference<Processor> me (this);
     jobs.addJob ([this, me, src, done]
     {
         juce::String err; auto stems = Separator::separate (*src->clip, err, [this] (float p, const juce::String& t) { if (p >= 0) { jobProgress = juce::jlimit (0.0f, 1.0f, p); if (t.isNotEmpty()) { const juce::ScopedLock l (textLock); jobLabel = t; } } return ! jobCancel.load(); });
-        auto list = std::make_shared<std::vector<std::pair<Source::Ptr, juce::String>>>();
-        for (auto& s : stems)
-        {
-            // tempo, length and key belong to the whole loop; strokes and notes to the single part
-            auto q = std::make_shared<Source>(); q->clip = s.clip; q->file = src->file; q->origin = "stem"; q->info = src->info; q->info.role = s.role; q->info.hits = findHits (toMono (s.clip->audio), s.clip->sr); q->info.peak = s.clip->audio.getMagnitude (0, s.clip->length()); if (isDrum (s.role)) q->info.key = {}; list->push_back ({ q, s.name });
-        }
-        juce::MessageManager::callAsync ([me, list, err, done, src] { if (me == nullptr) return; auto& p = *me; p.jobProgress = -1; if (err.isEmpty() && ! list->empty()) { const auto key = src->info.key; p.clearAll(); p.meta.name = src->clip->name; p.meta.bpm = src->info.bpm; p.meta.key = key; int i = 0; for (auto& s : *list) if (i < kSlots) p.setSource (i++, s.first, s.second); } if (done) done (err); });
+        auto list = std::make_shared<Parts> (partsOf (stems, *src));
+        juce::MessageManager::callAsync ([me, list, err, done, src] { if (me == nullptr) return; auto& p = *me; p.jobProgress = -1; if (err.isEmpty() && ! list->empty()) { const auto key = src->info.key; p.clearAll(); p.meta.name = src->clip->name; p.meta.bpm = src->info.bpm; p.meta.key = key; p.placeParts (0, *list, src); } if (done) done (err); });
     });
 }
 
@@ -229,7 +241,7 @@ void Processor::writeState (juce::OutputStream& out, const PresetMeta& head, int
         const auto& a = i.source->info; o->setProperty ("bpm", a.bpm); o->setProperty ("beats", a.beats); o->setProperty ("seconds", a.loopSeconds); o->setProperty ("loop", a.isLoop); o->setProperty ("keyRoot", a.key.root); o->setProperty ("keyMinor", a.key.mode == Mode::minor); o->setProperty ("cents", a.cents);
         juce::Array<juce::var> h; for (auto& q : a.hits) { h.add (round (q.time, 1e6)); h.add (round (q.strength, 1000)); h.add (round (q.kick, 1000)); h.add (round (q.snare, 1000)); h.add (round (q.hat, 1000)); } o->setProperty ("hits", h);
         if (i.source->hasNotes()) { juce::Array<juce::var> n; for (auto& q : i.source->notes()) { n.add (round (q.start, 1e5)); n.add (round (q.end, 1e5)); n.add (q.pitch); n.add (round (q.velocity, 1000)); } o->setProperty ("notes", n); }
-        if (! i.pattern.steps.empty()) { juce::Array<juce::var> n; for (auto& q : i.pattern.steps) for (double x : { round (q.beat, 1e6), round (q.velocity, 1000), (double) q.slice, round (q.length, 1e4), (double) q.semis, (double) q.repeats, round (q.chance, 1000) }) n.add (x); o->setProperty ("steps", n); o->setProperty ("stepsOn", i.pattern.on); o->setProperty ("stepBeats", i.pattern.beats); }
+        if (! i.pattern.steps.empty()) { juce::Array<juce::var> n; for (auto& q : i.pattern.steps) for (double x : { round (q.beat, 1e6), round (q.velocity, 1000), (double) q.slice, round (q.length, 1e4), (double) q.semis, (double) q.repeats, round (q.chance, 1000) }) n.add (x); o->setProperty ("steps", n); { juce::Array<juce::var> t; for (size_t q = 0; q < i.pattern.steps.size(); ++q) if (i.pattern.steps[q].over) t.add ((int) q); if (! t.isEmpty()) o->setProperty ("stepsOver", t); } o->setProperty ("stepsOn", i.pattern.on); o->setProperty ("stepBeats", i.pattern.beats); }
         auto* p = new juce::DynamicObject(); for (int k = 0; k < kSlotParams; ++k) if (const float x = params.get (s, k); std::abs (x - def (k).def) > 1e-6f) p->setProperty (def (k).id, x); o->setProperty ("params", juce::var (p));
         // slots that share a recording store it once; what was packed before is taken from the store
         auto store = [&] (const Clip::Ptr& clip)
@@ -256,7 +268,7 @@ bool Processor::readState (juce::InputStream& in, juce::String& e, int into)
         if (auto* h = v["hits"].getArray()) for (int k = 0; k + 4 < h->size(); k += 5) { Hit q; q.time = (*h)[k]; q.strength = (float) (*h)[k + 1]; q.kick = (float) (*h)[k + 2]; q.snare = (float) (*h)[k + 3]; q.hat = (float) (*h)[k + 4]; i.hits.push_back (q); }
         if (auto* h = v["notes"].getArray()) { std::vector<Note> n; for (int k = 0; k + 3 < h->size(); k += 4) { Note q; q.start = (*h)[k]; q.end = (*h)[k + 1]; q.pitch = (*h)[k + 2]; q.velocity = (float) (*h)[k + 3]; n.push_back (q); } src->setNotes (std::move (n)); }
         if (auto* h = v["tuned"].getArray()) for (int k = 0; k + 2 < h->size(); k += 3) { const int c = (*h)[k + 1]; if (c < 0 || c >= (int) clips.size()) continue; if (! scaled[(size_t) c]) { scaled[(size_t) c] = true; if (const double g = (*h)[k + 2]; g > 1) clips[(size_t) c]->audio.applyGain ((float) g); } auto t = std::make_shared<Source>(); t->clip = clips[(size_t) c]; t->info = src->info; t->origin = src->origin; src->tuned[(int) (*h)[k]] = t; }
-        Pattern p; if (auto* h = v["steps"].getArray()) { p.on = v["stepsOn"]; p.beats = juce::jlimit (1.0, 256.0, (double) v["stepBeats"]); for (int k = 0; k + 6 < h->size(); k += 7) { Step q; q.beat = (*h)[k]; q.velocity = (float) (*h)[k + 1]; q.slice = (*h)[k + 2]; q.length = (float) (*h)[k + 3]; q.semis = (*h)[k + 4]; q.repeats = (*h)[k + 5]; q.chance = (float) (*h)[k + 6]; p.steps.push_back (q); } }
+        Pattern p; if (auto* h = v["steps"].getArray()) { p.on = v["stepsOn"]; p.beats = juce::jlimit (1.0, 256.0, (double) v["stepBeats"]); for (int k = 0; k + 6 < h->size(); k += 7) { Step q; q.beat = (*h)[k]; q.velocity = (float) (*h)[k + 1]; q.slice = (*h)[k + 2]; q.length = (float) (*h)[k + 3]; q.semis = (*h)[k + 4]; q.repeats = (*h)[k + 5]; q.chance = (float) (*h)[k + 6]; p.steps.push_back (q); } if (auto* t = v["stepsOver"].getArray()) for (auto& q : *t) if (const int at = q; at >= 0 && at < (int) p.steps.size()) p.steps[(size_t) at].over = true; }
         { const juce::ScopedLock l (model); info[s].source = src; info[s].name = v["name"].toString(); info[s].role = i.role; info[s].pattern = p; if (into >= 0) { wanted[s] = 0; renderer.forget (s); engine.slots[s].clear(); } }
         for (int k = 0; k < kSlotParams; ++k) { const auto& x = v["params"][def (k).id]; params.set (s, k, x.isVoid() ? def (k).def : (float) x); } publish (s);
     }
@@ -284,7 +296,11 @@ void Processor::restore (const Snapshot& q)
 void Processor::loadLater (int s, const juce::File& f, std::function<void (juce::String)> done)
 {
     ++pending[s]; juce::WeakReference<Processor> me (this); sendChangeMessage();
-    juce::Thread::launch ([me, s, f, done] { juce::String e; auto c = readAudio (f, e); auto src = c != nullptr ? makeSource (c, f.getFileName(), f.getFullPathName()) : Source::Ptr(); juce::MessageManager::callAsync ([me, s, f, e, src, done] { if (me == nullptr) return; --me->pending[s]; if (src != nullptr) me->setSource (s, src, Library::shortName (f)); else me->sendChangeMessage(); if (done) done (e); }); });
+    juce::Thread::launch ([me, s, f, done]
+    {
+        juce::String e; auto c = readAudio (f, e); auto src = c != nullptr ? makeSource (c, f.getFileName(), f.getFullPathName()) : Source::Ptr(); auto parts = std::make_shared<Parts>(); if (src != nullptr && src->info.isLoop) if (const auto d = Separator::prepared (f); d != juce::File()) *parts = partsOf (Separator::load (d), *src);
+        juce::MessageManager::callAsync ([me, s, f, e, src, done, parts] { if (me == nullptr) return; --me->pending[s]; auto err = e; if (src == nullptr) me->sendChangeMessage(); else if (parts->empty()) me->setSource (s, src, Library::shortName (f)); else if (me->placeParts (s, *parts, src) < 0) { me->setSource (s, src, Library::shortName (f)); err = T ("Für die ") + juce::String ((int) parts->size()) + T (" Elemente dieses Loops fehlen freie Plätze, er liegt als Ganzes hier."); } if (done) done (err); });
+    });
 }
 void Processor::findNotes (int s)
 {

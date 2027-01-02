@@ -11,8 +11,8 @@ struct Step
 {
     double beat = 0; float velocity = 0.8f; int slice = 0;            // which stroke of the recording sounds
     float length = 0;                                                 // quarter notes, 0 = as long as the recording
-    int semis = 0, repeats = 1; float chance = 1;
-    bool operator== (const Step& o) const { return beat == o.beat && velocity == o.velocity && slice == o.slice && length == o.length && semis == o.semis && repeats == o.repeats && chance == o.chance; }
+    int semis = 0, repeats = 1; float chance = 1; bool over = false;      // over: on top of what sounds, instead of taking its place
+    bool operator== (const Step& o) const { return beat == o.beat && velocity == o.velocity && slice == o.slice && length == o.length && semis == o.semis && repeats == o.repeats && chance == o.chance && over == o.over; }
 };
 struct Pattern { bool on = false; double beats = 4; std::vector<Step> steps; bool operator== (const Pattern& o) const { return on == o.on && beats == o.beats && steps == o.steps; } };
 

@@ -1,5 +1,6 @@
 // Headless tests of the Songstarter core.  CoreTests [group ...]
 //   CoreTests run <command> ...   tools for listening and comparing, see below
+#include "../Source/Core/Glide.h"
 #include "../Source/Core/Transcriber.h"
 #include "../Source/Core/Analysis.h"
 #include "../Source/Core/Stretch.h"
@@ -41,6 +42,30 @@ static Drums drums (double bpm, int bars, double sr)
 #include "../Source/Ui/Editor.h"
 #include "UiGroup.inc"
 
+static void testGlide()
+{
+    // a bass that slides: one note, a glide of an octave, the next note
+    const int n = 96000; Buffer b (2, n); double ph = 0; for (int i = 0; i < n; ++i) { const double t = i / 48000.0, semi = t < 0.8 ? 0 : t < 0.92 ? (t - 0.8) / 0.12 * 12 : t < 1.7 ? 12 : t < 1.8 ? 12 - (t - 1.7) / 0.1 * 12 : 0; ph += 48.0 * std::exp2 (semi / 12) / 48000; double v = 0; for (int h = 1; h <= 12; ++h) v += std::sin (6.283185307 * h * ph) / h; for (int c = 0; c < 2; ++c) b.setSample (c, i, (float) (v * 0.3)); }
+    const auto g = trackGlide (b, 48000, false); check (g.sure > 0.9f && g.glides == 2, "zwei Übergänge gefunden: " + juce::String (g.glides) + ", sicher " + juce::String (g.sure, 2)); SculptParams p; p.rebuild = 1; p.character = 1; p.noise = -1; Buffer o; check (sculptGlide (b, 48000, p, false, {}, o), "eine Stimme");
+    check (against (b, o) < -28, "nachgespielt ohne das Original klingt es gleich: " + juce::String (against (b, o), 1)); p.noise = 0; sculptGlide (b, 48000, p, false, {}, o); check (against (b, o) < -60, "mit Geräuschanteil ist es die Aufnahme: " + juce::String (against (b, o), 1));
+    p.wave = 0; p.character = 0; p.noise = -1; sculptGlide (b, 48000, p, false, {}, o); const auto g2 = trackGlide (o, 48000, false); float worst = 0; for (size_t i = 20; i + 20 < g2.f0.size(); ++i) worst = std::max (worst, std::abs (12 * std::log2 (g2.f0[i] / g.f0[i]))); check (worst < 1, "auch ein Sinus gleitet mit: " + juce::String (worst, 2) + " HT");
+}
+static void testRhythm()
+{
+    Rig r (92); r.add (0, kLoop + "../drums.wav"); const auto& src = *r.p.slot (0).source; const auto old = patternFromHits (src); juce::Random d (4711); int changed = 0, fits = 0; for (int i = 0; i < (int) rhythmStyles().size(); ++i) { if (! rhythmFits (src, Role::drums, i)) continue; ++fits; const auto p = newRhythm (src, Role::drums, i, 0.7f, d); changed += ! (p == old); for (auto& s : p.steps) if (s.beat < 0 || s.beat >= p.beats || s.slice < 0 || s.slice >= (int) src.info.hits.size()) { check (false, "Schritt außerhalb"); break; } }
+    check (fits >= 11 && changed >= fits - 1, "Rhythmus-Arten " + juce::String (fits) + ", geändert " + juce::String (changed)); std::vector<Pattern> seen; for (int i = 0; i < 12; ++i) { varyRhythm (r.p, 0, -1, 0.7f, d); bool is = false; for (auto& q : seen) is = is || q == r.p.slot (0).pattern; if (! is) seen.push_back (r.p.slot (0).pattern); } check (seen.size() >= 9, "jeder Klick anders: " + juce::String (seen.size()) + " von 12");
+    const auto a = r.run (200000, {}); check (a.getMagnitude (0, 200000) > 0.1f && a.getMagnitude (0, 200000) <= 1.0f, "klingt"); juce::MemoryBlock m; r.p.getStateInformation (m); Rig q (92); q.p.setStateInformation (m.getData(), (int) m.getSize()); int over = 0; for (size_t i = 0; i < q.p.slot (0).pattern.steps.size(); ++i) over += q.p.slot (0).pattern.steps[i].over == r.p.slot (0).pattern.steps[i].over; check (over == (int) r.p.slot (0).pattern.steps.size(), "gespeichert");
+    Pattern mine; mine.on = true; mine.steps.push_back ({}); r.p.setPattern (0, mine); for (int i = 0; i < 6; ++i) vary (r.p, 0, 1, d); check (r.p.slot (0).pattern == mine, "ein eigener Rhythmus bleibt beim Variieren");
+}
+static void testStems()
+{
+    const auto home = Separator::home(), conf = home.getChildFile ("separator.json"); if (conf.exists()) { std::cout << "  übersprungen\n"; return; } home.createDirectory(); const juce::File lib ("/tmp/st_stems"), loop (kLoop + "Strings.wav"); const auto dir = lib.getChildFile (loop.getFileNameWithoutExtension()); dir.createDirectory(); struct Clean { juce::File a, b; ~Clean() { a.deleteFile(); b.deleteRecursively(); } } clean { conf, lib }; conf.replaceWithText ("{\"library\":\"" + lib.getFullPathName() + "\"}");
+    juce::String e; const auto c = readAudio (loop, e); auto half = c->audio; half.applyGain (0.5f); writeWav (dir.getChildFile ("a.wav"), half, c->sr); writeWav (dir.getChildFile ("b.wav"), half, c->sr); auto note = [&] (bool ok, juce::int64 bytes) { dir.getChildFile ("stems.json").replaceWithText ("{\"checked\":" + juce::String (ok ? "true" : "false") + ",\"bytes\":" + juce::String (bytes) + ",\"stems\":[{\"file\":\"a.wav\",\"name\":\"Streicher\",\"role\":\"pad\"},{\"file\":\"b.wav\",\"name\":\"Rest\",\"role\":\"other\"}]}"); };
+    auto loaded = [&] (Rig& r) { bool done = false; r.p.loadLater (0, loop, [&] (juce::String) { done = true; }); waitFor ([&] { return done; }, 60); int n = 0; for (int i = 0; i < kSlots; ++i) n += r.p.slot (i).used(); return n; };
+    note (false, loop.getSize()); { Rig r (100); check (loaded (r) == 1, "nicht geprüft: Loop als Ganzes"); } note (true, 5); { Rig r (100); check (loaded (r) == 1, "andere Datei gleichen Namens"); } note (true, loop.getSize()); Rig r (100); const int n = loaded (r); check (n == 3 && r.p.slot (0).name == "Streicher" && r.p.slot (2).name.startsWith ("Original") && r.p.params.get (2, pOn) < 0.5f && r.p.params.get (0, pOn) > 0.5f, "zwei Stems und das stumme Original: " + juce::String (n));
+    r.p.params.limiter->store (0); const auto a = r.run (200000, {}); r.p.params.set (0, pOn, 0); r.p.params.set (1, pOn, 0); r.p.params.set (2, pOn, 1); r.h.ppq = 0; r.p.reset(); const auto b = r.run (200000, {}); check (against (b, a) < -40, "zusammen klingen die Stems wie das Original: " + juce::String (against (b, a), 1));
+}
+
 // beat script.txt: builds a song the way the plug-in does and writes it to files. One command per line:
 // bpm 86 | key Cm | load 1 file.wav | cell 2 Hochhaus Kick | layer 1 kick Hochhaus Kick | beat 2 Kick: Trap | set 1 drive 0.3 | split 1 | copy 1 2 | swap | clear 1 | vary 3 0.7 seed | render out.wav bars
 static int beat (const juce::File& f)
@@ -56,6 +81,7 @@ static int beat (const juce::File& f)
         else if (w[0] == "layer") { const auto lane = w[2] == "kick" ? Lane::kick : w[2] == "snare" ? Lane::snare : w[2] == "hat" ? Lane::hat : Lane::all; if (auto* q = cell (w.joinIntoString (" ", 3))) std::cout << "Layer in Slot " << p.addLayer (s, lane, p.cellSound (*q), q->name) + 1 << "\n"; }
         else if (w[0] == "beat") { for (auto& b : beats()) if (T (b.name) == rest) p.setPattern (s, patternOf (b)); } else if (w[0] == "split") std::cout << "split " << p.splitDrums (s) << "\n"; else if (w[0] == "copy") p.copySlot (s, w[2].getIntValue() - 1); else if (w[0] == "clear") p.clearSlot (s);
         else if (w[0] == "vary") { juce::Random d (w[3].getIntValue()); vary (p, s, w[2].getFloatValue(), d); for (int k = 0; k < kSlotParams; ++k) if (p.params.get (s, k) != def (k).def) std::cout << def (k).id << "=" << p.params.get (s, k) << " "; std::cout << "\n"; }
+        else if (w[0] == "rhythm") { juce::Random d (w[4].getIntValue()); varyRhythm (p, s, w[2].getIntValue(), w[3].getFloatValue(), d); for (auto& q : p.slot (s).pattern.steps) std::cout << juce::String (q.beat, 2) << (q.over ? "+" : "") << ":" << q.slice << " "; std::cout << "\n"; }
         else if (w[0] == "set") { bool ok = false; for (int k = 0; k < kSlotParams; ++k) if (w[2] == def (k).id) { p.params.set (s, k, w[3].getFloatValue()); ok = true; } if (! ok) std::cout << "kein Parameter " << w[2] << "\n"; }
         else if (w[0] == "solo") { for (int k = 0; k < kSlots; ++k) p.params.set (k, pSolo, k == s ? 1.0f : 0.0f); }
         else if (w[0] == "clone") { juce::String e; bool done = false; if (! p.cloner.start (s, 2, e, [&] (juce::String x, int q) { done = true; std::cout << p.slot (s).name << ": " << (x.isEmpty() ? "geklont, " + juce::String (q) : x) << "\n"; })) std::cout << e << "\n"; else waitFor ([&] { return done; }, 2400); }
@@ -75,7 +101,7 @@ int main (int argc, char** argv)
     if (a.size() > 0 && a[0] == "run") return tool (a);
     if (a.size() > 1 && a[0] == "beat") return beat (juce::File (a[1]));
     if (a.size() > 1 && a[0] == "names") { juce::StringArray l; juce::File (a[1]).readLines (l); std::map<juce::String, int> n, g; int noKey = 0, noBpm = 0; for (auto& x : l) if (x.isNotEmpty()) { const auto i = Library::describe (juce::File (x)); ++n[(i.song ? "* " : "") + roleName (i.role)]; if (i.genres.isEmpty()) ++g["-"]; for (auto& q : i.genres) ++g[q]; noBpm += i.bpm == 0; noKey += ! i.key.known() && ! isDrum (i.role); if (a.size() > 2 && roleName (i.role) == a[2]) std::cout << juce::File (x).getFileName() << "  | " << i.pack << "\n"; } for (auto& q : n) std::cout << q.first << " " << q.second << "\n"; for (auto& q : g) std::cout << "   " << q.first << " " << q.second << "\n"; std::cout << "ohne Tempo " << noBpm << ", melodisch ohne Tonart " << noKey << "\n"; return 0; }
-    juce::ScopedJuceInitialiser_GUI gui; auto all = groups(); for (auto& g : procGroups()) all.push_back (g); all.push_back ({ "ui", testUi }); all.push_back ({ "clone", testClone }); all.push_back ({ "separator", testSeparator });
+    juce::ScopedJuceInitialiser_GUI gui; auto all = groups(); for (auto& g : procGroups()) all.push_back (g); all.push_back ({ "ui", testUi }); all.push_back ({ "clone", testClone }); all.push_back ({ "separator", testSeparator }); all.push_back ({ "glide", testGlide }); all.push_back ({ "rhythm", testRhythm }); all.push_back ({ "stems", testStems });
     for (auto& g : all) if (a.isEmpty() || a.contains (g.first)) { const auto t = juce::Time::getMillisecondCounterHiRes(); const int f = failed; g.second(); std::cout << (failed == f ? "ok      " : "FEHLER  ") << g.first << "  " << juce::String ((juce::Time::getMillisecondCounterHiRes() - t) / 1000, 2) << " s\n"; }
     std::cout << passed << " bestanden, " << failed << " fehlgeschlagen\n"; return failed > 0;
 }

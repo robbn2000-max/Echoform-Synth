@@ -1,5 +1,6 @@
 #pragma once
 #include "Processor.h"
+#include "Core/Rhythm.h"
 
 namespace st
 {
@@ -40,6 +41,7 @@ private:
 
 // A tasteful variation of one slot: pitch, length, saturation, filter, direction ... as far as they suit the kind of sound. amount 0..1
 void vary (Processor&, int slot, float amount, juce::Random&);
+bool varyRhythm (Processor&, int slot, int style, float amount, juce::Random&);      // drums: another rhythm with the same strokes; style -1: a surprise
 // Ready rhythms for single sounds, in quarter notes
 struct Beat { const char* name; Role role; double beats; const char* steps; };   // one character per sixteenth: . nothing, 1..9 velocity, r roll of 3, R roll of 4
 const std::vector<Beat>& beats();

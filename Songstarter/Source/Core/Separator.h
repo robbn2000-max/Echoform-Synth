@@ -13,6 +13,9 @@ public:
     static juce::StringArray command();                                  // empty: not installed
     static juce::String problem();                                       // empty: ready; otherwise what is missing, for the user
     static bool available() { return ! command().isEmpty(); }
+    // loops that were taken apart beforehand and checked by ear: <library>/<name of the loop>/stems.json
+    static juce::File prepared (const juce::File& loop);                 // the folder, or nothing
+    static std::vector<Stem> load (const juce::File& folder);            // empty: something is missing, use the loop as it is
     // blocks; call it from a worker thread. progress returns false to give up
     static std::vector<Stem> separate (const Clip&, juce::String& error, const std::function<bool (float, const juce::String&)>& progress);
 };

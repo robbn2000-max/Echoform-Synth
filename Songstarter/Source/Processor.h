@@ -35,8 +35,10 @@ public:
     int addLayer (int from, Lane, Source::Ptr sound, const juce::String& name);
     bool splitDrums (int from);                                          // one slot per kind of stroke, without separation: kick, snare, hi-hat as patterns of slices
     // takes a loop apart into a new Songstarter (background); done is called on the message thread
+    using Parts = std::vector<std::pair<Source::Ptr, juce::String>>; static Parts partsOf (const std::vector<Stem>&, const Source& whole); int placeParts (int slot, const Parts&, Source::Ptr whole);      // where the silent original went, -1: no room
     void separateIntoSlots (Source::Ptr, std::function<void (juce::String error)> done);
     std::atomic<float> jobProgress { -1 }; juce::String jobText() const { const juce::ScopedLock l (textLock); return jobLabel; } void cancelJob() { jobCancel = true; }
+    Pattern diced[kSlots];                                            // the last rhythm the plug-in made up itself, so that one drawn by hand is never replaced by chance
 
     // ---- song
     double tempo() const { return bpm.load(); } Key songKey() const; Key heardKey() const; juce::String keySourceText() const;

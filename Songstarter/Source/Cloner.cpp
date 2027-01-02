@@ -1,4 +1,5 @@
 #include "Processor.h"
+#include "Core/Glide.h"
 #include "../../Source/PluginProcessor.h"
 #include "../../Source/PresetLibrary.h"
 
@@ -27,6 +28,7 @@ bool Cloner::cut (Source& s, const Pattern& now, Cut& o, juce::String& e)
     }
     else if (s.info.isLoop)
     {
+        if (const auto g = trackGlide (a, sr, true); g.sure > 0.72f && g.glides >= 3) { e = T ("Hier gleiten die Töne ineinander. „Neu gespielt“ folgt jedem Übergang und bleibt näher an der Aufnahme."); return false; }
         auto v = s.notes(); std::sort (v.begin(), v.end(), [] (auto& x, auto& y) { return x.start < y.start; }); if (v.empty()) { e = T ("In dieser Aufnahme wurden keine Noten gefunden."); return false; }
         double both = 0, all = 0; for (size_t i = 0; i < v.size(); ++i) { all += v[i].end - v[i].start; if (i + 1 < v.size()) both += std::max (0.0, std::min (v[i].end, v[i + 1].end) - v[i + 1].start - 0.04); } if (both > 0.35 * all) { e = T ("Hier klingen mehrere Töne zugleich. Dafür ist „Neu gespielt“ der bessere Weg."); return false; }
         double best = -1; const Note* pick = nullptr; for (size_t i = 0; i < v.size(); ++i) { const double free = (i + 1 < v.size() ? v[i + 1].start : s.info.loopSeconds) - v[i].start, q = std::min (1.5, std::min (free, v[i].end - v[i].start + 0.1)) * (0.4 + v[i].velocity); if (q > best) { best = q; pick = &v[i]; i0 = (int) (std::max (0.0, v[i].start - 0.004) * sr); i1 = (int) ((v[i].start + std::min (free, std::min (4.0, v[i].end - v[i].start + 0.15))) * sr); } }

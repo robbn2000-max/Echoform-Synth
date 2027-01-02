@@ -1,4 +1,5 @@
 #include "Renderer.h"
+#include "Glide.h"
 
 namespace st
 {
@@ -70,10 +71,12 @@ Clip::Ptr Renderer::sculpted (const RenderSpec& q, const std::atomic<bool>* canc
 {
     const auto& src = q.source; if (src == nullptr || src->clip == nullptr) return nullptr; if (q.sculpt.neutral()) return src->clip;
     { std::lock_guard<std::mutex> l (cacheLock); for (auto& c : cache) if (c.source == src->id && c.p == q.sculpt) { c.used = ++clock; return c.clip; } }
-    std::vector<Note> notes; if (q.sculpt.needsNotes()) notes = src->notes ([cancel] (float) { return cancel == nullptr || ! cancel->load(); });
-    if (cancel != nullptr && cancel->load()) return nullptr;
     const int n = src->info.isLoop ? std::max (1024, (int) std::lround (src->info.loopSeconds * src->clip->sr)) : src->clip->length(); Buffer part (src->clip->audio.getNumChannels(), n); part.clear(); for (int c = 0; c < part.getNumChannels(); ++c) part.copyFrom (c, 0, src->clip->audio, c, 0, std::min (n, src->clip->length()));
-    Clip::Ptr c = new Clip (sculpt (part, src->clip->sr, notes, q.sculpt, src->info.isLoop, src->info.role == Role::bass, cancel), src->clip->sr, src->clip->name); if (cancel != nullptr && cancel->load()) return nullptr;
+    // one voice: followed through every glide. Everything else by the notes that were found in it
+    Buffer made; bool done = false; if (src->info.isLoop && (src->info.role == Role::bass || src->info.role == Role::lead)) { std::vector<double> strokes; for (auto& h : src->info.hits) strokes.push_back (h.time); done = sculptGlide (part, src->clip->sr, q.sculpt, true, strokes, made, cancel); }
+    if (cancel != nullptr && cancel->load()) return nullptr;
+    if (! done) { std::vector<Note> notes; if (q.sculpt.needsNotes()) notes = src->notes ([cancel] (float) { return cancel == nullptr || ! cancel->load(); }); if (cancel != nullptr && cancel->load()) return nullptr; made = sculpt (part, src->clip->sr, notes, q.sculpt, src->info.isLoop, src->info.role == Role::bass, cancel); }
+    Clip::Ptr c = new Clip (std::move (made), src->clip->sr, src->clip->name); if (cancel != nullptr && cancel->load()) return nullptr;
     std::lock_guard<std::mutex> l (cacheLock); if (cache.size() >= 24) cache.erase (std::min_element (cache.begin(), cache.end(), [] (const Cached& a, const Cached& b) { return a.used < b.used; })); cache.push_back ({ src->id, q.sculpt, c, ++clock }); return c;
 }
 } // namespace st

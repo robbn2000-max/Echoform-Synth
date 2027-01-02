@@ -90,12 +90,12 @@ void Slot::runLoop (Loop& p, float* l, float* r, int n, const LiveParams& v, con
             // strokes that follow each other as in the recording run through without a seam, so an unchanged rhythm is the recording itself
             auto follows = [&] (const Rendered& w, int a, int b)
             {
-                const auto &q = s[(size_t) a], &m = s[(size_t) b]; const int n2 = (int) w.slices.size(); if (w.beats <= 0 || n2 == 0 || v.length < 0.995f || v.attack > 1 || q.length > 0 || m.length > 0 || q.semis != m.semis || std::abs (q.velocity - m.velocity) > 0.002f || q.slice >= n2 || m.slice >= n2 || m.slice != (q.slice + 1) % n2) return false;
+                const auto &q = s[(size_t) a], &m = s[(size_t) b]; const int n2 = (int) w.slices.size(); if (q.over || m.over || w.beats <= 0 || n2 == 0 || v.length < 0.995f || v.attack > 1 || q.length > 0 || m.length > 0 || q.semis != m.semis || std::abs (q.velocity - m.velocity) > 0.002f || q.slice >= n2 || m.slice >= n2 || m.slice != (q.slice + 1) % n2) return false;
                 double have = w.slices[(size_t) m.slice].beat - w.slices[(size_t) q.slice].beat, need = m.beat - q.beat; if (have <= 0) have += w.beats; if (need <= 0) need += beats; return std::abs (have - need) < 1.6 * perSample;
             };
             while (i < (int) s.size() && place (i) <= p.beat + perSample * 0.5)
             {
-                const auto& q = s[(size_t) i]; double rr = 1; auto b = bestFor (p.semis + q.semis, rr); const bool on = b != nullptr && ! hop && rr == 1.0 && follows (*b, i, (i + 1) % (int) s.size()); Shot* before = nullptr; for (auto& t : shots) if (t.on && t.joins == &p) before = &t;
+                const auto& q = s[(size_t) i]; double rr = 1; if (q.over) { if (auto t = bestFor (p.semis + q.semis, rr)) strike (t, q.slice, rr, q.velocity * 1.25f * p.vel, done, q.length > 0 ? (float) (q.length * 60.0 / c.bpm) : 0.0f, -1, v, false); ++i; continue; } auto b = bestFor (p.semis + q.semis, rr); const bool on = b != nullptr && ! hop && rr == 1.0 && follows (*b, i, (i + 1) % (int) s.size()); Shot* before = nullptr; for (auto& t : shots) if (t.on && t.joins == &p) before = &t;
                 if (before != nullptr && before->rd.r == b && b != nullptr && rr == 1.0)
                 {
                     const auto& k = b->slices[(size_t) (q.slice % (int) b->slices.size())]; const int slack = (int) (0.004 * sr); before->rd.left = on ? k.end - k.start + done + slack * 2 : std::max (1, k.end - k.start - slack + done); before->joins = on ? &p : nullptr;

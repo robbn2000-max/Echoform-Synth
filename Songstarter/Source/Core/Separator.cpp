@@ -35,6 +35,15 @@ juce::String Separator::problem()
     }
     return {};
 }
+juce::File Separator::prepared (const juce::File& loop)
+{
+    const auto root = juce::JSON::parse (home().getChildFile ("separator.json"))["library"].toString().replace ("{home}", home().getFullPathName()); if (! root.startsWithChar ('/')) return {}; const auto dir = juce::File (root).getChildFile (loop.getFileNameWithoutExtension()); if (! dir.getChildFile ("stems.json").existsAsFile()) return {};
+    const auto v = juce::JSON::parse (dir.getChildFile ("stems.json")); const auto* a = v["stems"].getArray(); if (! (bool) v["checked"] || a == nullptr || a->size() < 2) return {}; if (v.hasProperty ("bytes") && (juce::int64) v["bytes"] != loop.getSize()) return {}; return dir;      // another recording of the same name
+}
+std::vector<Stem> Separator::load (const juce::File& dir)
+{
+    std::vector<Stem> out; const auto v = juce::JSON::parse (dir.getChildFile ("stems.json")); if (auto* a = v["stems"].getArray()) for (auto& s : *a) { juce::String e; const auto f = dir.getChildFile (s["file"].toString()); if (! f.isAChildOf (dir)) return {}; auto c = readAudio (f, e); if (c == nullptr) return {}; Stem q; q.clip = c; q.name = s["name"].toString(); q.role = roleFromId (s["role"].toString()); c->name = q.name; out.push_back (q); if (out.size() >= 15) break; } return out;
+}
 std::vector<Stem> Separator::separate (const Clip& clip, juce::String& error, const std::function<bool (float, const juce::String&)>& progress)
 {
     std::vector<Stem> out; auto cmd = command(); if (error = problem(); error.isNotEmpty()) return out;

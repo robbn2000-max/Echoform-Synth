@@ -20,6 +20,8 @@ Liegt etwas davon auf einer anderen Festplatte, prüft Songstarter vor dem Start
 
 **Fehlersuche:** stdout und stderr werden gelesen. Songstarter zeigt die letzte Zeile an und speichert die ganze Ausgabe samt Aufruf und Rückgabewert in `letzter-fehler.txt` in diesem Ordner.
 
+**Vorbereitete Stems:** Steht in `separator.json` ein `"library": "/Volumes/…/Stems"`, sucht Songstarter beim Laden eines Loops dort nach einem Ordner mit dem Namen des Loops (ohne Endung). Darin liegen die WAVs und eine `stems.json` wie unten, zusätzlich mit `"source"` (Pfad des Loops), `"bytes"` (Dateigröße des Loops) und `"checked"`. Nur bei `"checked": true` und mindestens zwei Stems werden sie geladen, sonst der Loop als Ganzes. Alle Stems bekommen den Pegel des Originals, das Original liegt stumm auf dem Platz dahinter. Höchstens 15 Stems.
+
 **Aufruf:** `<command> --input <input.wav> --output <Ordner>`. `input.wav` ist 32-bit-Float in der Abtastrate der Datei.
 
 **Ausgabe auf stdout**, eine Zeile pro Meldung, sofort geschrieben (flush): `progress 0.42 Schlagzeug zerlegen`
