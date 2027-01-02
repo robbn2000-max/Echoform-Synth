@@ -6,7 +6,7 @@ static bool press (juce::Component& c, const juce::String& text) { auto* b = key
 static juce::MouseEvent mouse (juce::Component& c, juce::Point<float> p, juce::Point<float> down, bool moved) { const auto t = juce::Time::getCurrentTime(); return { juce::Desktop::getInstance().getMainMouseSource(), p, juce::ModifierKeys::leftButtonModifier, 1.0f, 0, 0, 0, 0, &c, &c, t, down, t, 1, moved }; }
 static void drag (juce::Component& c, juce::Point<float> a, juce::Point<float> b) { c.mouseDown (mouse (c, a, a, false)); if (a != b) c.mouseDrag (mouse (c, b, a, true)); c.mouseUp (mouse (c, b, a, a != b)); pump (20); }
 static void paintAll (Editor& e) { e.createComponentSnapshot (e.getLocalBounds(), true, 0.5f); }
-static bool waitFor (const std::function<bool()>& f) { for (int i = 0; i < 400 && ! f(); ++i) pump (50); return f(); }
+static bool waitFor (const std::function<bool()>& f, int most = 400) { for (int i = 0; i < most && ! f(); ++i) pump (50); return f(); }
 
 static double meanPitch (const Buffer& b, double sr) { auto m = ef::prepareMono (b, sr, 3); return ef::analyseSound (m, sr).f0; }
 static void testClone()

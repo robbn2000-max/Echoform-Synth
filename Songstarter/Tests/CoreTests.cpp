@@ -58,6 +58,7 @@ static int beat (const juce::File& f)
         else if (w[0] == "vary") { juce::Random d (w[3].getIntValue()); vary (p, s, w[2].getFloatValue(), d); for (int k = 0; k < kSlotParams; ++k) if (p.params.get (s, k) != def (k).def) std::cout << def (k).id << "=" << p.params.get (s, k) << " "; std::cout << "\n"; }
         else if (w[0] == "set") { bool ok = false; for (int k = 0; k < kSlotParams; ++k) if (w[2] == def (k).id) { p.params.set (s, k, w[3].getFloatValue()); ok = true; } if (! ok) std::cout << "kein Parameter " << w[2] << "\n"; }
         else if (w[0] == "solo") { for (int k = 0; k < kSlots; ++k) p.params.set (k, pSolo, k == s ? 1.0f : 0.0f); }
+        else if (w[0] == "clone") { juce::String e; bool done = false; if (! p.cloner.start (s, 2, e, [&] (juce::String x, int q) { done = true; std::cout << p.slot (s).name << ": " << (x.isEmpty() ? "geklont, " + juce::String (q) : x) << "\n"; })) std::cout << e << "\n"; else waitFor ([&] { return done; }, 2400); }
         else if (w[0] == "shot")      // shot out.png page slot [parts group]: a picture of the window
         {
             p.update(); p.renderer.wait (60000); if (auto q = p.slot (w[3].getIntValue() - 1).source) q->notes(); std::unique_ptr<juce::AudioProcessorEditor> e (p.createEditor()); auto& ed = dynamic_cast<Editor&> (*e); auto& v = ed.window(); v.ctx.lib->stopWaiting(); v.ctx.select (w[3].getIntValue() - 1); v.detail.show (w[2].getIntValue()); if (w.size() > 4) { v.browser.showParts(); v.browser.pick (w[5].getIntValue()); }
