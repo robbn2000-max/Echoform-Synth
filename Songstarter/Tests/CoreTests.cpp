@@ -62,7 +62,7 @@ static int beat (const juce::File& f)
         else if (w[0] == "shot")      // shot out.png page slot [parts group]: a picture of the window
         {
             p.update(); p.renderer.wait (60000); if (auto q = p.slot (w[3].getIntValue() - 1).source) q->notes(); std::unique_ptr<juce::AudioProcessorEditor> e (p.createEditor()); auto& ed = dynamic_cast<Editor&> (*e); auto& v = ed.window(); v.ctx.lib->stopWaiting(); v.ctx.select (w[3].getIntValue() - 1); v.detail.show (w[2].getIntValue()); if (w.size() > 4) { v.browser.showParts(); v.browser.pick (w[5].getIntValue()); }
-            juce::MessageManager::getInstance()->runDispatchLoopUntil (500); juce::Image img = ed.createComponentSnapshot (ed.getLocalBounds(), true, 1.0f); juce::File o (w[1]); o.deleteFile(); juce::FileOutputStream f2 (o); juce::PNGImageFormat().writeImageToStream (img, f2); std::cout << w[1] << "\n";
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (500); juce::Image img = ed.createComponentSnapshot (ed.getLocalBounds(), true, 2.0f); juce::File o (w[1]); o.deleteFile(); juce::FileOutputStream f2 (o); juce::PNGImageFormat().writeImageToStream (img, f2); std::cout << w[1] << "\n";
         }
         else if (w[0] == "render") { const int n = (int) std::lround (w[2].getDoubleValue() * 4 * 60 / r.h.bpm * 48000); const auto t = juce::Time::getMillisecondCounterHiRes(); r.h.ppq = 0; p.reset(); const auto b = r.run (n, {}); writeWav (juce::File (w[1]), b, 48000); std::cout << w[1] << " " << juce::String (db (b.getMagnitude (0, n)), 1) << " dBFS, RMS " << juce::String (db (b.getRMSLevel (0, 0, n)), 1) << ", " << juce::String ((juce::Time::getMillisecondCounterHiRes() - t) / 1000, 1) << " s\n"; }
     }
