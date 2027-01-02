@@ -40,9 +40,15 @@ juce::File Separator::prepared (const juce::File& loop)
     const auto root = juce::JSON::parse (home().getChildFile ("separator.json"))["library"].toString().replace ("{home}", home().getFullPathName()); if (! root.startsWithChar ('/')) return {}; const auto dir = juce::File (root).getChildFile (loop.getFileNameWithoutExtension()); if (! dir.getChildFile ("stems.json").existsAsFile()) return {};
     const auto v = juce::JSON::parse (dir.getChildFile ("stems.json")); const auto* a = v["stems"].getArray(); if (! (bool) v["checked"] || a == nullptr || a->size() < 2) return {}; if (v.hasProperty ("bytes") && (juce::int64) v["bytes"] != loop.getSize()) return {}; return dir;      // another recording of the same name
 }
+// Drums that could not be told apart come on one track ("Kick und Hi-Hat"). Such a track is handled stroke by stroke like a whole drum loop.
+static Role stemRole (const juce::String& name, Role r)
+{
+    if (! isDrum (r)) return r; const auto n = name.toLowerCase(); auto any = [&] (std::initializer_list<const char*> l) { for (auto* x : l) if (n.contains (x)) return true; return false; };
+    return (int) any ({ "kick" }) + (int) any ({ "snare", "clap" }) + (int) any ({ "hat", "becken", "cymbal", "ride", "crash" }) > 1 ? Role::drums : r;
+}
 std::vector<Stem> Separator::load (const juce::File& dir)
 {
-    std::vector<Stem> out; const auto v = juce::JSON::parse (dir.getChildFile ("stems.json")); if (auto* a = v["stems"].getArray()) for (auto& s : *a) { juce::String e; const auto f = dir.getChildFile (s["file"].toString()); if (! f.isAChildOf (dir)) return {}; auto c = readAudio (f, e); if (c == nullptr) return {}; Stem q; q.clip = c; q.name = s["name"].toString(); q.role = roleFromId (s["role"].toString()); c->name = q.name;
+    std::vector<Stem> out; const auto v = juce::JSON::parse (dir.getChildFile ("stems.json")); if (auto* a = v["stems"].getArray()) for (auto& s : *a) { juce::String e; const auto f = dir.getChildFile (s["file"].toString()); if (! f.isAChildOf (dir)) return {}; auto c = readAudio (f, e); if (c == nullptr) return {}; Stem q; q.clip = c; q.name = s["name"].toString(); q.role = stemRole (q.name, roleFromId (s["role"].toString())); c->name = q.name;
         if (auto* t = s["shots"].getArray()) for (auto& x : *t) { const auto sf = dir.getChildFile (x["file"].toString()); if (! sf.isAChildOf (dir) || q.shots.size() >= 16) continue; if (auto sc = readAudio (sf, e); sc != nullptr && sc->seconds() < 10) { sc->name = x["type"].toString(); q.shots.push_back (sc); } }      // a broken one is left out
         out.push_back (q); if (out.size() >= 15) break; } return out;
 }
@@ -66,7 +72,7 @@ std::vector<Stem> Separator::separate (const Clip& clip, juce::String& error, co
         home().getChildFile ("letzter-fehler.txt").replaceWithText (cmd.joinIntoString (" ") + "\nCode " + juce::String (code) + "\n\n" + said.joinIntoString ("\n") + "\n"); error = problem(); if (error.isNotEmpty()) return out;
         auto last = said.isEmpty() ? T ("Das Programm startet nicht oder meldet nichts (Code ") + juce::String (code) + ")." : said[said.size() - 1]; if (last.length() > 110) last = last.substring (0, 110) + "..."; error = T ("Die Stem Separation ist fehlgeschlagen: ") + last; return out;
     }      // the disk may have been pulled in between
-    for (auto& s : *a) { juce::String e; if (auto c = readAudio (dir.getChildFile (s["file"].toString()), e)) { Stem q; q.clip = c; q.name = s["name"].toString(); q.role = roleFromId (s["role"].toString()); c->name = q.name; out.push_back (q); } }
+    for (auto& s : *a) { juce::String e; if (auto c = readAudio (dir.getChildFile (s["file"].toString()), e)) { Stem q; q.clip = c; q.name = s["name"].toString(); q.role = stemRole (q.name, roleFromId (s["role"].toString())); c->name = q.name; out.push_back (q); } }
     if (out.empty()) error = T ("Die Stem Separation hat keine Spuren geliefert."); return out;
 }
 } // namespace st

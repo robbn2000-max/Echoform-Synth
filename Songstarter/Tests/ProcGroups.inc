@@ -64,6 +64,13 @@ static void testHeldNotes()
         auto s = makeSource (new Clip (std::move (b), sr), held ? "held 100 bass loop Cmin" : "eighths 100 bass loop Cmin"); int right = 0; const auto& n = s->notes(); for (auto& q : n) right += q.pitch == 36 || q.pitch == 39 || q.pitch == 34; check (held ? right >= 4 && right <= 6 : right >= 30 && right <= 33, juce::String (held ? "gehaltene Töne bleiben ganz: " : "echte Achtel bleiben einzeln: ") + juce::String (right) + " statt " + juce::String (count));
     }
 }
+static void testMixedStem()
+{
+    const auto dir = juce::File ("/tmp/songstarter-mixed"); dir.createDirectory(); auto k = load (kLoop + "Kick.wav"); const auto h = load (kLoop + "Hat.wav"); for (int c = 0; c < k.audio.getNumChannels(); ++c) k.audio.addFrom (c, 0, h.audio, std::min (c, h.audio.getNumChannels() - 1), 0, std::min (k.length(), h.length())); writeWav (dir.getChildFile ("a.wav"), k.audio, k.sr); writeWav (dir.getChildFile ("b.wav"), h.audio, h.sr);
+    dir.getChildFile ("stems.json").replaceWithText ("{\"stems\":[{\"file\":\"a.wav\",\"name\":\"Kick und Hi-Hat\",\"role\":\"hat\"},{\"file\":\"b.wav\",\"name\":\"Becken und Hi-Hat\",\"role\":\"hat\"}]}"); const auto l = Separator::load (dir);
+    check (l.size() == 2 && l[0].role == Role::drums && l[1].role == Role::hat, "gemischte Spur gilt als Drums, Becken und Hi-Hat bleiben Hi-Hat"); if (l.size() != 2) return;
+    Rig r (90); r.add (0, dir.getChildFile ("a.wav").getFullPathName()); r.p.setRole (0, Role::drums); int good = 0; for (int i = 1; i <= 8; ++i) { r.p.groove[0].seed = 77 * i; r.p.groove[0].density = 0.12f * (float) i; if (! playGroove (r.p, 0)) continue; int kicks = 0, hats = 0; for (auto& q : r.p.slot (0).pattern.steps) { const auto& hit = r.p.slot (0).source->info.hits[(size_t) q.slice % r.p.slot (0).source->info.hits.size()]; (hit.kick > 0.4f ? kicks : hats)++; } good += kicks > 0 && hats > 0; } check (good == 8, "Neuer Rhythmus ohne Snare in der Spur: " + juce::String (good) + " von 8");
+}
 static void testHeardKey()
 {
     const std::vector<std::vector<int>> dm { { 62, 65, 69 }, { 67, 70, 74 }, { 70, 74, 77 }, { 69, 72, 76 } };
@@ -121,4 +128,4 @@ static void testDrumTools()
     juce::SharedResourcePointer<ef::PresetLibrary> lib; const ef::PresetInfo* kick = nullptr; for (auto& p : lib->all()) if (p.category == "Kick") { kick = &p; break; } auto s = r.p.cellSound (*kick); check (s != nullptr && ! s->info.isLoop, "Kick aus CELL"); const int l = r.p.addLayer (0, Lane::kick, s, "Layer"); check (l > 0 && r.p.slot (l).pattern.steps.size() == r.p.slot (0).pattern.steps.size(), "Kick-Layer folgt jedem Kick");
     const auto m = r.p.midi (0); check (m.getNumTracks() == 1 && m.getTrack (0)->getNumEvents() > 8, "MIDI der Kicks");
 }
-static std::vector<std::pair<juce::String, std::function<void()>>> procGroups() { return { { "follow", testFollow }, { "tempokey", testTempoKey }, { "held", testHeldNotes }, { "heardkey", testHeardKey }, { "seam", testSeam }, { "ramp", testRamp }, { "midikeys", testMidiKeys }, { "sequencer", testSequencer }, { "duck", testDuck }, { "state", testState }, { "drumtools", testDrumTools } }; }
+static std::vector<std::pair<juce::String, std::function<void()>>> procGroups() { return { { "follow", testFollow }, { "tempokey", testTempoKey }, { "held", testHeldNotes }, { "mixedstem", testMixedStem }, { "heardkey", testHeardKey }, { "seam", testSeam }, { "ramp", testRamp }, { "midikeys", testMidiKeys }, { "sequencer", testSequencer }, { "duck", testDuck }, { "state", testState }, { "drumtools", testDrumTools } }; }

@@ -34,4 +34,6 @@ Liegt etwas davon auf einer anderen Festplatte, prüft Songstarter vor dem Start
 
 **Einzelne Schläge (freiwillig):** Ein Stem mit Kick, Snare oder Hi-Hat kann zusätzlich `"shots": [ { "file": "hihat-shot-01.wav", "type": "closed", "level": -14.2 } ]` haben. Das sind Schläge, die ganz ausklingen, im Pegel des Stems und nicht normalisiert, Anschlag höchstens 2 ms nach Dateianfang. `type`: `open` oder `closed`, bei Kick und Snare `normal` oder `ghost`. Höchstens 16, sinnvoll sind 4 bis 8. „Neuer Rhythmus“ nimmt sie vor längeren Pausen, in denen ein aus dem Stem geschnittener Schlag abreißen würde.
 
+Drums, die sich nicht trennen lassen, dürfen gemeinsam kommen ("Kick und Hi-Hat"). Nennt der Name mehr als eine der Gruppen Kick, Snare und Becken, behandelt das Plugin die Spur wie einen ganzen Drum-Loop, gleich welche Drum-Rolle dabeisteht.
+
 **Rollen:** `kick snare hat percussion drums bass chords lead pad vocal guitar piano fx other`. Höchstens 16 Stems. Rückgabewert 0 bei Erfolg, sonst eine verständliche letzte Zeile. Leere Stems (unter -60 dBFS) bitte weglassen.
