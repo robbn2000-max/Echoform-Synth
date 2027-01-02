@@ -73,7 +73,7 @@ void Slot::runLoop (Loop& p, float* l, float* r, int n, const LiveParams& v, con
 {
     double rate = 1; auto want = bestFor (p.semis, rate); if (want == nullptr) { p.playing = nullptr; p.on = false; return; }
     if (want->beats <= 0 && p.rhythm == nullptr && steps == nullptr) return;
-    const int xf = (int) (0.008 * sr), hopFade = (int) (0.003 * sr); int done = p.start; p.start = 0; const double beats = steps != nullptr ? steps->beats : want->beats, perSample = c.bpm / 60.0 / sr; if (beats <= 0) return;
+    const int xf = (int) (0.02 * sr), hopFade = (int) (0.003 * sr); int done = p.start; p.start = 0; const double beats = steps != nullptr ? steps->beats : want->beats, perSample = c.bpm / 60.0 / sr; if (beats <= 0) return;
     if (p.rhythm != steps) { for (auto& t : shots) if (t.joins == &p) { t.joins = nullptr; t.rd.left = std::max (1, std::min (t.rd.left, 64)); } p.rhythm = steps; if (steps != nullptr) for (auto& q : p.rd) if (q.on) q.dg = -1.0f / (float) xf; p.playing = nullptr; p.slice = -1; }
     // the recording fits the tempo exactly once it is rendered; until then (or while the tempo moves) it is played stroke by stroke
     const double tempo = want->bpm > 0 ? c.bpm / want->bpm : 1, off = std::abs (tempo - 1); const bool hop = std::abs (rate - 1) > 1e-6 || off > 0.004; const double speed = hop ? rate : (off < 1e-7 ? 1.0 : tempo), spb = want->beats > 0 ? want->audio.getNumSamples() / want->beats : 0;
@@ -96,7 +96,7 @@ void Slot::runLoop (Loop& p, float* l, float* r, int n, const LiveParams& v, con
             while (i < (int) s.size() && place (i) <= p.beat + perSample * 0.5)
             {
                 const auto& q = s[(size_t) i]; double rr = 1; int sl = q.slice; auto single = [&sl] (Rendered::Ptr& x) { if (x != nullptr && sl >= kShot && ! x->shots.empty()) { x = x->shots[(size_t) (sl - kShot) % x->shots.size()]; sl = 0; } };
-                if (q.over) { if (auto t = bestFor (p.semis + q.semis, rr)) { single (t); strike (t, sl, rr, q.velocity * 1.25f * p.vel, done, q.length > 0 ? (float) (q.length * 60.0 / c.bpm) : 0.0f, -1, v, false); lastSlice = q.slice; } ++i; continue; } auto b = bestFor (p.semis + q.semis, rr); single (b); const bool on = b != nullptr && ! hop && rr == 1.0 && follows (*b, i, (i + 1) % (int) s.size()); Shot* before = nullptr; for (auto& t : shots) if (t.on && t.joins == &p) before = &t;
+                if (q.over) { if (auto t = bestFor (p.semis + q.semis, rr)) { single (t); strike (t, sl, rr, q.velocity * 1.25f * p.vel, done, q.length > 0 ? (float) (q.length * 60.0 / c.bpm) : 0.0f, -1, v, false); lastSlice = q.slice; } ++i; continue; } auto b = bestFor (p.semis + q.semis, rr); single (b); const bool on = b != nullptr && ! hop && off < 1e-5 && rr == 1.0 && follows (*b, i, (i + 1) % (int) s.size()); Shot* before = nullptr; for (auto& t : shots) if (t.on && t.joins == &p) before = &t;
                 if (before != nullptr && before->rd.r == b && b != nullptr && rr == 1.0)
                 {
                     const auto& k = b->slices[(size_t) (sl % (int) b->slices.size())]; const int slack = (int) (0.004 * sr); before->rd.left = on ? k.end - k.start + done + slack * 2 : std::max (1, k.end - k.start - slack + done); before->joins = on ? &p : nullptr;
@@ -109,7 +109,8 @@ void Slot::runLoop (Loop& p, float* l, float* r, int n, const LiveParams& v, con
         }
         else
         {
-            const auto& s = want->slices; int i = p.slice; while (i + 1 < (int) s.size() && s[(size_t) i + 1].beat <= p.beat + perSample * 0.5) ++i; const bool crossed = i != p.slice && i >= 0 && std::abs (s[(size_t) i].beat - p.beat) < 2 * perSample; const bool change = p.playing != want || hop != p.hop;
+            const auto& s = want->slices; int i = p.slice; while (i + 1 < (int) s.size() && s[(size_t) i + 1].beat <= p.beat + perSample * 0.5) ++i; const bool crossed = i != p.slice && i >= 0 && std::abs (s[(size_t) i].beat - p.beat) < 2 * perSample; bool change = p.playing != want || hop != p.hop;
+            if (! change && ! hop) for (auto& q : p.rd) if (q.on && q.dg >= 0 && q.r == want && q.rate != speed) { if (speed == 1.0) change = true; else q.rate = speed; }      // along with a tempo that glides, and back to the exact samples once it rests
             if (change) { const bool start = p.playing == nullptr; p.playing = want; p.hop = hop; double pos = p.beat * spb; if (hop && i >= 0) pos = s[(size_t) i].start + (pos - s[(size_t) i].start) * speed / tempo; if (! hop && speed == 1.0) pos = std::round (pos); auto& q = startReader (p, want, pos, speed, start ? (p.env > 0 || p.beat > 0.002 ? hopFade : 1) : xf); if (hop && i >= 0) q.left = std::max (1, (int) ((s[(size_t) i].end - pos) / speed)); }
             else if (crossed && hop) { auto& q = startReader (p, want, s[(size_t) i].start, speed, hopFade); q.left = std::max (1, (int) ((s[(size_t) i].end - s[(size_t) i].start) / speed) - hopFade); }
             if (crossed) { p.gate = 1; p.gateHold = 0; if (fired.size() < fired.capacity()) fired.push_back ({ done, s[(size_t) i].kick, s[(size_t) i].snare }); strokes.fetch_add (1); lastSlice = i; }

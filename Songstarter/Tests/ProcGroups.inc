@@ -1,5 +1,6 @@
 // the plug-in as a host sees it: tempo, MIDI, outputs, saving
 #include "../Source/Processor.h"
+#include "../Source/Library.h"
 #include "../../Source/PluginProcessor.h"
 #include "../../Source/PresetLibrary.h"
 struct Head : juce::AudioPlayHead { double bpm = 90, sr = 48000, ppq = 0; bool on = true; juce::Optional<PositionInfo> getPosition() const override { PositionInfo i; i.setBpm (bpm); i.setIsPlaying (on); i.setPpqPosition (ppq); i.setTimeInSamples ((juce::int64) (ppq * 60 / bpm * sr)); return i; } };
@@ -28,7 +29,10 @@ static void testTempoKey()
     Rig r (104); r.p.params.state.getParameter ("keyroot")->setValueNotifyingHost (r.p.params.state.getParameter ("keyroot")->convertTo0to1 (1)); r.add (0, kLoop + "Strings.wav"); r.add (1, kLoop + "Snare.wav"); r.p.meta.key = {};
     const int n = (int) std::lround (16 * 60 / 104.0 * 48000); r.p.params.set (0, pOn, 0); const auto s = r.run (n, {}); r.p.params.set (0, pOn, 1); r.p.params.set (1, pOn, 0); r.h.ppq = 0; const auto k = r.run (n, {});
     const auto h = findHits (toMono (s), 48000); int ok = 0; for (auto& q : h) { const double b = q.time * 104 / 60; if (std::abs (b - std::round (b)) < 0.03 && (int) std::lround (b) % 2 == 1) ++ok; } check (ok == 8 && (int) h.size() <= 9, "Snare auf 2 und 4 bei 104 BPM: " + juce::String (ok) + " von " + juce::String (h.size()));
-    const auto key = findKey (toMono (k), 48000); check (r.p.transposeFor (0) == 3, "A Moll nach C Moll: +3, ist " + juce::String (r.p.transposeFor (0)) + " von " + r.p.slot (0).source->info.key.text()); check (key.root == 0 || key.root == 3, "klingt in C Moll: " + key.text());
+    check (r.p.transposeFor (0) == 3, "A Moll nach C Moll: +3, ist " + juce::String (r.p.transposeFor (0)) + " von " + r.p.slot (0).source->info.key.text()); 
+    // the same notes three semitones up. (The key itself is a close call between A and E minor in this loop.)
+    auto notes = [] (const Buffer& b) { const auto x = toMono (b); std::vector<double> c (12, 0.0); for (int m = 45; m < 81; ++m) { const double w = 2 * 3.14159265358979 * 440 * std::exp2 ((m - 69) / 12.0) / 48000; for (size_t from = 0; from + 9600 <= x.size(); from += 9600) { double re = 0, im = 0; for (size_t i = 0; i < 9600; ++i) { re += x[from + i] * std::cos (w * (double) i); im += x[from + i] * std::sin (w * (double) i); } c[(size_t) (m % 12)] += re * re + im * im; } } return c; };
+    const auto was = notes (load (kLoop + "Strings.wav").audio), is = notes (k); int best = 0; double top = -1, next = -1; for (int t = 0; t < 12; ++t) { double ab = 0, aa = 1e-12, bb = 1e-12; for (int i = 0; i < 12; ++i) { const double a = was[(size_t) i], b = is[(size_t) ((i + t) % 12)]; ab += a * b; aa += a * a; bb += b * b; } const double v = ab / std::sqrt (aa * bb); if (v > top) { next = top; top = v; best = t; } else next = std::max (next, v); } check (best == 3 && top > 0.95, "klingt drei Halbtöne höher: " + juce::String (best) + ", Ähnlichkeit " + juce::String (top, 3) + ", nächste " + juce::String (next, 3));
 }
 static void testMidiKeys()
 {
@@ -48,10 +52,38 @@ static void testDuck()
     Rig r (90); r.add (0, kLoop + "Kick.wav"); r.add (1, kLoop + "Strings.wav"); r.p.params.set (0, pLevel, -48); const int at = 52560; const auto a = r.run (96000, {}); r.p.params.set (1, pDuckBy, 1); r.p.params.set (1, pDuck, 1); r.h.ppq = 0; r.p.reset(); const auto b = r.run (96000, {}); const int at2 = (int) (1.75 * 32000) + 100; juce::ignoreUnused (at); const float x = a.getRMSLevel (0, at2, 1600), y = b.getRMSLevel (0, at2, 1600); check (y < x * 0.35f, "Streicher weichen dem Kick: " + juce::String (db (y / x), 1) + " dB"); check (b.getRMSLevel (0, 40000, 8000) > a.getRMSLevel (0, 40000, 8000) * 0.8f, "und kommen zurück");
 }
 static bool same (const Pattern& a, const Pattern& b) { if (a.on != b.on || a.beats != b.beats || a.steps.size() != b.steps.size()) return false; for (size_t i = 0; i < a.steps.size(); ++i) if (std::abs (a.steps[i].beat - b.steps[i].beat) > 1e-5 || a.steps[i].slice != b.steps[i].slice || std::abs (a.steps[i].velocity - b.steps[i].velocity) > 1e-3f) return false; return true; }
+// a tempo that glides in an export: 110 to 104 over four beats, a new value in every block
+static void testSeam()
+{
+    for (auto* f : { "Strings", "Keys", "Bass", "Lead" }) for (const double bpm : { 83.0, 97.0, 110.0 })
+    {
+        Rig r (bpm); r.p.params.limiter->store (0); r.add (0, kLoop + f + ".wav"); r.p.settle(); const auto w = r.p.engine.slots[0].current(); const int n = w->audio.getNumSamples(); double seam = 0; std::vector<float> all;
+        for (int c = 0; c < 2; ++c) { const auto* x = w->audio.getReadPointer (c); auto bend = [&] (int i) { return std::abs (x[(i + 1) % n] - 2 * x[i % n] + x[(i + n - 1) % n]); }; for (int i = n - 2; i < n + 2; ++i) seam = std::max (seam, (double) bend (i)); for (int i = 0; i < n; ++i) all.push_back (bend (i)); }
+        std::nth_element (all.begin(), all.begin() + (long) (all.size() * 0.999), all.end()); const float usual = all[(size_t) (all.size() * 0.999)]; check (seam < usual * 1.5f + 1e-4f, juce::String (f) + " bei " + juce::String (bpm, 0) + " BPM: Naht " + juce::String (seam, 4) + ", sonst " + juce::String (usual, 4));
+    }
+}
+static void testRamp()
+{
+    for (const bool steps : { true, false })
+    {
+        Rig r (110); r.p.params.limiter->store (0); r.add (0, kLoop + "Kick.wav"); r.add (1, kLoop + "Strings.wav"); r.add (2, kLoop + "Keys.wav"); r.p.params.set (1, pOn, 0); r.p.params.set (2, pOn, 0); if (steps) { r.p.setPattern (0, layerPattern (*r.p.slot (0).source, Lane::all)); } r.p.settle();
+        for (int only = 0; only < (steps ? 1 : 2); ++only)
+        {
+            for (int s = 0; s < 3; ++s) r.p.params.set (s, pOn, s == only || (only == 1 && s == 2)); r.h.ppq = 0; r.h.bpm = 110; std::vector<double> beatAt; std::vector<float> x; const auto t0 = juce::Time::getMillisecondCounterHiRes(); juce::uint64 made = 0; int renders = 0;
+            while (r.h.ppq < 17) { r.h.bpm = r.h.ppq < 2 ? 110 : r.h.ppq < 6 ? 110 - 6 * (r.h.ppq - 2) / 4 : 104; const double at = r.h.ppq, per = r.h.bpm / 60 / 48000; const auto b = r.run (512, {}); for (int i = 0; i < 512; ++i) { beatAt.push_back (at + i * per); x.push_back (b.getSample (0, i)); } const auto w = r.p.engine.slots[only].current(); const auto id = (juce::uint64) (juce::pointer_sized_int) w.get(); if (id != made) { made = id; ++renders; } }
+            const double took = (juce::Time::getMillisecondCounterHiRes() - t0) / 1000; const juce::String what = steps ? "Rhythmus" : only == 0 ? "Kick" : "Akkorde";
+            check (took < 60 && renders <= 15, what + ": Export mit Temporampe " + juce::String (took, 1) + " s, " + juce::String (renders) + " Fassungen");
+            if (only == 0) { double worst = 0; int n = 0; const auto& src = *r.p.slot (0).source; for (auto& h : findHits (x, 48000)) { if (h.strength < 0.3f) continue; const double b = std::fmod (beatAt[(size_t) (h.time * 48000)], src.info.beats); double d = 9; for (auto& q : src.info.hits) for (double k : { -src.info.beats, 0.0, src.info.beats }) d = std::min (d, std::abs (q.time * src.info.bpm / 60 + k - b)); worst = std::max (worst, d * 60 / 100 * 1000); ++n; } check (n > 10 && worst < 8, what + " bleibt auf dem Raster: " + juce::String (n) + " Schläge, höchstens " + juce::String (worst, 1) + " ms daneben"); }
+            else { float jump = 0, top = 0; for (size_t i = 1; i < x.size(); ++i) { jump = std::max (jump, std::abs (x[i] - x[i - 1])); top = std::max (top, std::abs (x[i])); } float still = 0; r.h.bpm = 104; r.h.ppq = 0; r.p.settle(); const auto y = r.run (48000 * 14, {}); for (int i = 1; i < y.getNumSamples(); ++i) still = std::max (still, std::abs (y.getSample (0, i) - y.getSample (0, i - 1))); check (jump < still * 1.3f, what + " ohne Knacken: steilste Stelle " + juce::String (jump, 3) + ", ohne Rampe " + juce::String (still, 3)); Buffer o (1, (int) x.size()); o.copyFrom (0, 0, x.data(), (int) x.size()); writeWav (juce::File ("/tmp/demo/ramp.wav"), o, 48000); }
+        }
+    }
+}
 static void testState()
 {
     Rig r (100); r.add (0, kLoop + "Kick.wav"); r.add (1, kLoop + "Keys.wav"); r.add (2, kLoop + "Bass.wav"); r.p.params.set (1, pBright, -0.4f); r.p.params.set (1, pDrive, 0.3f); r.p.params.set (2, pDuckBy, 1); r.p.setPattern (0, patternFromHits (*r.p.slot (0).source)); r.p.reset(); r.h.ppq = 0; const auto a = r.run (200000, {}); juce::MemoryBlock m; r.p.getStateInformation (m);
     Rig q (100); q.p.setStateInformation (m.getData(), (int) m.getSize()); q.h.ppq = 0; q.p.reset(); const auto b = q.run (200000, {}); check (against (a, b) < -70, "gespeichert und geladen klingt gleich: " + juce::String (against (a, b), 1) + " dB, " + juce::String (m.getSize() / 1024) + " kB"); check (q.p.slot (1).name == r.p.slot (1).name && same (q.p.slot (0).pattern, r.p.slot (0).pattern), "Namen und Schritte");
+    { const juce::File real ("/tmp/real/OS_GS4_93_drum_loop_fresco.wav"); if (real.existsAsFile()) r.add (0, real.getFullPathName()); }
+    for (int k = 1; k < 7; ++k) { r.p.groove[0].seed = 1234567 * k + 1; r.p.groove[0].density = 0.15f * (float) k; playGroove (r.p, 0); for (int s = 1; s < 3; ++s) r.p.params.set (s, pOn, 0); juce::MemoryBlock m2; r.p.getStateInformation (m2); q.p.setStateInformation (m2.getData(), (int) m2.getSize()); r.p.reset(); q.p.reset(); r.h.ppq = q.h.ppq = 0; const auto c = r.run (300000, {}), d = q.run (300000, {}); check (against (c, d) < -100, "eigener Rhythmus nach dem Laden genau gleich: " + juce::String (against (c, d), 1) + " dB"); }
     auto f = juce::File ("/tmp/t.songstarter"); PresetMeta pm; pm.name = "Test"; pm.genre = "Rap"; check (r.p.savePreset (f, pm), "Preset gespeichert"); PresetMeta g; check (Processor::readMeta (f, g) && g.name == "Test" && g.slots == 3, "Kopf lesbar"); juce::String e; check (q.p.loadPreset (f, e), "Preset geladen " + e);
 }
 static void testDrumTools()
@@ -60,4 +92,4 @@ static void testDrumTools()
     juce::SharedResourcePointer<ef::PresetLibrary> lib; const ef::PresetInfo* kick = nullptr; for (auto& p : lib->all()) if (p.category == "Kick") { kick = &p; break; } auto s = r.p.cellSound (*kick); check (s != nullptr && ! s->info.isLoop, "Kick aus CELL"); const int l = r.p.addLayer (0, Lane::kick, s, "Layer"); check (l > 0 && r.p.slot (l).pattern.steps.size() == r.p.slot (0).pattern.steps.size(), "Kick-Layer folgt jedem Kick");
     const auto m = r.p.midi (0); check (m.getNumTracks() == 1 && m.getTrack (0)->getNumEvents() > 8, "MIDI der Kicks");
 }
-static std::vector<std::pair<juce::String, std::function<void()>>> procGroups() { return { { "follow", testFollow }, { "tempokey", testTempoKey }, { "midikeys", testMidiKeys }, { "sequencer", testSequencer }, { "duck", testDuck }, { "state", testState }, { "drumtools", testDrumTools } }; }
+static std::vector<std::pair<juce::String, std::function<void()>>> procGroups() { return { { "follow", testFollow }, { "tempokey", testTempoKey }, { "seam", testSeam }, { "ramp", testRamp }, { "midikeys", testMidiKeys }, { "sequencer", testSequencer }, { "duck", testDuck }, { "state", testState }, { "drumtools", testDrumTools } }; }

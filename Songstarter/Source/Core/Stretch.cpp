@@ -27,6 +27,17 @@ static Buffer wrapped (const Buffer& in, int pad)
 static Buffer padded (const Buffer& in, int pad) { Buffer b (in.getNumChannels(), in.getNumSamples() + 2 * pad); b.clear(); for (int c = 0; c < in.getNumChannels(); ++c) b.copyFrom (c, pad, in, c, 0, in.getNumSamples()); return b; }
 static Buffer middle (const Buffer& in, int start, int len) { Buffer b (in.getNumChannels(), len); b.clear(); const int m = std::min (len, in.getNumSamples() - start); if (m > 0) for (int c = 0; c < in.getNumChannels(); ++c) b.copyFrom (c, 0, in, c, start, m); return b; }
 
+// The end of a stretched loop has other phases than its beginning. The last moment is led over into what sounds right before the
+// beginning, which is the same music and runs into it without a seam.
+static Buffer closed (const Buffer& all, int start, int len, int fade)
+{
+    Buffer b = middle (all, start, len); fade = std::min ({ fade, start, len / 4 }); if (fade < 8) return b; double ab = 0, aa = 1e-12, bb = 1e-12;
+    for (int c = 0; c < b.getNumChannels(); ++c) { const auto *x = all.getReadPointer (c, start + len - fade), *y = all.getReadPointer (c, start - fade); for (int i = 0; i < fade; ++i) { ab += x[i] * y[i]; aa += x[i] * x[i]; bb += y[i] * y[i]; } }
+    const float like = (float) juce::jlimit (0.0, 1.0, ab / std::sqrt (aa * bb));      // alike: gains add up to one, unlike: powers do
+    for (int c = 0; c < b.getNumChannels(); ++c) { const auto *x = all.getReadPointer (c, start + len - fade), *y = all.getReadPointer (c, start - fade); auto* d = b.getWritePointer (c, len - fade); for (int i = 0; i < fade; ++i) { const float w = 0.5f - 0.5f * std::cos (juce::MathConstants<float>::pi * (float) (i + 1) / (float) fade), v = 1 - w, g = 1 / std::sqrt (v * v + w * w + 2 * v * w * like); d[i] = g * (v * x[i] + w * y[i]); } }
+    return b;
+}
+
 Buffer stretch (const Buffer& in, double inRate, const StretchSpec& s, const std::atomic<bool>* cancel)
 {
     const double sr = s.outRate; const int outLen = std::max (1, (int) std::lround (s.outSeconds * sr)); if (in.getNumSamples() < 8) { Buffer b (std::max (1, in.getNumChannels()), outLen); b.clear(); return b; }
@@ -49,7 +60,7 @@ Buffer stretch (const Buffer& in, double inRate, const StretchSpec& s, const std
         for (int k = s.loop ? -1 : 0; k <= (s.loop ? 1 : 0); ++k) for (size_t i = 0; i < a.size(); ++i) put (a[i] + pad + k * n, b[i] + padOut + k * outLen);
     }
     double fs = 0; if (formed) fs = std::pow (2.0, s.formant / 12.0) * (s.keepFormants ? 1.0 : pitch); const double rbFormant = formed ? (fs / pitch) : 0;
-    Buffer y = middle (rubber (wide, sr, total, pitch, rbFormant, s.keepFormants, points, cancel), padOut, outLen);
+    const Buffer full = rubber (wide, sr, total, pitch, rbFormant, s.keepFormants, points, cancel); Buffer y = s.loop ? closed (full, padOut, outLen, (int) (0.04 * sr)) : middle (full, padOut, outLen);
     if (! s.strokes || a.empty() || (cancel != nullptr && cancel->load())) return y;
 
     // ---- drums: put the recorded strokes back on top. Between the end of a stroke and the next one the stretched version fills the gap.

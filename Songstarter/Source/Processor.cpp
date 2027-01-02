@@ -31,7 +31,7 @@ bool Processor::isBusesLayoutSupported (const BusesLayout& l) const
     if (l.getMainOutputChannelSet() != juce::AudioChannelSet::stereo()) return false;
     for (auto& b : l.outputBuses) if (! b.isDisabled() && b != juce::AudioChannelSet::stereo()) return false; for (auto& b : l.inputBuses) if (! b.isDisabled() && b != juce::AudioChannelSet::stereo() && b != juce::AudioChannelSet::mono()) return false; return true;
 }
-void Processor::prepareToPlay (double r, int block) { rate = r; engine.prepare (r, std::max (64, block)); scratch.setSize (2 * (kSlots + 2), std::max (64, block)); ear.assign (11025 * 12, 0.0f); earCopy.assign (ear.size(), 0.0f); earPos = 0; limGain = 1; cloner.prepare (r, std::max (64, block)); update(); }
+void Processor::prepareToPlay (double r, int block) { rate = r; engine.prepare (r, std::max (64, block)); scratch.setSize (2 * (kSlots + 2), std::max (64, block)); ear.assign (11025 * 12, 0.0f); earCopy.assign (ear.size(), 0.0f); earPos = 0; limGain = 1; cloner.prepare (r, std::max (64, block)); madeFor = bpm.load(); lastBpm = 0; wasRunning = false; update(); }
 void Processor::reset() { for (auto& s : engine.slots) s.reset(); }
 
 void Processor::processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer& midi)
@@ -40,7 +40,12 @@ void Processor::processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer& mid
     if (auto* h = getPlayHead()) if (auto p = h->getPosition()) { if (auto t = p->getBpm(); t.hasValue() && *t > 10) { c.bpm = *t; bpm = *t; } c.running = p->getIsPlaying(); c.ppq = p->getPpqPosition().orFallback (0.0); }
     keys.processNextMidiBuffer (midi, 0, total, true);
     if (isNonRealtime())                                                 // an export waits for the exact sound instead of playing a stand-in
-    { update(); if (renderer.busy()) renderer.wait (60000); }
+    {
+        restFor = c.bpm == lastBpm ? restFor + total : 0; const bool fresh = ! c.running || ! wasRunning || std::abs (c.ppq - nextPpq) > 0.02;
+        const bool rest = fresh || restFor > 0.05 * rate; gliding = ! rest; aim (c.bpm, lastBpm, rest); lastBpm = c.bpm; update(); if (renderer.busy()) renderer.wait (60000);
+    }
+    else { lastBpm = 0; gliding = false; }
+    wasRunning = c.running; nextPpq = c.ppq + total / rate * c.bpm / 60.0;
     if (auto* in = getBus (true, 0); in != nullptr && in->isEnabled()) { auto e = getBusBuffer (b, true, 0); if (e.getNumChannels() > 0) listen (e.getReadPointer (0), e.getReadPointer (e.getNumChannels() > 1 ? 1 : 0), total); }
     for (int s = 0; s < kSlots; ++s) live[s] = params.live (s);
     const int block = scratch.getNumSamples(); juce::MidiBuffer part; const float top = gainOf (params.master->load()); const bool lim = params.limiter->load() > 0.5f; const float back = std::exp (-1.0f / (float) (0.12 * rate));
@@ -79,7 +84,14 @@ Key Processor::songKey() const
 int Processor::transposeFor (int s) const { if (info[s].source == nullptr || isDrum (info[s].role) || params.get (s, pKeyFollow) < 0.5f) return 0; return semitonesBetween (info[s].source->info.key, songKey()) + juce::roundToInt (params.transpose->load()); }
 
 // ---------------------------------------------------------------------------------------------------------------- rendering
-RenderSpec Processor::specFor (int s) const { auto q = params.spec (s); q.source = info[s].source; q.sr = rate; q.bpm = bpm.load(); q.semitones += (float) transposeFor (s); return q; }
+// The tempo the loops are made for. While it glides, not every new value is worth a new render: one serves a half percent,
+// starting at its far end, and is read along with the tempo meanwhile. At rest it is exact.
+void Processor::aim (double now, double before, bool exact)
+{
+    const double made = madeFor.load(); if (exact || before <= 0 || std::abs (now / before - 1) > 0.01) { madeFor = now; return; }
+    if (std::abs (now / made - 1) > 0.0025) madeFor = now * (now > before ? 1.0023 : now < before ? 0.9977 : 1.0);
+}
+RenderSpec Processor::specFor (int s) const { auto q = params.spec (s); q.source = info[s].source; q.sr = rate; q.bpm = madeFor.load(); q.semitones += (float) transposeFor (s); return q; }
 void Processor::publish (int s)
 {
     const auto& p = info[s].pattern; if (! p.on) { engine.slots[s].set (Steps::Ptr()); return; }
@@ -91,17 +103,17 @@ void Processor::update()
     const juce::ScopedLock l (model);
     for (int s = 0; s < kSlots; ++s)
     {
-        if (info[s].source == nullptr) continue; auto q = specFor (s); if (info[s].pattern.on && ! info[s].source->info.isLoop) { q.quantise = q.swing = 0; } const auto k = q.key(); if (wanted[s].exchange (k) != k && info[s].pattern.on) publish (s);
+        if (info[s].source == nullptr || (gliding.load() && params.get (s, pOn) < 0.5f)) continue; auto q = specFor (s); if (info[s].pattern.on && ! info[s].source->info.isLoop) { q.quantise = q.swing = 0; } const auto k = q.key(); if (wanted[s].exchange (k) != k && info[s].pattern.on) publish (s);
         if (! engine.slots[s].has (0, k)) renderer.request (s, 0, q);
         if (info[s].pattern.on) { juce::uint64 asked = 0; for (auto& t : info[s].pattern.steps) if (const int k2 = t.semis; k2 != 0 && std::abs (k2) <= 24 && ((asked >> (k2 + 24)) & 1) == 0) { asked |= (juce::uint64) 1 << (k2 + 24); if (! engine.slots[s].has (k2, k)) renderer.request (s, k2, q); } }      // every key of the rhythm is ready before it is due
         for (int sign = 0; sign < 2; ++sign) { const int bits = extra[s][sign].exchange (0); for (int i = 1; i <= 24; ++i) if ((bits >> i) & 1) renderer.request (s, sign ? i : -i, q); }
     }
 }
-bool Processor::settle (int ms) { update(); return renderer.wait (ms); }
+bool Processor::settle (int ms) { madeFor = bpm.load(); update(); return renderer.wait (ms); }
 
 void Processor::timerCallback()
 {
-    const double b = bpm.load(); if (b != stableBpm) { stableBpm = b; stableFor = 0; } else ++stableFor; if (stableFor >= 3 || stableFor == 0) update();
+    if (! isNonRealtime()) { const double b = bpm.load(), before = stableBpm; if (b != stableBpm) { stableBpm = b; stableFor = 0; } else ++stableFor; if (stableFor >= 3 || ! renderer.busy()) aim (b, before, stableFor >= 3); update(); }      // what is being made while the tempo glides is finished first
     renderer.collect();
     if (earReady.load() && jobs.getNumJobs() == 0) { juce::WeakReference<Processor> me (this); jobs.addJob ([this] { const auto k = findKey (earCopy, 11025.0); { const juce::ScopedLock l (model); if (k.confidence > 0.15f) heardNow = k; } earReady = false; }); }
 }
@@ -244,10 +256,10 @@ void Processor::writeState (juce::OutputStream& out, const PresetMeta& head, int
     {
         const auto& i = info[s]; if (! i.used() || (only >= 0 && s != only)) continue; auto* o = new juce::DynamicObject(); juce::var v (o); o->setProperty ("slot", s); o->setProperty ("name", i.name); o->setProperty ("role", roleId (i.role)); o->setProperty ("file", i.source->file); o->setProperty ("origin", i.source->origin); if (const auto& b = i.source->patch; ! b.isEmpty()) { juce::MemoryOutputStream z; { juce::GZIPCompressorOutputStream gz (z, 6); gz.write (b.getData(), b.getSize()); } o->setProperty ("patch", juce::Base64::toBase64 (z.getData(), z.getDataSize())); o->setProperty ("patchNote", i.source->patchNote); o->setProperty ("patchHold", i.source->patchHold); o->setProperty ("patchGain", i.source->patchGain); }
         const auto& a = i.source->info; o->setProperty ("bpm", a.bpm); o->setProperty ("beats", a.beats); o->setProperty ("seconds", a.loopSeconds); o->setProperty ("loop", a.isLoop); o->setProperty ("keyRoot", a.key.root); o->setProperty ("keyMinor", a.key.mode == Mode::minor); o->setProperty ("cents", a.cents);
-        juce::Array<juce::var> h; for (auto& q : a.hits) { h.add (round (q.time, 1e6)); h.add (round (q.strength, 1000)); h.add (round (q.kick, 1000)); h.add (round (q.snare, 1000)); h.add (round (q.hat, 1000)); } o->setProperty ("hits", h);
-        if (i.source->hasNotes()) { juce::Array<juce::var> n; for (auto& q : i.source->notes()) { n.add (round (q.start, 1e5)); n.add (round (q.end, 1e5)); n.add (q.pitch); n.add (round (q.velocity, 1000)); } o->setProperty ("notes", n); }
-        o->setProperty ("grooveDensity", round (groove[s].density, 1000)); o->setProperty ("grooveLanes", groove[s].lanes); if (groove[s].seed != 0 && i.pattern == diced[s]) o->setProperty ("grooveSeed", juce::String (groove[s].seed));
-        if (! i.pattern.steps.empty()) { juce::Array<juce::var> n; for (auto& q : i.pattern.steps) for (double x : { round (q.beat, 1e6), round (q.velocity, 1000), (double) q.slice, round (q.length, 1e4), (double) q.semis, (double) q.repeats, round (q.chance, 1000) }) n.add (x); o->setProperty ("steps", n); { juce::Array<juce::var> t; for (size_t q = 0; q < i.pattern.steps.size(); ++q) if (i.pattern.steps[q].over) t.add ((int) q); if (! t.isEmpty()) o->setProperty ("stepsOver", t); } o->setProperty ("stepsOn", i.pattern.on); o->setProperty ("stepBeats", i.pattern.beats); }
+        juce::Array<juce::var> h; for (auto& q : a.hits) { h.add (round (q.time, 1e11)); for (double x : { q.strength, q.kick, q.snare, q.hat }) h.add (round (x, 1e7)); } o->setProperty ("hits", h);
+        if (i.source->hasNotes()) { juce::Array<juce::var> n; for (auto& q : i.source->notes()) { n.add (round (q.start, 1e11)); n.add (round (q.end, 1e11)); n.add (q.pitch); n.add (round (q.velocity, 1e7)); } o->setProperty ("notes", n); }
+        o->setProperty ("grooveDensity", round (groove[s].density, 1e7)); o->setProperty ("grooveLanes", groove[s].lanes); if (groove[s].seed != 0 && i.pattern == diced[s]) o->setProperty ("grooveSeed", juce::String (groove[s].seed));
+        if (! i.pattern.steps.empty()) { juce::Array<juce::var> n; for (auto& q : i.pattern.steps) for (double x : { round (q.beat, 1e11), round (q.velocity, 1e7), (double) q.slice, round (q.length, 1e7), (double) q.semis, (double) q.repeats, round (q.chance, 1e7) }) n.add (x); o->setProperty ("steps", n); { juce::Array<juce::var> t; for (size_t q = 0; q < i.pattern.steps.size(); ++q) if (i.pattern.steps[q].over) t.add ((int) q); if (! t.isEmpty()) o->setProperty ("stepsOver", t); } o->setProperty ("stepsOn", i.pattern.on); o->setProperty ("stepBeats", i.pattern.beats); }
         auto* p = new juce::DynamicObject(); for (int k = 0; k < kSlotParams; ++k) if (const float x = params.get (s, k); std::abs (x - def (k).def) > 1e-6f) p->setProperty (def (k).id, x); o->setProperty ("params", juce::var (p));
         // slots that share a recording store it once; what was packed before is taken from the store
         auto store = [&] (const Clip::Ptr& clip)
@@ -283,7 +295,7 @@ bool Processor::readState (juce::InputStream& in, juce::String& e, int into)
     }
     if (into >= 0) { if (params.get (into, pDuckBy) >= 3) params.set (into, pDuckBy, 1); update(); sendChangeMessage(); return true; }
     for (int s = 0; s < kSlots; ++s) if (! seen[s]) params.resetSlot (s);
-    meta = PresetMeta::fromVar (head); if (getPlayHead() == nullptr && meta.bpm > 0) bpm = meta.bpm; if (const int w = body["width"]; w > 300) uiWidth = w; if (body.hasProperty ("crt")) tube = (bool) body["crt"];
+    meta = PresetMeta::fromVar (head); if (getPlayHead() == nullptr && meta.bpm > 0) bpm = meta.bpm; madeFor = bpm.load(); if (const int w = body["width"]; w > 300) uiWidth = w; if (body.hasProperty ("crt")) tube = (bool) body["crt"];
     if (auto* g = body["song"].getDynamicObject()) for (auto& q : g->getProperties()) if (auto* p = params.state.getParameter (q.name.toString())) p->setValueNotifyingHost (p->convertTo0to1 ((float) q.value));
     update(); sendChangeMessage(); return true;
 }

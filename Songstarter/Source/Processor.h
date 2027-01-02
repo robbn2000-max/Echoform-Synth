@@ -82,7 +82,7 @@ public:
 private:
     static BusesProperties buses(); void timerCallback() override; RenderSpec specFor (int slot) const; void publish (int slot); void listen (const float* l, const float* r, int n);
     mutable juce::CriticalSection model, textLock; SlotInfo info[kSlots]; juce::String jobLabel; std::atomic<bool> jobCancel { false }; juce::ThreadPool jobs { 1 };
-    std::atomic<double> bpm { 120 }; double rate = 48000, stableBpm = 0; int stableFor = 0; std::atomic<juce::uint64> wanted[kSlots] {}; std::atomic<int> extra[kSlots][2] {}, pending[kSlots] {};
+    std::atomic<double> bpm { 120 }; double rate = 48000, stableBpm = 0; int stableFor = 0; std::atomic<double> madeFor { 120 }; double lastBpm = 0, nextPpq = 0; int restFor = 0; bool wasRunning = false; std::atomic<bool> gliding { false }; void aim (double now, double before, bool exact); std::atomic<juce::uint64> wanted[kSlots] {}; std::atomic<int> extra[kSlots][2] {}, pending[kSlots] {};
     struct Packed { juce::uint64 id; juce::MemoryBlock flac; }; std::vector<Packed> packed;
     std::atomic<float> heard[12] {}, chords[12] {}; std::vector<float> ear; int earPos = 0; double earRate = 0, earPhase = 0; float earLow = 0; std::atomic<bool> earReady { false }; std::vector<float> earCopy; Key heardNow; float heardFrom = 0;
     juce::File auditionFile; bool auditionOn = false; std::atomic<juce::uint32> auditionId { 0 }; std::unique_ptr<EchoformProcessor> cellEngine; float limGain = 1; Buffer scratch; LiveParams live[kSlots];
