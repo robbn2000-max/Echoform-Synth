@@ -11,7 +11,8 @@ struct Rendered : public juce::ReferenceCountedObject
     using Ptr = juce::ReferenceCountedObjectPtr<Rendered>;
     Buffer audio; double sr = 48000, bpm = 120, beats = 0;                  // beats 0: a single sound, no loop
     struct Slice { int start = 0, end = 0; double beat = 0; float kick = 0, snare = 0, strength = 0; };
-    std::vector<Slice> slices; juce::uint64 key = 0; int semis = 0;
+    std::vector<Slice> slices; juce::uint64 key = 0; int semis = 0; std::vector<Ptr> shots;      // shots: the single strokes
+    const Slice& at (int slice) const { return slice >= kShot && ! shots.empty() ? shots[(size_t) (slice - kShot) % shots.size()]->slices.front() : slices[(size_t) std::max (0, slice) % slices.size()]; }
 };
 // The rhythm of a slot, ready to be played
 struct Steps : public juce::ReferenceCountedObject { using Ptr = juce::ReferenceCountedObjectPtr<Steps>; double beats = 4; std::vector<Step> steps; };

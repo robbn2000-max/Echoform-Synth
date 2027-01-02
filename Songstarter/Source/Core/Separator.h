@@ -5,7 +5,7 @@ namespace st
 {
 // Takes a finished loop apart. The separation itself is a program of its own (see docs/SEPARATION.md), so its model can be exchanged
 // without touching the plug-in and a crash there never takes Cubase along.
-struct Stem { Clip::Ptr clip; juce::String name; Role role = Role::other; };
+struct Stem { Clip::Ptr clip; juce::String name; Role role = Role::other; std::vector<Clip::Ptr> shots; };      // shots: single strokes, named after their kind
 class Separator
 {
 public:

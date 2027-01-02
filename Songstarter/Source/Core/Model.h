@@ -7,6 +7,7 @@
 namespace st
 {
 // One stroke or note of a slot's own rhythm. Places in quarter notes from the start of the loop.
+constexpr int kShot = 4096;                                            // Step::slice from here on: one of the single strokes that came with the recording
 struct Step
 {
     double beat = 0; float velocity = 0.8f; int slice = 0;            // which stroke of the recording sounds
@@ -28,6 +29,7 @@ struct Source
     Transcriber::Options options() const;
     std::shared_ptr<Source> copy() const;
     juce::MemoryBlock patch; int patchNote = 60; double patchHold = 0.5; float patchGain = 1; std::map<int, std::shared_ptr<Source>> tuned;       // tuned: other keys of it, played by the synth and not stretched; sounds made by CELL: the patch and the key that plays them
+    std::vector<std::shared_ptr<Source>> shots;                       // single strokes of a drum stem that ring out in full; their origin: "open", "closed", "normal" or "ghost"
     const juce::uint64 id = nextId();
 private:
     static juce::uint64 nextId() { static std::atomic<juce::uint64> n { 1 }; return n++; }

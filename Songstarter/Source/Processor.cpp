@@ -153,18 +153,23 @@ int Processor::addLayer (int from, Lane lane, Source::Ptr sound, const juce::Str
 bool Processor::splitDrums (int from)
 {
     auto src = info[from].source; if (src == nullptr || src->info.hits.size() < 2) return false; const auto all = patternFromHits (*src); Pattern p[3]; for (auto& q : p) { q = all; q.steps.clear(); }
-    for (auto& s : all.steps) { const auto& h = src->info.hits[(size_t) s.slice]; const int k = h.kick >= 0.4f && h.kick >= h.snare * 0.8f ? 0 : h.snare >= 0.35f ? 1 : 2; p[k].steps.push_back (s); }
+    for (auto& s : all.steps) { if (s.slice >= (int) src->info.hits.size()) continue; const auto& h = src->info.hits[(size_t) s.slice]; const int k = h.kick >= 0.4f && h.kick >= h.snare * 0.8f ? 0 : h.snare >= 0.35f ? 1 : 2; p[k].steps.push_back (s); }
     static const Role roles[3] { Role::kick, Role::snare, Role::hat }; static const char* const names[3] { "Kick", "Snare", "Hi-Hat" }; int used = 0; for (auto& q : p) used += ! q.steps.empty(); int room = 1; for (auto& i : info) room += ! i.used(); if (used < 2 || room < used) return false; bool first = true;
     for (int k = 0; k < 3; ++k) if (! p[k].steps.empty()) { const int to = first ? from : freeSlot (from + 1); first = false; auto c = src->copy(); c->info.role = roles[k]; if (to != from) { for (int q = 0; q < kSlotParams; ++q) params.set (to, q, params.get (from, q)); } setSource (to, c, T (names[k]), false); setPattern (to, p[k]); }
     return true;
 }
 
+static Source::Ptr singleStroke (Clip::Ptr c, const juce::String& kind, Role role)
+{
+    auto q = std::make_shared<Source>(); q->clip = c; q->origin = kind; auto& i = q->info; i.role = role; i.peak = c->audio.getMagnitude (0, c->length()); i.loopSeconds = c->seconds(); Hit h; h.strength = i.peak; h.kick = role == Role::kick; h.snare = role == Role::snare; h.hat = ! (h.kick > 0 || h.snare > 0); i.hits.push_back (h); return q;
+}
 Processor::Parts Processor::partsOf (const std::vector<Stem>& stems, const Source& src)
 {
     Parts list; for (auto& s : stems)
     {
         // tempo, length and key belong to the whole loop; strokes and notes to the single part
-        auto q = std::make_shared<Source>(); q->clip = s.clip; q->file = src.file; q->origin = "stem"; q->info = src.info; q->info.role = s.role; q->info.hits = findHits (toMono (s.clip->audio), s.clip->sr); q->info.peak = s.clip->audio.getMagnitude (0, s.clip->length()); if (isDrum (s.role)) q->info.key = {}; list.push_back ({ q, s.name });
+        auto q = std::make_shared<Source>(); q->clip = s.clip; q->file = src.file; q->origin = "stem"; q->info = src.info; q->info.role = s.role; q->info.hits = findHits (toMono (s.clip->audio), s.clip->sr); q->info.peak = s.clip->audio.getMagnitude (0, s.clip->length()); if (isDrum (s.role)) q->info.key = {};
+        if (isDrum (s.role)) for (auto& c : s.shots) q->shots.push_back (singleStroke (c, c->name, s.role)); list.push_back ({ q, s.name });
     }
     return list;
 }
@@ -249,7 +254,8 @@ void Processor::writeState (juce::OutputStream& out, const PresetMeta& head, int
         {
             const auto cid = (juce::uint64) (juce::pointer_sized_int) clip.get(); for (size_t k = 0; k < ids.size(); ++k) if (ids[k] == cid) return (int) k; Packed q; q.id = cid; bool have = false; for (auto& c : packed) if (c.id == cid) { q = c; have = true; } const float pk = clip->audio.getMagnitude (0, clip->length()); double sc = pk > 0.999f ? pk / 0.999 : 1.0; if (! have) q.flac = pack (*clip, sc); scales[cid] = sc; keep.push_back (std::move (q)); ids.push_back (cid); return (int) ids.size() - 1;
         };
-        const int at = store (i.source->clip); o->setProperty ("audio", at); o->setProperty ("gain", scales[ids[(size_t) at]]); if (! i.source->tuned.empty()) { juce::Array<juce::var> t; for (auto& q : i.source->tuned) { const int k = store (q.second->clip); t.add (q.first); t.add (k); t.add (scales[ids[(size_t) k]]); } o->setProperty ("tuned", t); } slots.add (v);
+        const int at = store (i.source->clip); o->setProperty ("audio", at); o->setProperty ("gain", scales[ids[(size_t) at]]); if (! i.source->tuned.empty()) { juce::Array<juce::var> t; for (auto& q : i.source->tuned) { const int k = store (q.second->clip); t.add (q.first); t.add (k); t.add (scales[ids[(size_t) k]]); } o->setProperty ("tuned", t); }
+        if (! i.source->shots.empty()) { juce::Array<juce::var> t; for (auto& q : i.source->shots) { const int k = store (q->clip); t.add (k); t.add (scales[ids[(size_t) k]]); t.add (q->origin); } o->setProperty ("shots", t); } slots.add (v);
     }
     if (only < 0) packed = keep; auto* body = new juce::DynamicObject(); juce::var bv (body); body->setProperty ("slots", slots); body->setProperty ("audio", (int) keep.size()); auto* g = new juce::DynamicObject(); for (auto* id : { "master", "keyroot", "keymode", "keyauto", "transpose", "limiter" }) g->setProperty (id, params.state.getRawParameterValue (id)->load()); body->setProperty ("song", juce::var (g)); body->setProperty ("width", uiWidth.load()); body->setProperty ("crt", tube.load());
     auto m = head; m.slots = slots.size(); const auto a = juce::JSON::toString (m.toVar(), true), b = juce::JSON::toString (bv, true); out.writeInt (kMagic); out.writeInt (1); out.writeInt ((int) a.getNumBytesAsUTF8()); out.write (a.toRawUTF8(), a.getNumBytesAsUTF8()); out.writeInt ((int) b.getNumBytesAsUTF8()); out.write (b.toRawUTF8(), b.getNumBytesAsUTF8());
@@ -269,6 +275,7 @@ bool Processor::readState (juce::InputStream& in, juce::String& e, int into)
         if (auto* h = v["hits"].getArray()) for (int k = 0; k + 4 < h->size(); k += 5) { Hit q; q.time = (*h)[k]; q.strength = (float) (*h)[k + 1]; q.kick = (float) (*h)[k + 2]; q.snare = (float) (*h)[k + 3]; q.hat = (float) (*h)[k + 4]; i.hits.push_back (q); }
         if (auto* h = v["notes"].getArray()) { std::vector<Note> n; for (int k = 0; k + 3 < h->size(); k += 4) { Note q; q.start = (*h)[k]; q.end = (*h)[k + 1]; q.pitch = (*h)[k + 2]; q.velocity = (float) (*h)[k + 3]; n.push_back (q); } src->setNotes (std::move (n)); }
         if (auto* h = v["tuned"].getArray()) for (int k = 0; k + 2 < h->size(); k += 3) { const int c = (*h)[k + 1]; if (c < 0 || c >= (int) clips.size()) continue; if (! scaled[(size_t) c]) { scaled[(size_t) c] = true; if (const double g = (*h)[k + 2]; g > 1) clips[(size_t) c]->audio.applyGain ((float) g); } auto t = std::make_shared<Source>(); t->clip = clips[(size_t) c]; t->info = src->info; t->origin = src->origin; src->tuned[(int) (*h)[k]] = t; }
+        if (auto* h = v["shots"].getArray()) for (int k = 0; k + 2 < h->size(); k += 3) { const int c = (*h)[k]; if (c < 0 || c >= (int) clips.size()) continue; if (! scaled[(size_t) c]) { scaled[(size_t) c] = true; if (const double g = (*h)[k + 1]; g > 1) clips[(size_t) c]->audio.applyGain ((float) g); } src->shots.push_back (singleStroke (clips[(size_t) c], (*h)[k + 2].toString(), i.role)); }
         Pattern p; if (auto* h = v["steps"].getArray()) { p.on = v["stepsOn"]; p.beats = juce::jlimit (1.0, 256.0, (double) v["stepBeats"]); for (int k = 0; k + 6 < h->size(); k += 7) { Step q; q.beat = (*h)[k]; q.velocity = (float) (*h)[k + 1]; q.slice = (*h)[k + 2]; q.length = (float) (*h)[k + 3]; q.semis = (*h)[k + 4]; q.repeats = (*h)[k + 5]; q.chance = (float) (*h)[k + 6]; p.steps.push_back (q); } if (auto* t = v["stepsOver"].getArray()) for (auto& q : *t) if (const int at = q; at >= 0 && at < (int) p.steps.size()) p.steps[(size_t) at].over = true; }
         groove[s] = {}; if (v.hasProperty ("grooveDensity")) { groove[s].density = juce::jlimit (0.0f, 1.0f, (float) v["grooveDensity"]); groove[s].lanes = (int) v["grooveLanes"] & 7; groove[s].seed = v["grooveSeed"].toString().getLargeIntValue(); } diced[s] = p;
         { const juce::ScopedLock l (model); info[s].source = src; info[s].name = v["name"].toString(); info[s].role = i.role; info[s].pattern = p; if (into >= 0) { wanted[s] = 0; renderer.forget (s); engine.slots[s].clear(); } }

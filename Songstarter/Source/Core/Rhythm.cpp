@@ -75,9 +75,26 @@ struct Maker
             else if (style == hatTriplet) { int left = 1 + (a > 0.6f); for (int t = 0; t < 8 && left > 0; ++t) { const int b = o / 4 + (chance (0.5f) ? 3 : r.nextInt (4)); if (b * 4 >= end) continue; if (only >= 0) for (int i = 1; i < 4; ++i) drop (find (b * 4 + i, 2)); for (int i = only >= 0 ? 0 : 1; i < 3; ++i) { const double x = b + i / 3.0; bool there = false; for (auto& e : ev) there = there || (e.lane == 2 && std::abs (e.s.beat - x) < 0.06); if (! there) put (2, b * 4 + i, i == 0 ? 0.6f : 0.42f + 0.1f * f(), 1, x); } --left; } }
         }
     }
+    // A stroke cut out of a track ends where the next one came. Before a longer rest that would be a hole, so one that rings out takes its place
+    struct Level { float top = 0; bool cut = false; };
+    Level level (size_t j) const
+    {
+        const auto& h = src.info.hits; const auto& b = src.clip->audio; const double sr = src.clip->sr; const int a = (int) (h[j].time * sr), z = std::min (b.getNumSamples(), a + (int) (avail[j] / k * sr)); Level v; if (a >= z) return v; const int w = std::max (1, std::min (z - a, (int) (0.01 * sr))); v.top = b.getMagnitude (a, std::min (z - a, (int) (0.05 * sr))); v.cut = b.getMagnitude (z - w, w) > v.top * 0.018f; return v;      // -35 dB
+    }
+    void ringOut()
+    {
+        if (only < 0 || src.clip == nullptr || ev.empty()) return; std::vector<Level> lev; for (size_t j = 0; j < avail.size(); ++j) lev.push_back (level (j)); auto dB = [] (float x) { return 20 * std::log10 (std::max (1e-4f, x)); };
+        for (size_t n = 0; n < ev.size(); ++n)
+        {
+            auto& s = ev[n].s; const size_t was = (size_t) s.slice; if (s.repeats > 1 || was >= avail.size()) continue; const double gap = (n + 1 < ev.size() ? ev[n + 1].s.beat : beats + ev[0].s.beat) - s.beat; if (gap < avail[was] + 0.06 || ! lev[was].cut) continue;
+            int best = -1; float top = -1e9f; for (size_t j = 0; j < src.shots.size(); ++j) { const auto& x = *src.shots[j]; const float v = -std::abs (dB (x.info.peak) - dB (lev[was].top)) - (x.origin == "open" ? 6.0f : 0.0f) - ((int) j == last[only] ? 1.0f : 0.0f); if (v > top) { top = v; best = (int) j; } }
+            if (best >= 0) { last[only] = best; s.slice = kShot + best; continue; }
+            for (size_t j = 0; j < avail.size(); ++j) { if (lane[j] != only) continue; const float v = -std::abs (dB (lev[j].top) - dB (lev[was].top)) - (lev[j].cut ? 24.0f * (float) std::max (0.0, 1 - avail[j] / gap) : 0.0f); if (v > top) { top = v; best = (int) j; } } if (best >= 0) s.slice = best;
+        }
+    }
     Pattern done()
     {
-        Pattern p; p.on = true; p.beats = beats; std::stable_sort (ev.begin(), ev.end(), [] (const Ev& a, const Ev& b) { return a.s.beat != b.s.beat ? a.s.beat < b.s.beat : a.s.over < b.s.over; }); for (auto& e : ev) p.steps.push_back (e.s); return p;
+        Pattern p; p.on = true; p.beats = beats; std::stable_sort (ev.begin(), ev.end(), [] (const Ev& a, const Ev& b) { return a.s.beat != b.s.beat ? a.s.beat < b.s.beat : a.s.over < b.s.over; }); ringOut(); for (auto& e : ev) p.steps.push_back (e.s); return p;
     }
 };
 }

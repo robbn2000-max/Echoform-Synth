@@ -46,7 +46,8 @@ struct Renderer::Job : public juce::ThreadPoolJob
         // a clone has other keys played by the synth itself: the nearest one is used, only the rest is shifted
         auto own = spec; own.semitones += (float) semis; if (own.source != nullptr && ! own.source->tuned.empty()) { const float all = own.semitones; float left = std::abs (all); for (auto& t : spec.source->tuned) if (std::abs (all - (float) t.first) < left - 0.001f) { left = std::abs (all - (float) t.first); own.source = t.second; own.semitones = all - (float) t.first; } }
         if (! cancel->load()) { Clip::Ptr c; { std::lock_guard<std::mutex> l (owner.slotLock[slot]); if (! cancel->load()) c = owner.sculpted (own, cancel.get()); } if (c != nullptr && ! cancel->load()) { auto q = own; r = render (q, c, cancel.get()); if (r != nullptr) { r->key = spec.key(); r->semis = semis; } } }
-        if (r != nullptr && ! cancel->load()) { { std::lock_guard<std::mutex> l (owner.lock); owner.alive.push_back (r); } if (owner.onDone) owner.onDone (slot, semis, r); }
+        if (r != nullptr) for (auto& x : own.source->shots) { auto q = own; q.source = x; q.sculpt.rebuild = 0; if (cancel->load()) break; if (auto c = owner.sculpted (q, cancel.get())) if (auto one = render (q, c, cancel.get())) r->shots.push_back (one); }
+        if (r != nullptr && ! cancel->load()) { { std::lock_guard<std::mutex> l (owner.lock); owner.alive.push_back (r); for (auto& x : r->shots) owner.alive.push_back (x); } if (owner.onDone) owner.onDone (slot, semis, r); }
         std::lock_guard<std::mutex> l (owner.lock); auto& e = owner.entries[{ slot, semis }]; if (e.cancel == cancel) e.done = true; --owner.open; owner.idle.notify_all(); return jobHasFinished;
     }
     Renderer& owner; int slot, semis; RenderSpec spec; std::shared_ptr<std::atomic<bool>> cancel;

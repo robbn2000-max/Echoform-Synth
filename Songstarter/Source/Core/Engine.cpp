@@ -95,13 +95,14 @@ void Slot::runLoop (Loop& p, float* l, float* r, int n, const LiveParams& v, con
             };
             while (i < (int) s.size() && place (i) <= p.beat + perSample * 0.5)
             {
-                const auto& q = s[(size_t) i]; double rr = 1; if (q.over) { if (auto t = bestFor (p.semis + q.semis, rr)) strike (t, q.slice, rr, q.velocity * 1.25f * p.vel, done, q.length > 0 ? (float) (q.length * 60.0 / c.bpm) : 0.0f, -1, v, false); ++i; continue; } auto b = bestFor (p.semis + q.semis, rr); const bool on = b != nullptr && ! hop && rr == 1.0 && follows (*b, i, (i + 1) % (int) s.size()); Shot* before = nullptr; for (auto& t : shots) if (t.on && t.joins == &p) before = &t;
+                const auto& q = s[(size_t) i]; double rr = 1; int sl = q.slice; auto single = [&sl] (Rendered::Ptr& x) { if (x != nullptr && sl >= kShot && ! x->shots.empty()) { x = x->shots[(size_t) (sl - kShot) % x->shots.size()]; sl = 0; } };
+                if (q.over) { if (auto t = bestFor (p.semis + q.semis, rr)) { single (t); strike (t, sl, rr, q.velocity * 1.25f * p.vel, done, q.length > 0 ? (float) (q.length * 60.0 / c.bpm) : 0.0f, -1, v, false); lastSlice = q.slice; } ++i; continue; } auto b = bestFor (p.semis + q.semis, rr); single (b); const bool on = b != nullptr && ! hop && rr == 1.0 && follows (*b, i, (i + 1) % (int) s.size()); Shot* before = nullptr; for (auto& t : shots) if (t.on && t.joins == &p) before = &t;
                 if (before != nullptr && before->rd.r == b && b != nullptr && rr == 1.0)
                 {
-                    const auto& k = b->slices[(size_t) (q.slice % (int) b->slices.size())]; const int slack = (int) (0.004 * sr); before->rd.left = on ? k.end - k.start + done + slack * 2 : std::max (1, k.end - k.start - slack + done); before->joins = on ? &p : nullptr;
+                    const auto& k = b->slices[(size_t) (sl % (int) b->slices.size())]; const int slack = (int) (0.004 * sr); before->rd.left = on ? k.end - k.start + done + slack * 2 : std::max (1, k.end - k.start - slack + done); before->joins = on ? &p : nullptr;
                     if (fired.size() < fired.capacity()) fired.push_back ({ done, k.kick, k.snare }); strokes.fetch_add (1); lastSlice = q.slice;
                 }
-                else { for (auto& t : shots) t.joins = t.joins == &p ? nullptr : t.joins; Shot* made = strike (b, q.slice, rr, q.velocity * 1.25f * p.vel, done, q.length > 0 ? (float) (q.length * 60.0 / c.bpm) : 0.0f, -1, v, true); if (made != nullptr && on) { made->joins = &p; made->rd.wrap = true; made->rd.left += (int) (0.012 * sr); } }
+                else { for (auto& t : shots) t.joins = t.joins == &p ? nullptr : t.joins; Shot* made = strike (b, sl, rr, q.velocity * 1.25f * p.vel, done, q.length > 0 ? (float) (q.length * 60.0 / c.bpm) : 0.0f, -1, v, true); lastSlice = q.slice; if (made != nullptr && on) { made->joins = &p; made->rd.wrap = true; made->rd.left += (int) (0.012 * sr); } }
                 ++i;
             }
             p.slice = i - 1; const double to = i < (int) s.size() ? place (i) : beats; chunk = std::min (chunk, std::max (1, (int) std::ceil ((to - p.beat) / perSample - 1e-6)));

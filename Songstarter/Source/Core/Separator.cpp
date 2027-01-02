@@ -42,7 +42,9 @@ juce::File Separator::prepared (const juce::File& loop)
 }
 std::vector<Stem> Separator::load (const juce::File& dir)
 {
-    std::vector<Stem> out; const auto v = juce::JSON::parse (dir.getChildFile ("stems.json")); if (auto* a = v["stems"].getArray()) for (auto& s : *a) { juce::String e; const auto f = dir.getChildFile (s["file"].toString()); if (! f.isAChildOf (dir)) return {}; auto c = readAudio (f, e); if (c == nullptr) return {}; Stem q; q.clip = c; q.name = s["name"].toString(); q.role = roleFromId (s["role"].toString()); c->name = q.name; out.push_back (q); if (out.size() >= 15) break; } return out;
+    std::vector<Stem> out; const auto v = juce::JSON::parse (dir.getChildFile ("stems.json")); if (auto* a = v["stems"].getArray()) for (auto& s : *a) { juce::String e; const auto f = dir.getChildFile (s["file"].toString()); if (! f.isAChildOf (dir)) return {}; auto c = readAudio (f, e); if (c == nullptr) return {}; Stem q; q.clip = c; q.name = s["name"].toString(); q.role = roleFromId (s["role"].toString()); c->name = q.name;
+        if (auto* t = s["shots"].getArray()) for (auto& x : *t) { const auto sf = dir.getChildFile (x["file"].toString()); if (! sf.isAChildOf (dir) || q.shots.size() >= 16) continue; if (auto sc = readAudio (sf, e); sc != nullptr && sc->seconds() < 10) { sc->name = x["type"].toString(); q.shots.push_back (sc); } }      // a broken one is left out
+        out.push_back (q); if (out.size() >= 15) break; } return out;
 }
 std::vector<Stem> Separator::separate (const Clip& clip, juce::String& error, const std::function<bool (float, const juce::String&)>& progress)
 {
