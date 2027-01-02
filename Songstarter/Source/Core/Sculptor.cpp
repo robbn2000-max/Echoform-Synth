@@ -120,6 +120,13 @@ Buffer sculpt (const Buffer& in, double sr, const std::vector<Note>& notes, cons
         for (int f = 0; f < fr; ++f) { if (stop()) return in; for (int k = 0; k < bins; ++k) { int c = 0; for (int j = std::max (0, f - ht); j <= std::min (fr - 1, f + ht); j += 2) w[(size_t) c++] = mag[(size_t) j * (size_t) bins + (size_t) k]; std::nth_element (w.begin(), w.begin() + c / 2, w.begin() + c); H[(size_t) f * (size_t) bins + (size_t) k] = w[(size_t) c / 2]; } }
         const int step = std::max (1, hf / 8); for (int f = 0; f < fr; ++f) { if (stop()) return in; for (int k = 0; k < bins; ++k) { int c = 0; for (int j = std::max (0, k - hf); j <= std::min (bins - 1, k + hf); j += step) w[(size_t) c++] = mag[(size_t) f * (size_t) bins + (size_t) j]; std::nth_element (w.begin(), w.begin() + c / 2, w.begin() + c); const float P = w[(size_t) c / 2], h = H[(size_t) f * (size_t) bins + (size_t) k], a = h * h / (h * h + P * P + 1e-20f), mixd = std::min (a, 1 - a); const size_t i = (size_t) f * (size_t) bins + (size_t) k; tone[i] = a - mixd; hit[i] = 1 - a - mixd; } }      // the rest, 2 * mixd, is noise
     }
+    // fast runs: notes that short are not certain, and oscillators on top of them only blur. There the recording stays in front
+    std::vector<float> trust ((size_t) fr, 1.0f); if (p.needsNotes() && ! lowMaterial)
+    {
+        std::vector<double> on; { std::vector<double> t; for (auto& q : notes) t.push_back (q.start); std::sort (t.begin(), t.end()); for (double v : t) if (on.empty() || v - on.back() > 0.045) on.push_back (v); } const double len = n0 / sr;
+        for (int f = 0; f < fr; ++f) { const double t = (st.centre (f) - pad) / sr; int c = 0; for (double v : on) for (int k = loop ? -1 : 0; k <= (loop ? 1 : 0); ++k) c += std::abs (v + k * len - t) < 0.5; trust[(size_t) f] = juce::jlimit (0.2f, 1.0f, 1 - 0.27f * ((float) c - 3)); }
+        const int w = std::max (1, (int) (0.12 * sr / st.hop)); auto s = trust; for (int f = 0; f < fr; ++f) { float sum = 0; int m = 0; for (int j = std::max (0, f - w); j <= std::min (fr - 1, f + w); ++j, ++m) sum += s[(size_t) j]; trust[(size_t) f] = sum / (float) m; }
+    }
     Buffer synth (2, n); synth.clear(); const bool oscillators = p.needsNotes() && ! notes.empty();
     if (oscillators)
     {
@@ -128,7 +135,7 @@ Buffer sculpt (const Buffer& in, double sr, const std::vector<Note>& notes, cons
         std::vector<float> claims (cells, 0.0f);                          // overtones that two notes share are split between them
         for (auto& q : ns) { const double f0 = 440 * std::pow (2.0, (q.pitch - 69) / 12.0); for (int f = std::max (0, st.frameAt ((int) (q.start * sr))); f < std::min (fr, st.frameAt ((int) (q.end * sr)) + 1); ++f) for (int h = 1; h <= kHarm && f0 * h < sr * 0.45; ++h) { const int k = (int) std::lround (f0 * h / hz); for (int j = std::max (0, k - 1); j <= std::min (bins - 1, k + 1); ++j) claims[(size_t) f * (size_t) bins + (size_t) j] += 1; } }
         SculptParams only = p; for (auto& q : ns) { if (stop()) return in; if (p.rebuild >= 0.001f) play (follow (q, mag, freq, fr, st, sr, claims), st, sr, only, synth.getWritePointer (0), synth.getWritePointer (1), n, 0); }
-        const float g = std::sin (p.rebuild * juce::MathConstants<float>::halfPi); synth.applyGain (g);
+        for (int i = 0; i < n; ++i) { const float pos = juce::jlimit (0.0f, (float) fr - 1.001f, (float) i / (float) st.hop + (float) st.lead); const int k = (int) pos; const float u = trust[(size_t) k] + (trust[(size_t) k + 1] - trust[(size_t) k]) * (pos - (float) k), g = std::sin (std::min (1.0f, p.rebuild) * u * juce::MathConstants<float>::halfPi); for (int c = 0; c < 2; ++c) synth.getWritePointer (c)[i] *= g; }
         if (p.sub > 0.001f)
         {
             SculptParams s = p; s.wave = 0; s.character = 0; s.octave = -1; s.unison = 0; Buffer low (2, n); low.clear();
@@ -137,7 +144,7 @@ Buffer sculpt (const Buffer& in, double sr, const std::vector<Note>& notes, cons
         }
     }
     // the recording's own part
-    const float keep = oscillators ? std::cos (std::min (1.0f, p.rebuild) * juce::MathConstants<float>::halfPi) : 1.0f, gn = p.noise >= 0 ? 1 + 2 * p.noise : (1 + p.noise) * (1 + p.noise), gh = p.attack >= 0 ? 1 + 2.2f * p.attack : (1 + p.attack) * (1 + p.attack), alpha = std::pow (2.0f, p.body / 12);
+    const float gn = p.noise >= 0 ? 1 + 2 * p.noise : (1 + p.noise) * (1 + p.noise), gh = p.attack >= 0 ? 1 + 2.2f * p.attack : (1 + p.attack) * (1 + p.attack), alpha = std::pow (2.0f, p.body / 12);
     std::vector<float> env ((size_t) bins), avg (p.smear > 0.001f ? mag : std::vector<float>()), g ((size_t) bins); juce::Random rnd (99);
     if (! avg.empty())
     {
@@ -147,7 +154,7 @@ Buffer sculpt (const Buffer& in, double sr, const std::vector<Note>& notes, cons
     Buffer out (2, n); out.clear(); std::vector<Cx> y ((size_t) bins);
     for (int f = 0; f < fr; ++f)
     {
-        if (stop()) return in; const size_t at = (size_t) f * (size_t) bins; smoothLog (&mag[at], env.data(), bins, hz);
+        if (stop()) return in; const float keep = oscillators ? std::cos (std::min (1.0f, p.rebuild) * trust[(size_t) f] * juce::MathConstants<float>::halfPi) : 1.0f; const size_t at = (size_t) f * (size_t) bins; smoothLog (&mag[at], env.data(), bins, hz);
         for (int k = 0; k < bins; ++k)
         {
             float s = 1; if (std::abs (p.bright) > 0.001f) s *= std::pow (juce::jlimit (0.06f, 12.0f, (float) (k * hz + 20) / 900.0f), p.bright * 0.75f);

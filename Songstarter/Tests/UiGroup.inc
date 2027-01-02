@@ -42,6 +42,7 @@ static void testUi()
     check (waitFor ([&] { return used() == 2; }), "zwei Dateien hineingezogen: " + juce::String (used())); pump (200); int keys = -1, kick = -1; for (int s = 0; s < kSlots; ++s) if (p.slot (s).used()) (p.slot (s).name.containsIgnoreCase ("kick") ? kick : keys) = s; check (kick >= 0 && keys >= 0, "beide erkannt"); if (kick < 0 || keys < 0) return;
     // every page for a filled and an empty slot
     for (int s : { kick, keys, 15 }) { c.select (s); for (auto* t : { "Klang", "Nachbau", "Effekte", "Rhythmus", "Noten" }) { press (w.detail, t); paintAll (e); } }
+    for (auto* t : { "Rhythmus", "Klang", "Noten" }) { press (w.detail, t); int lit = 0; for (auto* k : w.detail.getChildren()) if (auto* b = dynamic_cast<juce::TextButton*> (k)) lit += b->getProperties().contains ("tab") && b->getToggleState(); check (lit == 1, juce::String ("nur ein Reiter leuchtet: ") + t + " " + juce::String (lit)); }
     // a knob reaches the sound of the chosen slot only
     c.select (keys); press (w.detail, "Klang"); auto* tune = findIn<Ctl> (w.detail, [] (Ctl& k) { return k.k == pTune && k.isShowing() == k.isShowing() && k.getParentComponent()->isVisible(); }); check (tune != nullptr, "Tonhöhe-Regler"); if (tune != nullptr) { auto* s = findIn<juce::Slider> (*tune, [] (juce::Slider&) { return true; }); s->setValue (5); pump(); check (p.params.get (keys, pTune) == 5 && p.params.get (kick, pTune) == 0, "Regler wirkt auf das gewählte Element"); }
     // vary and take back

@@ -86,11 +86,31 @@ bool rhythmFits (const Source& s, Role role, int style) { if (! s.info.isLoop ||
 
 Pattern newRhythm (const Source& s, Role role, int style, float amount, juce::Random& r)
 {
-    const auto seed = r.nextInt64(); juce::Random own (seed); Maker m (s, role, own); const float a = juce::jlimit (0.0f, 1.0f, amount); auto changed = [&] { for (auto& e : m.ev) if (e.fresh) return true; return m.ev.size() != patternFromHits (s).steps.size() && m.only < 0; };
-    if (style >= 0) { m.apply (style, a, seed); if (! changed() && rhythmStyles()[(size_t) style].lane == 2) m.apply (hatRolls, a, seed); return m.done(); }      // no gap left for more hi-hats: rolls instead
-    // one idea per instrument, not all of them every time
-    std::vector<int> can[3]; for (int i = 0; i < (int) rhythmStyles().size(); ++i) if (rhythmStyles()[(size_t) i].lane < 3 && rhythmFits (s, role, i)) can[rhythmStyles()[(size_t) i].lane].push_back (i);
-    std::vector<int> plan; juce::Random d (seed ^ 0x5bd1e995); for (int l = 0; l < 3; ++l) if (! can[l].empty() && (m.only >= 0 || d.nextFloat() < (l == 0 ? 0.85f : l == 1 ? 0.45f : 0.7f) * (0.6f + 0.4f * a))) plan.push_back (can[l][(size_t) d.nextInt ((int) can[l].size())]); if (plan.empty()) for (auto& c : can) if (! c.empty()) { plan.push_back (c[(size_t) d.nextInt ((int) c.size())]); break; }
-    if (m.only < 0 && m.beats >= 8 && d.nextFloat() < 0.3f * a) m.apply (reshuffle, a * 0.6f, seed); for (int i : plan) m.apply (i, a, seed); if (! changed() && m.only < 0) m.apply (m.has (0) ? kickMove : hatRolls, 1, seed + 3); if (m.beats >= 8 && d.nextFloat() < 0.35f * a) { m.r.setSeed (seed + 5); m.apply (fillEnd, a, seed); } return m.done();
+    const auto seed = r.nextInt64(); juce::Random own (seed); Maker m (s, role, own); const float a = juce::jlimit (0.0f, 1.0f, amount); m.apply (style, a, seed); bool changed = false; for (auto& e : m.ev) changed = changed || e.fresh;
+    if (! changed && rhythmStyles()[(size_t) style].lane == 2 && m.only < 0) m.apply (hatRolls, a, seed); return m.done();      // no gap left for more hi-hats: rolls instead
+}
+
+Pattern grooveOf (const Source& s, Role role, const Groove& g)
+{
+    juce::Random r (g.seed); Maker m (s, role, r); const int lanes = m.only >= 0 ? 1 << m.only : g.lanes; auto may = [&] (int l) { return (lanes >> l & 1) != 0 && m.has (l); }; const float more = juce::jlimit (0.0f, 1.0f, (g.density - 0.5f) * 2), less = juce::jlimit (0.0f, 1.0f, (0.5f - g.density) * 2);
+    // ---- the idea, independent of the density: where the kick goes, and for a single instrument what it plays
+    r.setSeed (g.seed + 1); r.nextInt64(); const bool other = r.nextFloat() < 0.4f; if (may (0)) m.apply (other ? kickSync : kickMove, 0.3f, g.seed + 11);
+    r.setSeed (g.seed + 2); r.nextInt64(); const float pick = r.nextFloat(); if (m.only == 2 && pick < 0.75f) m.apply (pick < 0.3f ? hatEight : pick < 0.5f ? hatOff : hatSixteen, 0.5f, g.seed + 12); else if (may (1) && pick > 0.8f) m.apply (snareHalf, 0.5f, g.seed + 12);
+    // ---- denser: strokes from a list whose order is fixed, the musical places first
+    struct Add { int lane, at, repeats; float vel; };
+    for (int bar = 0; more > 0 && bar * 16 < m.grid; ++bar)
+    {
+        r.setSeed (g.seed + 100 + bar % 2); r.nextInt64(); std::vector<Add> v; auto some = [&] (int l, std::initializer_list<int> where, float lo, float hi) { if (may (l)) for (int i : where) v.push_back ({ l, i, 1, lo + (hi - lo) * r.nextFloat() }); };
+        some (0, { 10, 7 }, 0.62f, 0.75f); some (2, { 2, 6, 10, 14, 0, 4, 8, 12 }, 0.45f, 0.65f); some (1, { 7, 15 }, 0.14f, 0.24f); some (0, { 14, 3 }, 0.55f, 0.7f); some (2, { 3, 7, 11, 15, 5, 13 }, 0.28f, 0.4f); if (may (2)) v.push_back ({ 2, 14, 3, 0.45f }); some (1, { 9 }, 0.14f, 0.2f);
+        for (size_t i = 0; i < v.size(); ++i) std::swap (v[i], v[std::min (v.size() - 1, i + (size_t) r.nextInt (4))]); int n = (int) std::lround (more * 0.75f * (float) v.size()); for (auto& q : v) { if (n-- <= 0) break; m.put (q.lane, bar * 16 + q.at, q.vel, q.repeats); }
+    }
+    // ---- calmer: the strokes that carry least go first, the one and the backbeat stay
+    for (int bar = 0; less > 0 && bar * 16 < m.grid; ++bar)
+    {
+        struct Out { int lane, at; float worth; }; std::vector<Out> v; r.setSeed (g.seed + 200 + bar % 2); float dice[64]; for (float& x : dice) x = r.nextFloat();
+        for (int l = 0; l < 3; ++l) { if (! may (l) || (l == 2 && m.only < 0)) continue; for (int i : m.of (l, bar)) { const int q = i % 16; if (! ((l == 0 && q == 0) || (l == 1 && (q == 4 || q == 12 || q == 8)))) v.push_back ({ l, i, ((q & 3) == 0 ? 0.9f : (q & 1) ? 0.0f : 0.45f) + 0.3f * dice[(q + l * 16) & 63] }); } }
+        std::sort (v.begin(), v.end(), [] (const Out& x, const Out& y) { return x.worth < y.worth; }); const size_t n = (size_t) std::lround (less * 0.85f * (float) v.size()); for (size_t i = 0; i < n; ++i) m.drop (m.find (v[i].at, v[i].lane));
+    }
+    return m.done();
 }
 } // namespace st

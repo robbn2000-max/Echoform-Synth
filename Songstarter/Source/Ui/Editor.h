@@ -26,7 +26,7 @@ class Window : public juce::Component, public juce::DragAndDropContainer, privat
 public:
     explicit Window (Processor&); ~Window() override;
     void paint (juce::Graphics&) override; void paintOverChildren (juce::Graphics&) override; void resized() override; void tick(); void mouseDown (const juce::MouseEvent&) override;
-    void use (const Item&, int slot); void useFile (const juce::File&, int slot); void slotMenu (int slot); void save (bool onlySlot); void takeApart (int slot); void clone (int slot); void editInCell (int slot);
+    void use (const Item&, int slot); void useFile (const juce::File&, int slot, bool replaceAll = false); void slotMenu (int slot); void save (bool onlySlot); void takeApart (int slot); void clone (int slot); void editInCell (int slot);
     bool keyPressed (const juce::KeyPress&) override;
     std::function<void (bool)> onTube; std::function<void()> onCellClosed;
     Ctx ctx; Processor& proc; Browser browser; Rack rack; Detail detail;

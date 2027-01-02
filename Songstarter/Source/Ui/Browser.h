@@ -19,6 +19,7 @@ public:
         ctx.lib->addChangeListener (this); chips(); filter(); startTimerHz (8);
     }
     ~Browser() override { ctx.lib->removeChangeListener (this); list.setModel (nullptr); }
+    juce::Component& loadKey() { return load; }
     std::function<void (const Item&, int slot)> onUse; Items all; std::vector<int> shown;
     bool songs() const { return songTab.getToggleState(); }
     void showParts() { songTab.setToggleState (false, juce::dontSendNotification); partTab.setToggleState (true, juce::dontSendNotification); pick (-1); } void pick (int g) { group = g; sub = -1; chips(); filter(); } void showSelected (int r) { list.selectRow (r); }
@@ -60,7 +61,7 @@ private:
         if (r < 0 || r >= (int) shown.size() || all == nullptr) return; const auto& q = (*all)[(size_t) shown[(size_t) r]]; auto b = juce::Rectangle<float> (0, 0, (float) w, (float) h).reduced (1, 1.5f); const bool on = proc.isAuditioning() && r == heard;
         if (sel) { g.setColour (Col::raised); g.fillRoundedRectangle (b, 4); } else if (r % 2) { g.setColour (juce::Colours::white.withAlpha (0.022f)); g.fillRoundedRectangle (b, 4); }
         const auto c = q.song && q.kind == Item::preset ? Col::accent : roleColour (q.role); const auto dot = juce::Rectangle<float> (16, 16).withCentre ({ 14, b.getCentreY() }); g.setColour (on ? juce::Colours::white : c); g.fillEllipse (q.kind == Item::cell ? dot.reduced (1.5f) : dot);
-        g.setColour (Col::ink.withAlpha (0.75f)); if (q.kind == Item::preset) { for (int i = 0; i < 3; ++i) g.fillRect (dot.getX() + 4, dot.getY() + 4.0f + 3.3f * (float) i, 8.0f, 1.6f); } else if (q.loop) { juce::Path a; a.addCentredArc (dot.getCentreX(), dot.getCentreY(), 4, 4, 0, 0.6f, 5.6f, true); g.strokePath (a, juce::PathStrokeType (1.6f)); } else g.fillRect (dot.getCentreX() - 0.8f, dot.getY() + 4, 1.6f, 8.0f);
+        g.setColour (Col::ink.withAlpha (0.75f)); if (q.kind == Item::preset) { for (int i = 0; i < 3; ++i) g.fillRect (dot.getX() + 4, dot.getY() + 4.0f + 3.3f * (float) i, 8.0f, 1.6f); } else if (q.loop) { static const float tall[] { 4, 8, 5.5f, 3 }; for (int i = 0; i < 4; ++i) g.fillRect (dot.getCentreX() - 4.3f + 2.4f * (float) i, dot.getCentreY() - tall[i] / 2, 1.4f, tall[i]); } else g.fillRect (dot.getCentreX() - 0.8f, dot.getY() + 4, 1.6f, 8.0f);
         g.setColour (Col::text); g.setFont (Theme::browser (14.5f, true)); g.drawFittedText (q.name, 29, 3, w - 54, 18, juce::Justification::centredLeft, 1, 0.8f); juce::String t; if (q.bpm > 0) t << juce::String (q.bpm, 0) << " BPM   "; if (q.key.known()) t << q.key.text() << "   "; if (q.kind == Item::preset && q.song) t << q.slots << " Elemente   "; else if (! q.song) t << roleName (q.role) << "   "; t << q.pack;
         g.setColour (Col::dim); g.setFont (Theme::browser (12.5f)); g.drawText (t, 29, 20, w - 54, 14, juce::Justification::centredLeft); const bool star = ctx.lib->isFavourite (q.id); juce::Path s; s.addStar ({ (float) w - 15, b.getCentreY() }, 5, 3.2f, 7); g.setColour (star ? Col::amber : Col::dim.withAlpha (0.35f)); if (star) g.fillPath (s); else g.strokePath (s, juce::PathStrokeType (1));
     }

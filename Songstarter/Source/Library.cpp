@@ -78,24 +78,36 @@ void vary (Processor& p, int s, float amount, juce::Random& r)
     if (isDrum (i.role))
     {
         // an acoustic recording stays one: tuning, length, punch and room do the work, saturation only warms
-        q.set (s, pTune, std::round (both() * 5 * a * 2) / 2); q.set (s, pTape, chance (0.8f) ? 1.0f : 0.0f); if (chance (0.6f)) q.set (s, pLength, 1 - f() * 0.5f * a); q.set (s, pPunch, (0.05f + 0.25f * f()) * a * (chance (0.8f) ? 1.0f : -1.0f)); q.set (s, pRing, (both() * 0.3f + 0.05f) * a); q.set (s, pDriveType, 0); if (chance (0.6f)) q.set (s, pDrive, 0.18f * f() * a);
-        q.set (s, pLow, both() * 2.5f * a); q.set (s, pHigh, both() * 2.5f * a); if (chance (0.15f * a)) q.set (s, pCrush, 0.08f + 0.12f * f()); if (chance (0.5f)) q.set (s, pComp, f() * 0.15f * a); if (chance (0.3f)) q.set (s, pReverb, 0.12f * f() * a); if (i.role == Role::hat && chance (0.3f * a)) q.set (s, pTrem, 0.3f * f()); if (i.role == Role::percussion && chance (0.25f * a)) q.set (s, pReverse, 1);
-        if (i.source->info.isLoop && (! i.pattern.on || i.pattern == p.diced[s]) && chance (0.7f)) varyRhythm (p, s, -1, a, r);      // a rhythm somebody has drawn stays
+        q.set (s, pTune, std::round (both() * 5 * a * 2) / 2); q.set (s, pTape, 1);      // like a record: stretching the pitch of a drum sounds artificial
+        if (chance (0.6f)) q.set (s, pLength, 1 - f() * 0.5f * a); q.set (s, pPunch, (0.05f + 0.25f * f()) * a * (chance (0.8f) ? 1.0f : -1.0f)); q.set (s, pRing, (both() * 0.22f - 0.03f) * a); q.set (s, pDriveType, 0); if (chance (0.6f)) q.set (s, pDrive, 0.18f * f() * a);
+        q.set (s, pLow, both() * 2.5f * a); q.set (s, pHigh, both() * 2.5f * a); if (chance (0.5f)) q.set (s, pComp, f() * 0.15f * a); if (chance (0.3f)) q.set (s, pReverb, 0.12f * f() * a); if (i.role == Role::hat && chance (0.3f * a)) q.set (s, pTrem, 0.3f * f()); if (i.role == Role::percussion && chance (0.25f * a)) q.set (s, pReverse, 1);
     }
     else
     {
         // several notes at once: waveforms whose overtones beat against each other (metal) sound cheap there, and the recording has to stay in front
-        const bool single = i.role == Role::bass || i.role == Role::lead; static const int kind[] { 0, 1, 2, 5, 6, 7, 9 }; if (chance (0.85f)) q.set (s, pRebuild, juce::jlimit (0.0f, 1.0f, single ? (0.25f + 0.75f * f()) * a : (0.2f + 0.42f * f()) * a)); q.set (s, pWave, (float) (single ? r.nextInt (5) : kind[r.nextInt (7)])); q.set (s, pCharacter, single ? 0.3f + 0.6f * f() : 0.5f + 0.4f * f()); q.set (s, pBright, both() * 0.5f * a); q.set (s, pBody, both() * 3 * a); q.set (s, pNoise, both() * 0.6f * a);
+        const bool single = i.role == Role::bass || i.role == Role::lead; static const int kind[] { 0, 1, 2, 5, 6, 7, 9 }; if (chance (0.85f)) q.set (s, pRebuild, juce::jlimit (0.0f, 1.0f, single ? (0.25f + 0.75f * f()) * a : (0.2f + 0.42f * f()) * a)); q.set (s, pWave, (float) (single ? r.nextInt (5) : kind[r.nextInt (7)])); q.set (s, pCharacter, single ? 0.3f + 0.6f * f() : 0.5f + 0.4f * f()); q.set (s, pBright, both() * 0.5f * a); q.set (s, pBody, both() * 3 * a); q.set (s, pNoise, juce::jmin (0.25f, both() * 0.6f) * a);
         if (i.role == Role::bass) { if (chance (0.5f)) q.set (s, pSub, 0.5f * f() * a); q.set (s, pDrive, 0.3f * f() * a); q.set (s, pDriveType, 0); }
-        else { q.set (s, pUnison, chance (0.6f) ? f() * 0.7f * a : 0.0f); if (chance (0.4f)) q.set (s, pSmear, f() * 0.5f * a); q.set (s, pStroke, both() * 0.5f * a); if (chance (0.35f * a)) q.set (s, pTrem, 0.15f + 0.35f * f()); if (chance (0.4f)) { q.set (s, pDrive, 0.15f * f() * a); q.set (s, pDriveType, 0); } if (chance (0.4f * a)) q.set (s, pDelay, 0.25f * f()); if (chance (0.5f)) q.set (s, pReverb, 0.3f * f() * a); if (chance (0.12f * a)) q.set (s, pReverse, 1); }
+        else { q.set (s, pUnison, chance (0.6f) ? f() * 0.7f * a : 0.0f); if (chance (0.4f)) q.set (s, pSmear, f() * 0.5f * a); q.set (s, pStroke, juce::jmin (0.2f, both() * 0.5f) * a); if (chance (0.35f * a)) q.set (s, pTrem, 0.15f + 0.35f * f()); if (chance (0.4f)) { q.set (s, pDrive, 0.15f * f() * a); q.set (s, pDriveType, 0); } // echoes only where there is room for them: with fast runs they pile up
+            const auto& h = i.source->info.hits; size_t most = 0; for (size_t x = 0, y = 0; y < h.size(); ++y) { while (h[y].time - h[x].time > 1) ++x; most = std::max (most, y - x + 1); } const bool busy = most > 4; if (! busy && chance (0.4f * a)) q.set (s, pDelay, 0.2f * f()); if (chance (0.5f)) q.set (s, pReverb, (busy ? 0.08f : 0.25f) * f() * a); }
     }
 }
 
 bool varyRhythm (Processor& p, int s, int style, float amount, juce::Random& r)
 {
-    const auto& i = p.slot (s); if (! i.used() || ! isDrum (i.role)) return false; Pattern n;
-    if (i.source->info.isLoop && i.source->info.hits.size() > 1) n = newRhythm (*i.source, i.role, style, amount, r);
-    else { std::vector<const Beat*> v; for (auto& b : beats()) if (b.role == i.role || (i.role == Role::percussion && b.role == Role::hat)) v.push_back (&b); if (v.empty()) return false; n = patternOf (*v[(size_t) r.nextInt ((int) v.size())]); for (auto& q : n.steps) { if (r.nextFloat() < 0.12f * amount) q.beat = std::fmod (q.beat + 0.25, n.beats); q.velocity *= 0.9f + 0.1f * r.nextFloat(); } }
+    const auto& i = p.slot (s); if (! i.used() || ! isDrum (i.role)) return false; if (style < 0) { p.groove[s].seed = r.nextInt64() | 1; return playGroove (p, s); } if (! rhythmFits (*i.source, i.role, style)) return false;
+    p.groove[s].seed = 0; p.diced[s] = newRhythm (*i.source, i.role, style, amount, r); p.setPattern (s, p.diced[s]); return true;
+}
+bool playGroove (Processor& p, int s)
+{
+    const auto& i = p.slot (s); const auto& g = p.groove[s]; if (! i.used() || ! isDrum (i.role) || g.seed == 0) return false; Pattern n;
+    if (i.source->info.isLoop && i.source->info.hits.size() > 1) n = grooveOf (*i.source, i.role, g);
+    else
+    {
+        // a single sound has no rhythm of its own: one of the built-in ones, thinned out or filled up
+        juce::Random r (g.seed); r.nextInt64(); std::vector<const Beat*> v; for (auto& b : beats()) if (b.role == i.role || (i.role == Role::percussion && b.role == Role::hat)) v.push_back (&b); if (v.empty()) return false; n = patternOf (*v[(size_t) r.nextInt ((int) v.size())]); auto has = [&] (double b) { for (auto& q : n.steps) if (std::abs (q.beat - b) < 0.05) return true; return false; };
+        std::vector<Step> keep; for (auto q : n.steps) { const float x = r.nextFloat(); if (g.density < 0.45f && std::fmod (q.beat, 1.0) > 0.01 && x > g.density * 2) continue; if (g.density < 0.4f) q.repeats = 1; keep.push_back (q); } n.steps = keep;
+        for (double b = 0; b < n.beats; b += 0.25) { const float x = r.nextFloat(); if (x < (g.density - 0.5f) * 0.8f && ! has (b)) { Step q; q.beat = b; q.velocity = 0.45f; n.steps.push_back (q); } } std::sort (n.steps.begin(), n.steps.end(), [] (const Step& a, const Step& b) { return a.beat < b.beat; });
+    }
     p.diced[s] = n; p.setPattern (s, n); return true;
 }
 

@@ -115,7 +115,7 @@ void Processor::setSource (int s, Source::Ptr src, const juce::String& name, boo
     { const juce::ScopedLock l (model); info[s].source = src; info[s].name = name; info[s].role = src->info.role; if (fresh) info[s].pattern = {}; wanted[s] = 0; engine.slots[s].clear(); renderer.forget (s); }
     if (fresh)
     {
-        params.resetSlot (s); const auto r = src->info.role; params.set (s, pPlay, src->info.isLoop ? 0.0f : 2.0f); if (r == Role::vocal || r == Role::guitar) params.set (s, pKeepForm, 1);
+        groove[s].seed = 0; diced[s] = {}; params.resetSlot (s); const auto r = src->info.role; params.set (s, pPlay, src->info.isLoop ? 0.0f : 2.0f); if (r == Role::vocal || r == Role::guitar) params.set (s, pKeepForm, 1);
         // everything arrives at a level that leaves room for the others; the recording itself is not touched
         const float pk = db (src->info.peak), rms = db (src->info.rms); params.set (s, pLevel, std::round (2 * juce::jlimit (-24.0f, 9.0f, isDrum (r) ? -6 - pk : std::min (-7 - pk, (r == Role::bass ? -21.0f : r == Role::mix ? -19.0f : -25.0f) - rms))) / 2);
         if (r == Role::bass) { params.set (s, pDuckBy, 1); params.set (s, pDuck, 0.5f); }                 // the bass makes room for the kick from the start
@@ -126,16 +126,16 @@ void Processor::setSource (int s, Source::Ptr src, const juce::String& name, boo
 void Processor::setRole (int s, Role r) { const juce::ScopedLock l (model); info[s].role = r; if (info[s].source != nullptr) { auto c = info[s].source->copy(); c->info.role = r; info[s].source = c; } update(); sendChangeMessage(); }
 void Processor::rename (int s, const juce::String& n) { { const juce::ScopedLock l (model); info[s].name = n; } sendChangeMessage(); }
 void Processor::setPattern (int s, const Pattern& p) { { const juce::ScopedLock l (model); info[s].pattern = p; publish (s); } sendChangeMessage(); }
-void Processor::clearSlot (int s) { { const juce::ScopedLock l (model); info[s] = {}; info[s].name = "Slot " + juce::String (s + 1); wanted[s] = 0; renderer.forget (s); engine.slots[s].clear(); } params.resetSlot (s); sendChangeMessage(); }
+void Processor::clearSlot (int s) { groove[s] = {}; diced[s] = {}; { const juce::ScopedLock l (model); info[s] = {}; info[s].name = "Slot " + juce::String (s + 1); wanted[s] = 0; renderer.forget (s); engine.slots[s].clear(); } params.resetSlot (s); sendChangeMessage(); }
 void Processor::clearAll() { for (int i = 0; i < kSlots; ++i) if (info[i].used()) clearSlot (i); meta = {}; sendChangeMessage(); }
 void Processor::swapSlots (int a, int b)
 {
-    if (a == b) return; { const juce::ScopedLock l (model); std::swap (info[a], info[b]); for (int s : { a, b }) { wanted[s] = 0; renderer.forget (s); engine.slots[s].clear(); } }
+    if (a == b) return; std::swap (groove[a], groove[b]); std::swap (diced[a], diced[b]); { const juce::ScopedLock l (model); std::swap (info[a], info[b]); for (int s : { a, b }) { wanted[s] = 0; renderer.forget (s); engine.slots[s].clear(); } }
     for (int p = 0; p < kSlotParams; ++p) { const float x = params.get (a, p), y = params.get (b, p); params.set (a, p, y); params.set (b, p, x); }
     for (int s = 0; s < kSlots; ++s) { const int d = juce::roundToInt (params.get (s, pDuckBy)) - 3; if (d == a) params.set (s, pDuckBy, (float) b + 3); else if (d == b) params.set (s, pDuckBy, (float) a + 3); }
     publish (a); publish (b); update(); sendChangeMessage();
 }
-void Processor::copySlot (int from, int to) { { const juce::ScopedLock l (model); info[to] = info[from]; wanted[to] = 0; renderer.forget (to); engine.slots[to].clear(); } for (int p = 0; p < kSlotParams; ++p) params.set (to, p, params.get (from, p)); publish (to); update(); sendChangeMessage(); }
+void Processor::copySlot (int from, int to) { groove[to] = groove[from]; diced[to] = diced[from]; { const juce::ScopedLock l (model); info[to] = info[from]; wanted[to] = 0; renderer.forget (to); engine.slots[to].clear(); } for (int p = 0; p < kSlotParams; ++p) params.set (to, p, params.get (from, p)); publish (to); update(); sendChangeMessage(); }
 
 int Processor::addLayer (int from, Lane lane, Source::Ptr sound, const juce::String& name)
 {
@@ -173,7 +173,7 @@ int Processor::placeParts (int s, const Parts& parts, Source::Ptr whole)
 {
     std::vector<int> to; for (int k = s; k < s + kSlots && to.size() < parts.size() + 1; ++k) if (const int i = k % kSlots; i == s || ! info[i].used()) to.push_back (i); if (to.size() < parts.size() + 1) return -1;
     setSource (to.back(), whole, whole->clip->name.isNotEmpty() ? T ("Original: ") + whole->clip->name : juce::String ("Original")); const float level = params.get (to.back(), pLevel); params.set (to.back(), pDuckBy, 0); params.set (to.back(), pOn, 0);
-    for (size_t i = 0; i < parts.size(); ++i) { setSource (to[i], parts[i].first, parts[i].second); params.set (to[i], pLevel, level); params.set (to[i], pDuckBy, 0); params.set (to[i], pOn, 1); } return to.back();
+    for (size_t i = 0; i < parts.size(); ++i) { setSource (to[i], parts[i].first, parts[i].second); params.set (to[i], pLevel, level); params.set (to[i], pDuckBy, 0); params.set (to[i], pOn, 1); if (parts[i].first->info.role != Role::vocal) params.set (to[i], pKeepForm, params.get (to.back(), pKeepForm)); } return to.back();
 }
 
 void Processor::separateIntoSlots (Source::Ptr src, std::function<void (juce::String)> done)
@@ -241,6 +241,7 @@ void Processor::writeState (juce::OutputStream& out, const PresetMeta& head, int
         const auto& a = i.source->info; o->setProperty ("bpm", a.bpm); o->setProperty ("beats", a.beats); o->setProperty ("seconds", a.loopSeconds); o->setProperty ("loop", a.isLoop); o->setProperty ("keyRoot", a.key.root); o->setProperty ("keyMinor", a.key.mode == Mode::minor); o->setProperty ("cents", a.cents);
         juce::Array<juce::var> h; for (auto& q : a.hits) { h.add (round (q.time, 1e6)); h.add (round (q.strength, 1000)); h.add (round (q.kick, 1000)); h.add (round (q.snare, 1000)); h.add (round (q.hat, 1000)); } o->setProperty ("hits", h);
         if (i.source->hasNotes()) { juce::Array<juce::var> n; for (auto& q : i.source->notes()) { n.add (round (q.start, 1e5)); n.add (round (q.end, 1e5)); n.add (q.pitch); n.add (round (q.velocity, 1000)); } o->setProperty ("notes", n); }
+        o->setProperty ("grooveDensity", round (groove[s].density, 1000)); o->setProperty ("grooveLanes", groove[s].lanes); if (groove[s].seed != 0 && i.pattern == diced[s]) o->setProperty ("grooveSeed", juce::String (groove[s].seed));
         if (! i.pattern.steps.empty()) { juce::Array<juce::var> n; for (auto& q : i.pattern.steps) for (double x : { round (q.beat, 1e6), round (q.velocity, 1000), (double) q.slice, round (q.length, 1e4), (double) q.semis, (double) q.repeats, round (q.chance, 1000) }) n.add (x); o->setProperty ("steps", n); { juce::Array<juce::var> t; for (size_t q = 0; q < i.pattern.steps.size(); ++q) if (i.pattern.steps[q].over) t.add ((int) q); if (! t.isEmpty()) o->setProperty ("stepsOver", t); } o->setProperty ("stepsOn", i.pattern.on); o->setProperty ("stepBeats", i.pattern.beats); }
         auto* p = new juce::DynamicObject(); for (int k = 0; k < kSlotParams; ++k) if (const float x = params.get (s, k); std::abs (x - def (k).def) > 1e-6f) p->setProperty (def (k).id, x); o->setProperty ("params", juce::var (p));
         // slots that share a recording store it once; what was packed before is taken from the store
@@ -269,6 +270,7 @@ bool Processor::readState (juce::InputStream& in, juce::String& e, int into)
         if (auto* h = v["notes"].getArray()) { std::vector<Note> n; for (int k = 0; k + 3 < h->size(); k += 4) { Note q; q.start = (*h)[k]; q.end = (*h)[k + 1]; q.pitch = (*h)[k + 2]; q.velocity = (float) (*h)[k + 3]; n.push_back (q); } src->setNotes (std::move (n)); }
         if (auto* h = v["tuned"].getArray()) for (int k = 0; k + 2 < h->size(); k += 3) { const int c = (*h)[k + 1]; if (c < 0 || c >= (int) clips.size()) continue; if (! scaled[(size_t) c]) { scaled[(size_t) c] = true; if (const double g = (*h)[k + 2]; g > 1) clips[(size_t) c]->audio.applyGain ((float) g); } auto t = std::make_shared<Source>(); t->clip = clips[(size_t) c]; t->info = src->info; t->origin = src->origin; src->tuned[(int) (*h)[k]] = t; }
         Pattern p; if (auto* h = v["steps"].getArray()) { p.on = v["stepsOn"]; p.beats = juce::jlimit (1.0, 256.0, (double) v["stepBeats"]); for (int k = 0; k + 6 < h->size(); k += 7) { Step q; q.beat = (*h)[k]; q.velocity = (float) (*h)[k + 1]; q.slice = (*h)[k + 2]; q.length = (float) (*h)[k + 3]; q.semis = (*h)[k + 4]; q.repeats = (*h)[k + 5]; q.chance = (float) (*h)[k + 6]; p.steps.push_back (q); } if (auto* t = v["stepsOver"].getArray()) for (auto& q : *t) if (const int at = q; at >= 0 && at < (int) p.steps.size()) p.steps[(size_t) at].over = true; }
+        groove[s] = {}; if (v.hasProperty ("grooveDensity")) { groove[s].density = juce::jlimit (0.0f, 1.0f, (float) v["grooveDensity"]); groove[s].lanes = (int) v["grooveLanes"] & 7; groove[s].seed = v["grooveSeed"].toString().getLargeIntValue(); } diced[s] = p;
         { const juce::ScopedLock l (model); info[s].source = src; info[s].name = v["name"].toString(); info[s].role = i.role; info[s].pattern = p; if (into >= 0) { wanted[s] = 0; renderer.forget (s); engine.slots[s].clear(); } }
         for (int k = 0; k < kSlotParams; ++k) { const auto& x = v["params"][def (k).id]; params.set (s, k, x.isVoid() ? def (k).def : (float) x); } publish (s);
     }
@@ -283,23 +285,23 @@ bool Processor::saveSlot (int s, const juce::File& f, PresetMeta m)
     if (! info[s].used()) return false; m.section = "instrument"; if (m.bpm <= 0) m.bpm = info[s].source->info.bpm; m.key = info[s].source->info.key; f.getParentDirectory().createDirectory(); juce::TemporaryFile t (f); { juce::FileOutputStream o (t.getFile()); if (! o.openedOk()) return false; writeState (o, m, s); o.flush(); if (o.getStatus().failed()) return false; } return t.overwriteTargetFileWithTemporary();
 }
 bool Processor::loadSlot (int s, const juce::File& f, juce::String& e) { juce::FileInputStream i (f); if (! i.openedOk()) { e = T ("Das Preset fehlt: ") + f.getFileName(); return false; } juce::BufferedInputStream b (i, 1 << 16); return readState (b, e, s); }
-std::shared_ptr<Processor::Snapshot> Processor::snapshot() const { auto q = std::make_shared<Snapshot>(); const juce::ScopedLock l (model); for (int s = 0; s < kSlots; ++s) { q->info[s] = info[s]; for (int k = 0; k < kSlotParams; ++k) q->values[s][k] = params.get (s, k); } q->meta = meta; return q; }
+std::shared_ptr<Processor::Snapshot> Processor::snapshot() const { auto q = std::make_shared<Snapshot>(); const juce::ScopedLock l (model); for (int s = 0; s < kSlots; ++s) { q->info[s] = info[s]; q->groove[s] = groove[s]; q->diced[s] = diced[s]; for (int k = 0; k < kSlotParams; ++k) q->values[s][k] = params.get (s, k); } q->meta = meta; return q; }
 void Processor::restore (const Snapshot& q)
 {
     for (int s = 0; s < kSlots; ++s)
     {
-        const bool other = info[s].source != q.info[s].source; { const juce::ScopedLock l (model); info[s] = q.info[s]; if (other) { wanted[s] = 0; renderer.forget (s); engine.slots[s].clear(); } }
+        const bool other = info[s].source != q.info[s].source; { const juce::ScopedLock l (model); info[s] = q.info[s]; groove[s] = q.groove[s]; diced[s] = q.diced[s]; if (other) { wanted[s] = 0; renderer.forget (s); engine.slots[s].clear(); } }
         for (int k = 0; k < kSlotParams; ++k) if (params.get (s, k) != q.values[s][k]) params.set (s, k, q.values[s][k]); publish (s);
     }
     meta = q.meta; update(); sendChangeMessage();
 }
-void Processor::loadLater (int s, const juce::File& f, std::function<void (juce::String)> done)
+void Processor::loadLater (int s, const juce::File& f, std::function<void (juce::String)> done, bool replaceAll)
 {
     ++pending[s]; juce::WeakReference<Processor> me (this); sendChangeMessage();
-    juce::Thread::launch ([me, s, f, done]
+    juce::Thread::launch ([me, s, f, done, replaceAll]
     {
         juce::String e; auto c = readAudio (f, e); auto src = c != nullptr ? makeSource (c, f.getFileName(), f.getFullPathName()) : Source::Ptr(); auto parts = std::make_shared<Parts>(); if (src != nullptr && src->info.isLoop) if (const auto d = Separator::prepared (f); d != juce::File()) *parts = partsOf (Separator::load (d), *src);
-        juce::MessageManager::callAsync ([me, s, f, e, src, done, parts] { if (me == nullptr) return; --me->pending[s]; auto err = e; if (src == nullptr) me->sendChangeMessage(); else if (parts->empty()) me->setSource (s, src, Library::shortName (f)); else if (me->placeParts (s, *parts, src) < 0) { me->setSource (s, src, Library::shortName (f)); err = T ("Für die ") + juce::String ((int) parts->size()) + T (" Elemente dieses Loops fehlen freie Plätze, er liegt als Ganzes hier."); } if (done) done (err); });
+        juce::MessageManager::callAsync ([me, s, f, e, src, done, parts, replaceAll] { if (me == nullptr) return; --me->pending[s]; auto err = e; if (src != nullptr && replaceAll) { me->clearAll(); me->meta.name = Library::shortName (f); me->meta.bpm = src->info.bpm; me->meta.key = src->info.key; } if (src == nullptr) me->sendChangeMessage(); else if (parts->empty()) me->setSource (s, src, Library::shortName (f)); else if (me->placeParts (s, *parts, src) < 0) { me->setSource (s, src, Library::shortName (f)); err = T ("Für die ") + juce::String ((int) parts->size()) + T (" Elemente dieses Loops fehlen freie Plätze, er liegt als Ganzes hier."); } if (done) done (err); });
     });
 }
 void Processor::findNotes (int s)

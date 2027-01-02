@@ -73,6 +73,11 @@ void Window::use (const Item& i, int s)
 {
     juce::String e;
     if (i.kind == Item::preset && i.song) { ctx.remember(); if (! proc.loadPreset (i.file, e)) say (e); for (int k = 0; k < kSlots; ++k) if (proc.slot (k).used()) { ctx.select (k); break; } return; }
+    if (i.kind == Item::sample && i.song && s < 0 && proc.numUsed() > 0)
+    {
+        juce::PopupMenu m; m.addItem (1, T ("Geladenen Songstarter ersetzen")); m.addItem (2, T ("Zu den Elementen dazuladen"), firstFree() >= 0); juce::Component::SafePointer<Window> me (this); const auto f = i.file;
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (browser.loadKey()), [me, f] (int k) { if (me == nullptr || k == 0) return; me->ctx.remember(); me->useFile (f, k == 1 ? 0 : -1, k == 1); }); return;
+    }
     if (s < 0) s = firstFree(); if (s < 0) { say (T ("Alle 16 Plätze sind belegt.")); return; } ctx.remember();
     if (i.kind == Item::preset) { if (! proc.loadSlot (s, i.file, e)) say (e); ctx.select (s); }
     else if (i.kind == Item::cell)
@@ -81,7 +86,7 @@ void Window::use (const Item& i, int s)
     }
     else useFile (i.file, s);
 }
-void Window::useFile (const juce::File& f, int s)
+void Window::useFile (const juce::File& f, int s, bool replaceAll)
 {
     if (f.hasFileExtension ("songstarter")) { Item i; i.kind = Item::preset; PresetMeta m; Processor::readMeta (f, m); i.song = m.section != "instrument"; i.file = f; use (i, s); return; }
     if (s < 0) s = firstFree(); if (s < 0) { say (T ("Alle 16 Plätze sind belegt.")); return; } ctx.select (s); juce::Component::SafePointer<Window> me (this);
@@ -89,7 +94,7 @@ void Window::useFile (const juce::File& f, int s)
     {
         if (me == nullptr) return; me->say (e); me->detail.refresh(); if (e.isNotEmpty() || me->proc.slot (s).role != Role::mix || ! Separator::available()) return;
         juce::PopupMenu m; m.addSectionHeader (T ("Das ist ein ganzer Songstarter-Loop")); m.addItem (1, T ("In einzelne Elemente zerlegen")); m.addItem (2, T ("Als Ganzes verwenden")); m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&me->rack), [me, s] (int k) { if (me != nullptr && k == 1) me->takeApart (s); });
-    });
+    }, replaceAll);
 }
 void Window::takeApart (int s)
 {
