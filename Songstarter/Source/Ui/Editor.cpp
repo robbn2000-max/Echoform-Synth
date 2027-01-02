@@ -93,7 +93,7 @@ void Window::useFile (const juce::File& f, int s)
 }
 void Window::takeApart (int s)
 {
-    if (! Separator::available()) { say (T ("Die Stem Separation ist auf diesem Rechner noch nicht installiert.")); return; } ctx.remember(); juce::Component::SafePointer<Window> me (this); proc.separateIntoSlots (proc.slot (s).source, [me] (juce::String e) { if (me == nullptr) return; me->say (e.isEmpty() ? T ("Der Loop ist zerlegt. Jedes Element liegt auf einem eigenen Platz.") : e); me->ctx.select (0); });
+    if (const auto p = Separator::problem(); p.isNotEmpty()) { say (p); return; } ctx.remember(); juce::Component::SafePointer<Window> me (this); proc.separateIntoSlots (proc.slot (s).source, [me] (juce::String e) { if (me == nullptr) return; me->say (e.isEmpty() ? T ("Der Loop ist zerlegt. Jedes Element liegt auf einem eigenen Platz.") : e); me->ctx.select (0); });
 }
 void Window::save (bool one) { panel = std::make_unique<SavePanel> (*this, one); panel->setBounds (getLocalBounds()); addAndMakeVisible (*panel); panel->name.grabKeyboardFocus(); panel->name.selectAll(); }
 

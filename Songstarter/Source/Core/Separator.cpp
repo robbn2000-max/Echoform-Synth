@@ -24,9 +24,20 @@ juce::StringArray Separator::command()
     if (c.isEmpty()) if (const auto f = home().getChildFile ("songstarter-separator"); f.existsAsFile()) c.add (f.getFullPathName());
     return c;
 }
+// The program may live on another disk. Everything the command names (and what "requires" lists) has to be there before it starts.
+juce::String Separator::problem()
+{
+    auto need = command(); if (need.isEmpty()) return T ("Die Stem Separation ist auf diesem Rechner noch nicht installiert."); const auto conf = juce::JSON::parse (home().getChildFile ("separator.json")); if (auto* a = conf["requires"].getArray()) for (auto& s : *a) need.add (s.toString().replace ("{home}", home().getFullPathName()));
+    for (auto p : need)
+    {
+        if (! p.startsWithChar ('/')) continue; juce::File f (p); if (f.exists()) continue; for (int i = 0; i < 8 && f.isSymbolicLink(); ++i) f = f.getLinkedTarget(); p = f.getFullPathName();
+        if (p.startsWith ("/Volumes/")) { const auto disk = p.substring (9).upToFirstOccurrenceOf ("/", false, false); if (! juce::File ("/Volumes/" + disk).isDirectory()) return T ("Die Festplatte „") + disk + T ("“ ist nicht angeschlossen. Ohne sie kann ich den Loop nicht zerlegen."); } return T ("Für die Stem Separation fehlt eine Datei: ") + p;
+    }
+    return {};
+}
 std::vector<Stem> Separator::separate (const Clip& clip, juce::String& error, const std::function<bool (float, const juce::String&)>& progress)
 {
-    std::vector<Stem> out; auto cmd = command(); if (cmd.isEmpty()) { error = T ("Die Stem Separation ist noch nicht installiert."); return out; }
+    std::vector<Stem> out; auto cmd = command(); if (error = problem(); error.isNotEmpty()) return out;
     const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("songstarter-stems", ""); dir.createDirectory(); struct Clean { juce::File d; ~Clean() { d.deleteRecursively(); } } clean { dir };
     if (! writeWav (dir.getChildFile ("input.wav"), clip.audio, clip.sr, 32)) { error = T ("Kein Platz für die Zwischendatei."); return out; }
     cmd.addArray ({ "--input", dir.getChildFile ("input.wav").getFullPathName(), "--output", dir.getFullPathName() }); juce::ChildProcess p; if (! p.start (cmd)) { error = T ("Die Stem Separation startet nicht."); return out; }
@@ -36,7 +47,7 @@ std::vector<Stem> Separator::separate (const Clip& clip, juce::String& error, co
         while (line.containsChar ('\n')) { const auto s = line.upToFirstOccurrenceOf ("\n", false, false).trim(); line = line.fromFirstOccurrenceOf ("\n", false, false); if (s.startsWith ("progress ")) { const auto r = s.substring (9).trim(); if (progress && ! progress (r.getFloatValue(), r.fromFirstOccurrenceOf (" ", false, false))) { p.kill(); error = T ("Abgebrochen."); return out; } } else if (s.isNotEmpty()) last = s; }
         if (n <= 0 && progress && ! progress (-1, {})) { p.kill(); error = T ("Abgebrochen."); return out; }
     }
-    const auto list = juce::JSON::parse (dir.getChildFile ("stems.json")); auto* a = list["stems"].getArray(); if (p.getExitCode() != 0 || a == nullptr) { error = T ("Die Stem Separation ist fehlgeschlagen: ") + last; return out; }
+    const auto list = juce::JSON::parse (dir.getChildFile ("stems.json")); auto* a = list["stems"].getArray(); if (p.getExitCode() != 0 || a == nullptr) { error = problem(); if (error.isEmpty()) error = T ("Die Stem Separation ist fehlgeschlagen: ") + last; return out; }      // the disk may have been pulled in between
     for (auto& s : *a) { juce::String e; if (auto c = readAudio (dir.getChildFile (s["file"].toString()), e)) { Stem q; q.clip = c; q.name = s["name"].toString(); q.role = roleFromId (s["role"].toString()); c->name = q.name; out.push_back (q); } }
     if (out.empty()) error = T ("Die Stem Separation hat keine Spuren geliefert."); return out;
 }

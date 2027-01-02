@@ -10,6 +10,8 @@ Songstarter ruft die Separation als eigenes Programm auf. So lässt sich das Mod
 
 `{home}` steht für den Ordner selbst.
 
+Liegt etwas davon auf einer anderen Festplatte, prüft Songstarter vor dem Start alle absoluten Pfade aus `command` und nennt die Platte, wenn sie fehlt. Weitere nötige Pfade, zum Beispiel Modelle, stehen optional in `"requires": ["/Volumes/…/models"]`.
+
 **Aufruf:** `<command> --input <input.wav> --output <Ordner>`. `input.wav` ist 32-bit-Float in der Abtastrate der Datei.
 
 **Ausgabe auf stdout**, eine Zeile pro Meldung, sofort geschrieben (flush): `progress 0.42 Schlagzeug zerlegen`
