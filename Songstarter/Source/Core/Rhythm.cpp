@@ -13,7 +13,7 @@ namespace
 struct Maker
 {
     struct Ev { Step s; int lane = 2; bool fresh = false; };
-    const Source& src; juce::Random& r; double beats = 4, k = 1; int only = -1, grid = 16, bars = 1; std::vector<int> lane; std::vector<double> avail; std::vector<Ev> ev; double lean[16] {}; int last[3] { -1, -1, -1 };
+    const Source& src; juce::Random& r; double beats = 4, k = 1; int only = -1, grid = 16, bars = 1; std::vector<int> lane; std::vector<double> avail; std::vector<Ev> ev; double lean[16] {}; int last[3] { -1, -1, -1 }; std::vector<float> airs;
 
     Maker (const Source& q, Role role, juce::Random& d) : src (q), r (d)
     {
@@ -38,11 +38,23 @@ struct Maker
         if (place < 0 && find (i, l) >= 0) { if (repeats > 1) { auto& e = ev[(size_t) find (i, l)]; if (only >= 0) { e.s.repeats = repeats; e.fresh = true; return true; } } else return false; } if (l == 0 && find (i, 1) >= 0) return false;
         Ev e; e.s.beat = place >= 0 ? place : at (i); e.s.slice = choose (l, i, l == 0 ? 0.5 : 0.25); e.s.velocity = vel; e.s.repeats = repeats; e.s.over = only < 0; e.lane = l; e.fresh = true; if (e.s.slice < 0 || e.s.beat >= beats) return false; ev.push_back (e); return true;
     }
+    // how loud the cymbals are behind a stroke, past its click
+    float air (size_t j)
+    {
+        if (airs.empty()) airs.assign (src.info.hits.size(), -1); float& v = airs[j]; if (v >= 0 || src.clip == nullptr) return v; const auto& b = src.clip->audio; const double sr = src.clip->sr; const int a = (int) ((src.info.hits[j].time + 0.025) * sr), z = std::min (b.getNumSamples(), a + (int) (0.07 * sr)); double sum = 0; const float* x = b.getReadPointer (0); for (int i = std::max (a, 2); i < z; ++i) { const float d = x[i] - 2 * x[i - 1] + x[i - 2]; sum += d * d; }      // twice the difference: only the top is left
+        return v = (float) std::sqrt (sum / std::max (1, z - a));
+    }
+    // the moment of the recording that sounds like this one without its kick or snare: the cymbals as loud as before. A snare covers them, there the usual ones are right
+    int without (int slice, int i, double need)
+    {
+        std::vector<float> all; for (size_t j = 0; j < lane.size(); ++j) if (lane[j] == 2) all.push_back (air (j)); if (all.empty()) return -1; std::nth_element (all.begin(), all.begin() + (long) all.size() / 2, all.end()); const float aim = lane[(size_t) slice] == 0 ? air ((size_t) slice) : all[all.size() / 2]; int best = -1; float top = 1e9f;
+        for (size_t j = 0; j < lane.size(); ++j) { if (lane[j] != 2 || avail[j] < need * 0.8) continue; const bool same = (((int) std::lround (src.info.hits[j].time * k * 4)) & 3) == (i & 3); const float v = std::abs (std::log2 ((air (j) + 1e-5f) / (aim + 1e-5f))) + (same ? 0.0f : 0.25f) + 0.2f * f(); if (v < top) { top = v; best = (int) j; } } return best;
+    }
     bool drop (int j)
     {
         if (j < 0) return false; auto& e = ev[(size_t) j]; if (only >= 0 || e.s.over) { ev.erase (ev.begin() + j); return true; }
         // in a full loop the cymbals have to go on: another moment of the recording without this stroke takes the place
-        double next = beats; for (auto& q : ev) if (! q.s.over && q.s.beat > e.s.beat + 0.01) next = std::min (next, q.s.beat); const double need = next - e.s.beat; const int s = choose (2, (int) std::lround (e.s.beat * 4), need); if (s < 0 || avail[(size_t) s] < need * 0.8) return false; e.s.slice = s; e.lane = 2; e.fresh = true; return true;
+        double next = beats; for (auto& q : ev) if (! q.s.over && q.s.beat > e.s.beat + 0.01) next = std::min (next, q.s.beat); const double need = next - e.s.beat; const int s = without (e.s.slice, (int) std::lround (e.s.beat * 4), need); if (s < 0) return false; e.s.slice = s; e.lane = 2; e.fresh = true; return true;
     }
     std::vector<int> of (int l, int bar) const { std::vector<int> v; for (auto& e : ev) if (e.lane == l) { const int i = (int) std::lround (e.s.beat * 4); if (i / 16 == bar) v.push_back (i); } std::sort (v.begin(), v.end()); v.erase (std::unique (v.begin(), v.end()), v.end()); return v; }
 

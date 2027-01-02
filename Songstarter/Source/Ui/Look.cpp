@@ -4,9 +4,11 @@
 
 namespace st
 {
+// The fonts belong to JUCE and go when it goes. Kept until the end of the process they outlived its list of fonts, and the host crashed while quitting
+struct Faces : public juce::DeletedAtShutdown { ~Faces() override { now = nullptr; } juce::Typeface::Ptr f[2]; static inline Faces* now = nullptr; };
 juce::Typeface::Ptr Theme::face (bool medium)
 {
-    static std::map<bool, juce::Typeface::Ptr> f; auto& t = f[medium]; if (t == nullptr) t = medium ? juce::Typeface::createSystemTypefaceFor (SongstarterFonts::RobotoMedium_ttf, SongstarterFonts::RobotoMedium_ttfSize) : juce::Typeface::createSystemTypefaceFor (SongstarterFonts::RobotoRegular_ttf, SongstarterFonts::RobotoRegular_ttfSize); return t;
+    if (Faces::now == nullptr) Faces::now = new Faces(); auto& t = Faces::now->f[medium]; if (t == nullptr) t = medium ? juce::Typeface::createSystemTypefaceFor (SongstarterFonts::RobotoMedium_ttf, SongstarterFonts::RobotoMedium_ttfSize) : juce::Typeface::createSystemTypefaceFor (SongstarterFonts::RobotoRegular_ttf, SongstarterFonts::RobotoRegular_ttfSize); return t;
 }
 Look::Look()
 {

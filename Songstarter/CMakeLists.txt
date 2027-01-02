@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
-project(Songstarter VERSION 0.1.0 LANGUAGES C CXX)
+project(Songstarter VERSION 0.2.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(MSVC)
@@ -55,7 +55,7 @@ file(GLOB CELL_SOURCES ${CELL}/Source/*.cpp)
 set_source_files_properties(${CELL_SOURCES} PROPERTIES COMPILE_DEFINITIONS "createPluginFilter=createCellFilter")
 set(CORE_LIBS RubberBand SongstarterData SongstarterFonts CellFontData CellPresetData juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
 
-juce_add_plugin(Songstarter COMPANY_NAME "CELL Audio" COMPANY_WEBSITE "https://example.invalid" BUNDLE_ID "audio.echoform.songstarter" PLUGIN_MANUFACTURER_CODE Echf PLUGIN_CODE Sgs1
+juce_add_plugin(Songstarter COMPANY_NAME "Redline Rig" COMPANY_WEBSITE "https://example.invalid" BUNDLE_ID "audio.echoform.songstarter" PLUGIN_MANUFACTURER_CODE Echf PLUGIN_CODE Sgs1
   FORMATS VST3 Standalone PRODUCT_NAME "Songstarter" IS_SYNTH TRUE NEEDS_MIDI_INPUT TRUE NEEDS_MIDI_OUTPUT FALSE IS_MIDI_EFFECT FALSE EDITOR_WANTS_KEYBOARD_FOCUS FALSE VST3_CATEGORIES Instrument Sampler Drum COPY_PLUGIN_AFTER_BUILD FALSE)
 target_sources(Songstarter PRIVATE ${CORE} ${UI} ${CELL_SOURCES})
 target_compile_definitions(Songstarter PUBLIC ${DEFS})
