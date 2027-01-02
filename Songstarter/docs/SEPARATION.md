@@ -1,0 +1,23 @@
+# Schnittstelle für die Stem Separation
+
+Songstarter ruft die Separation als eigenes Programm auf. So lässt sich das Modell austauschen, ohne das Plug-in neu zu bauen, und ein Absturz dort beendet nie Cubase.
+
+**Ort:** `~/Library/Application Support/Songstarter/Separator/`. Dort liegt entweder ein ausführbares Programm `songstarter-separator` oder eine `separator.json`:
+
+```json
+{ "command": ["{home}/venv/bin/python", "{home}/separate.py"] }
+```
+
+`{home}` steht für den Ordner selbst.
+
+**Aufruf:** `<command> --input <input.wav> --output <Ordner>`. `input.wav` ist 32-bit-Float in der Abtastrate der Datei.
+
+**Ausgabe auf stdout**, eine Zeile pro Meldung, sofort geschrieben (flush): `progress 0.42 Schlagzeug zerlegen`
+
+**Ergebnis:** WAV-Dateien im Ordner und `stems.json`. Alle Stems haben Länge, Startpunkt und Abtastrate der Eingabe. Zusammen sollen sie wieder die Eingabe ergeben; was übrig bleibt, kommt als eigener Stem `other`.
+
+```json
+{ "stems": [ { "file": "kick.wav", "name": "Kick", "role": "kick" }, { "file": "rest.wav", "name": "Rest", "role": "other" } ] }
+```
+
+**Rollen:** `kick snare hat percussion drums bass chords lead pad vocal guitar piano fx other`. Höchstens 16 Stems. Rückgabewert 0 bei Erfolg, sonst eine verständliche letzte Zeile. Leere Stems (unter -60 dBFS) bitte weglassen.

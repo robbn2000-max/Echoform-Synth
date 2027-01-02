@@ -1,0 +1,43 @@
+#include "Separator.h"
+#include <juce_audio_formats/juce_audio_formats.h>
+
+namespace st
+{
+Clip::Ptr readAudio (const juce::File& f, juce::String& error, double maxSeconds)
+{
+    juce::AudioFormatManager m; m.registerBasicFormats(); std::unique_ptr<juce::AudioFormatReader> r (m.createReaderFor (f)); if (r == nullptr || r->lengthInSamples < 16) { error = T ("Diese Datei kann ich nicht lesen: ") + f.getFileName(); return nullptr; }
+    if (r->lengthInSamples / r->sampleRate > maxSeconds) { error = T ("Die Datei ist zu lang (höchstens ") + juce::String ((int) maxSeconds / 60) + T (" Minuten)."); return nullptr; }
+    Buffer b (std::min (2, (int) r->numChannels), (int) r->lengthInSamples); r->read (&b, 0, b.getNumSamples(), 0, true, true); return new Clip (std::move (b), r->sampleRate, f.getFileNameWithoutExtension());
+}
+bool writeWav (const juce::File& f, const Buffer& b, double sr, int bits)
+{
+    f.deleteFile(); f.getParentDirectory().createDirectory(); auto o = std::make_unique<juce::FileOutputStream> (f); if (! o->openedOk()) return false; juce::WavAudioFormat w; std::unique_ptr<juce::AudioFormatWriter> wr (w.createWriterFor (o.get(), sr, (unsigned) b.getNumChannels(), bits, {}, 0)); if (wr == nullptr) return false; o.release(); return wr->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+}
+juce::File Separator::home() { auto d = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
+   #if JUCE_MAC
+    d = d.getChildFile ("Application Support");
+   #endif
+    return d.getChildFile ("Songstarter").getChildFile ("Separator"); }
+juce::StringArray Separator::command()
+{
+    juce::StringArray c; const auto conf = juce::JSON::parse (home().getChildFile ("separator.json")); if (auto* a = conf["command"].getArray()) for (auto& s : *a) c.add (s.toString().replace ("{home}", home().getFullPathName()));
+    if (c.isEmpty()) if (const auto f = home().getChildFile ("songstarter-separator"); f.existsAsFile()) c.add (f.getFullPathName());
+    return c;
+}
+std::vector<Stem> Separator::separate (const Clip& clip, juce::String& error, const std::function<bool (float, const juce::String&)>& progress)
+{
+    std::vector<Stem> out; auto cmd = command(); if (cmd.isEmpty()) { error = T ("Die Stem Separation ist noch nicht installiert."); return out; }
+    const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("songstarter-stems", ""); dir.createDirectory(); struct Clean { juce::File d; ~Clean() { d.deleteRecursively(); } } clean { dir };
+    if (! writeWav (dir.getChildFile ("input.wav"), clip.audio, clip.sr, 32)) { error = T ("Kein Platz für die Zwischendatei."); return out; }
+    cmd.addArray ({ "--input", dir.getChildFile ("input.wav").getFullPathName(), "--output", dir.getFullPathName() }); juce::ChildProcess p; if (! p.start (cmd)) { error = T ("Die Stem Separation startet nicht."); return out; }
+    juce::String line, last; for (;;)
+    {
+        char c[256]; const int n = p.readProcessOutput (c, sizeof (c)); if (n > 0) line += juce::String::fromUTF8 (c, n); else if (! p.isRunning()) break; else juce::Thread::sleep (30);
+        while (line.containsChar ('\n')) { const auto s = line.upToFirstOccurrenceOf ("\n", false, false).trim(); line = line.fromFirstOccurrenceOf ("\n", false, false); if (s.startsWith ("progress ")) { const auto r = s.substring (9).trim(); if (progress && ! progress (r.getFloatValue(), r.fromFirstOccurrenceOf (" ", false, false))) { p.kill(); error = T ("Abgebrochen."); return out; } } else if (s.isNotEmpty()) last = s; }
+        if (n <= 0 && progress && ! progress (-1, {})) { p.kill(); error = T ("Abgebrochen."); return out; }
+    }
+    const auto list = juce::JSON::parse (dir.getChildFile ("stems.json")); auto* a = list["stems"].getArray(); if (p.getExitCode() != 0 || a == nullptr) { error = T ("Die Stem Separation ist fehlgeschlagen: ") + last; return out; }
+    for (auto& s : *a) { juce::String e; if (auto c = readAudio (dir.getChildFile (s["file"].toString()), e)) { Stem q; q.clip = c; q.name = s["name"].toString(); q.role = roleFromId (s["role"].toString()); c->name = q.name; out.push_back (q); } }
+    if (out.empty()) error = T ("Die Stem Separation hat keine Spuren geliefert."); return out;
+}
+} // namespace st

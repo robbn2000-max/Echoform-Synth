@@ -1,0 +1,20 @@
+#pragma once
+#include "Model.h"
+
+namespace st
+{
+// Takes a finished loop apart. The separation itself is a program of its own (see docs/SEPARATION.md), so its model can be exchanged
+// without touching the plug-in and a crash there never takes Cubase along.
+struct Stem { Clip::Ptr clip; juce::String name; Role role = Role::other; };
+class Separator
+{
+public:
+    static juce::File home();                                            // ~/Library/Application Support/Songstarter/Separator
+    static juce::StringArray command();                                  // empty: not installed
+    static bool available() { return ! command().isEmpty(); }
+    // blocks; call it from a worker thread. progress returns false to give up
+    static std::vector<Stem> separate (const Clip&, juce::String& error, const std::function<bool (float, const juce::String&)>& progress);
+};
+Clip::Ptr readAudio (const juce::File&, juce::String& error, double maxSeconds = 600);
+bool writeWav (const juce::File&, const Buffer&, double sr, int bits = 24);
+} // namespace st
