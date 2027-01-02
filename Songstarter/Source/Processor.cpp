@@ -115,6 +115,8 @@ void Processor::setSource (int s, Source::Ptr src, const juce::String& name, boo
     if (fresh)
     {
         params.resetSlot (s); const auto r = src->info.role; params.set (s, pPlay, src->info.isLoop ? 0.0f : 2.0f); if (r == Role::vocal || r == Role::guitar) params.set (s, pKeepForm, 1);
+        // everything arrives at a level that leaves room for the others; the recording itself is not touched
+        const float pk = db (src->info.peak), rms = db (src->info.rms); params.set (s, pLevel, std::round (2 * juce::jlimit (-24.0f, 9.0f, isDrum (r) ? -6 - pk : std::min (-7 - pk, (r == Role::bass ? -21.0f : r == Role::mix ? -19.0f : -25.0f) - rms))) / 2);
         if (r == Role::bass) { params.set (s, pDuckBy, 1); params.set (s, pDuck, 0.5f); }                 // the bass makes room for the kick from the start
     }
     if (getPlayHead() == nullptr && src->info.bpm > 0 && freeSlot() == 1) bpm = src->info.bpm;
@@ -138,6 +140,13 @@ int Processor::addLayer (int from, Lane lane, Source::Ptr sound, const juce::Str
 {
     const int to = freeSlot (from + 1); if (to < 0 || info[from].source == nullptr || sound == nullptr) return -1; Pattern p;
     if (info[from].pattern.on) { p = info[from].pattern; const auto& h = info[from].source->info.hits; std::vector<Step> keep; for (auto& s : p.steps) { const Hit* q = s.slice < (int) h.size() ? &h[(size_t) s.slice] : nullptr; const float v = q == nullptr || lane == Lane::all ? 1.0f : lane == Lane::kick ? q->kick : lane == Lane::snare ? q->snare : q->hat; if (v < 0.4f) continue; s.slice = 0; keep.push_back (s); } p.steps = keep; } else p = layerPattern (*info[from].source, lane);
+    // Two kicks can cancel each other in the bass. The layer is turned over if that makes them push in the same direction.
+    if (const auto& c = info[from].source->clip; c != nullptr && lane != Lane::hat && ! p.steps.empty())
+    {
+        auto low = [] (const Buffer& b2, double sr2, double at, std::vector<float>& o) { o.assign (2400, 0.0f); const int s0 = (int) (at * sr2); float y1 = 0, y2 = 0; const float k = 1 - std::exp (-6.2832f * 160.0f / (float) sr2); const int m = (int) (0.05 * sr2); for (int i = 0; i < m; ++i) { float v = 0; if (s0 + i < b2.getNumSamples()) for (int ch = 0; ch < b2.getNumChannels(); ++ch) v += b2.getSample (ch, s0 + i); y1 += k * (v - y1); y2 += k * (y1 - y2); o[(size_t) (i * 48000.0 / sr2)] = y2; } };
+        std::vector<float> x, y; low (sound->clip->audio, sound->clip->sr, sound->info.hits.empty() ? 0 : sound->info.hits.front().time, y); double sum = 0; const auto& h = info[from].source->info.hits; for (auto& q : h) if ((lane == Lane::kick ? q.kick : q.snare) > 0.4f) { low (c->audio, c->sr, q.time, x); for (size_t i = 0; i < x.size(); ++i) sum += x[i] * y[i]; }
+        if (sum < 0) { Buffer b2 (sound->clip->audio); b2.applyGain (-1); auto t = sound->copy(); t->clip = new Clip (std::move (b2), sound->clip->sr, sound->clip->name); sound = t; }
+    }
     auto c = sound->copy(); c->info.role = lane == Lane::kick ? Role::kick : lane == Lane::snare ? Role::snare : lane == Lane::hat ? Role::hat : c->info.role; c->origin = "layer"; setSource (to, c, name); setPattern (to, p); params.set (to, pQuant, params.get (from, pQuant)); params.set (to, pSwing, params.get (from, pSwing)); publish (to); return to;
 }
 bool Processor::splitDrums (int from)
@@ -209,13 +218,13 @@ static juce::MemoryBlock pack (const Clip& c, double& scale)
 {
     Buffer b (c.audio); const float pk = b.getMagnitude (0, b.getNumSamples()); scale = pk > 0.999f ? pk / 0.999 : 1.0; if (scale > 1) b.applyGain ((float) (1 / scale)); juce::MemoryBlock m; juce::FlacAudioFormat f; auto o = std::make_unique<juce::MemoryOutputStream> (m, false); std::unique_ptr<juce::AudioFormatWriter> w (f.createWriterFor (o.get(), c.sr, (unsigned) b.getNumChannels(), 24, {}, 4)); if (w == nullptr) return {}; o.release(); w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples()); w.reset(); return m;
 }
-void Processor::writeState (juce::OutputStream& out, const PresetMeta& head)
+void Processor::writeState (juce::OutputStream& out, const PresetMeta& head, int only)
 {
     const juce::ScopedLock l (model); juce::Array<juce::var> slots; std::vector<const juce::MemoryBlock*> blobs; std::vector<juce::uint64> ids; std::vector<Packed> keep; auto round = [] (double v, double k) { return std::round (v * k) / k; };
     std::map<juce::uint64, double> scales;
     for (int s = 0; s < kSlots; ++s)
     {
-        const auto& i = info[s]; if (! i.used()) continue; auto* o = new juce::DynamicObject(); juce::var v (o); o->setProperty ("slot", s); o->setProperty ("name", i.name); o->setProperty ("role", roleId (i.role)); o->setProperty ("file", i.source->file); o->setProperty ("origin", i.source->origin);
+        const auto& i = info[s]; if (! i.used() || (only >= 0 && s != only)) continue; auto* o = new juce::DynamicObject(); juce::var v (o); o->setProperty ("slot", s); o->setProperty ("name", i.name); o->setProperty ("role", roleId (i.role)); o->setProperty ("file", i.source->file); o->setProperty ("origin", i.source->origin);
         const auto& a = i.source->info; o->setProperty ("bpm", a.bpm); o->setProperty ("beats", a.beats); o->setProperty ("seconds", a.loopSeconds); o->setProperty ("loop", a.isLoop); o->setProperty ("keyRoot", a.key.root); o->setProperty ("keyMinor", a.key.mode == Mode::minor); o->setProperty ("cents", a.cents);
         juce::Array<juce::var> h; for (auto& q : a.hits) { h.add (round (q.time, 1e6)); h.add (round (q.strength, 1000)); h.add (round (q.kick, 1000)); h.add (round (q.snare, 1000)); h.add (round (q.hat, 1000)); } o->setProperty ("hits", h);
         if (i.source->hasNotes()) { juce::Array<juce::var> n; for (auto& q : i.source->notes()) { n.add (round (q.start, 1e5)); n.add (round (q.end, 1e5)); n.add (q.pitch); n.add (round (q.velocity, 1000)); } o->setProperty ("notes", n); }
@@ -224,31 +233,57 @@ void Processor::writeState (juce::OutputStream& out, const PresetMeta& head)
         // slots that share a recording store it once; what was packed before is taken from the store
         const auto cid = (juce::uint64) (juce::pointer_sized_int) i.source->clip.get(); int at = -1; for (size_t k = 0; k < ids.size(); ++k) if (ids[k] == cid) at = (int) k; if (at < 0) { Packed q; q.id = cid; double sc = 1; bool have = false; for (auto& c : packed) if (c.id == cid) { q = c; have = true; } const float pk = i.source->clip->audio.getMagnitude (0, i.source->clip->length()); sc = pk > 0.999f ? pk / 0.999 : 1.0; if (! have) q.flac = pack (*i.source->clip, sc); scales[cid] = sc; keep.push_back (std::move (q)); ids.push_back (cid); at = (int) ids.size() - 1; } o->setProperty ("audio", at); o->setProperty ("gain", scales[cid]); slots.add (v);
     }
-    packed = std::move (keep); auto* body = new juce::DynamicObject(); juce::var bv (body); body->setProperty ("slots", slots); body->setProperty ("audio", (int) packed.size()); auto* g = new juce::DynamicObject(); for (auto* id : { "master", "keyroot", "keymode", "keyauto", "transpose", "limiter" }) g->setProperty (id, params.state.getRawParameterValue (id)->load()); body->setProperty ("song", juce::var (g)); body->setProperty ("width", uiWidth.load()); body->setProperty ("tube", tube.load());
+    if (only < 0) packed = keep; auto* body = new juce::DynamicObject(); juce::var bv (body); body->setProperty ("slots", slots); body->setProperty ("audio", (int) keep.size()); auto* g = new juce::DynamicObject(); for (auto* id : { "master", "keyroot", "keymode", "keyauto", "transpose", "limiter" }) g->setProperty (id, params.state.getRawParameterValue (id)->load()); body->setProperty ("song", juce::var (g)); body->setProperty ("width", uiWidth.load()); body->setProperty ("tube", tube.load());
     auto m = head; m.slots = slots.size(); const auto a = juce::JSON::toString (m.toVar(), true), b = juce::JSON::toString (bv, true); out.writeInt (kMagic); out.writeInt (1); out.writeInt ((int) a.getNumBytesAsUTF8()); out.write (a.toRawUTF8(), a.getNumBytesAsUTF8()); out.writeInt ((int) b.getNumBytesAsUTF8()); out.write (b.toRawUTF8(), b.getNumBytesAsUTF8());
-    for (auto& q : packed) { out.writeInt ((int) q.flac.getSize()); out.write (q.flac.getData(), q.flac.getSize()); }
+    for (auto& q : keep) { out.writeInt ((int) q.flac.getSize()); out.write (q.flac.getData(), q.flac.getSize()); }
 }
 static juce::String readText (juce::InputStream& in, int most) { const int n = in.readInt(); if (n < 0 || n > most) return {}; juce::MemoryBlock m; in.readIntoMemoryBlock (m, n); return juce::String::fromUTF8 ((const char*) m.getData(), (int) m.getSize()); }
-bool Processor::readState (juce::InputStream& in, juce::String& e)
+bool Processor::readState (juce::InputStream& in, juce::String& e, int into)
 {
     if (in.readInt() != kMagic || in.readInt() != 1) { e = T ("Das ist kein Songstarter-Preset."); return false; } const auto head = juce::JSON::parse (readText (in, 1 << 20)), body = juce::JSON::parse (readText (in, 1 << 26)); if (! body.isObject()) { e = T ("Das Preset ist beschädigt."); return false; }
     std::vector<Clip::Ptr> clips; juce::FlacAudioFormat f; for (int i = 0; i < (int) body["audio"]; ++i) { const int n = in.readInt(); if (n <= 0 || n > (1 << 29)) { e = T ("Das Preset ist beschädigt."); return false; } juce::MemoryBlock m; in.readIntoMemoryBlock (m, n); std::unique_ptr<juce::AudioFormatReader> r (f.createReaderFor (new juce::MemoryInputStream (m, true), true)); if (r == nullptr) { e = T ("Eine Aufnahme im Preset ist beschädigt."); return false; } Buffer b ((int) r->numChannels, (int) r->lengthInSamples); r->read (&b, 0, b.getNumSamples(), 0, true, true); clips.push_back (new Clip (std::move (b), r->sampleRate)); }
-    for (int s = 0; s < kSlots; ++s) { { const juce::ScopedLock l (model); info[s] = {}; info[s].name = "Slot " + juce::String (s + 1); wanted[s] = 0; renderer.forget (s); engine.slots[s].clear(); } }
+    if (into < 0) for (int s = 0; s < kSlots; ++s) { { const juce::ScopedLock l (model); info[s] = {}; info[s].name = "Slot " + juce::String (s + 1); wanted[s] = 0; renderer.forget (s); engine.slots[s].clear(); } }
     std::vector<bool> scaled (clips.size(), false); auto* list = body["slots"].getArray(); bool seen[kSlots] {};
     if (list != nullptr) for (auto& v : *list)
     {
-        const int s = v["slot"], a = v["audio"]; if (s < 0 || s >= kSlots || a < 0 || a >= (int) clips.size()) continue; seen[s] = true; if (! scaled[(size_t) a]) { scaled[(size_t) a] = true; if (const double g = v["gain"]; g > 1) clips[(size_t) a]->audio.applyGain ((float) g); clips[(size_t) a]->name = v["name"].toString(); }
+        int s = v["slot"]; const int a = v["audio"]; if (into >= 0) { if (seen[into]) break; s = into; } if (s < 0 || s >= kSlots || a < 0 || a >= (int) clips.size()) continue; seen[s] = true; if (! scaled[(size_t) a]) { scaled[(size_t) a] = true; if (const double g = v["gain"]; g > 1) clips[(size_t) a]->audio.applyGain ((float) g); clips[(size_t) a]->name = v["name"].toString(); }
         auto src = std::make_shared<Source>(); src->clip = clips[(size_t) a]; src->file = v["file"].toString(); src->origin = v["origin"].toString(); auto& i = src->info; i.bpm = v["bpm"]; i.beats = v["beats"]; i.loopSeconds = v["seconds"]; i.isLoop = v["loop"]; i.key.root = v["keyRoot"]; i.key.mode = (bool) v["keyMinor"] ? Mode::minor : Mode::major; i.key.confidence = 1; i.cents = (float) (double) v["cents"]; i.role = roleFromId (v["role"].toString());
         if (auto* h = v["hits"].getArray()) for (int k = 0; k + 4 < h->size(); k += 5) { Hit q; q.time = (*h)[k]; q.strength = (float) (*h)[k + 1]; q.kick = (float) (*h)[k + 2]; q.snare = (float) (*h)[k + 3]; q.hat = (float) (*h)[k + 4]; i.hits.push_back (q); }
         if (auto* h = v["notes"].getArray()) { std::vector<Note> n; for (int k = 0; k + 3 < h->size(); k += 4) { Note q; q.start = (*h)[k]; q.end = (*h)[k + 1]; q.pitch = (*h)[k + 2]; q.velocity = (float) (*h)[k + 3]; n.push_back (q); } src->setNotes (std::move (n)); }
         Pattern p; if (auto* h = v["steps"].getArray()) { p.on = v["stepsOn"]; p.beats = juce::jlimit (1.0, 256.0, (double) v["stepBeats"]); for (int k = 0; k + 6 < h->size(); k += 7) { Step q; q.beat = (*h)[k]; q.velocity = (float) (*h)[k + 1]; q.slice = (*h)[k + 2]; q.length = (float) (*h)[k + 3]; q.semis = (*h)[k + 4]; q.repeats = (*h)[k + 5]; q.chance = (float) (*h)[k + 6]; p.steps.push_back (q); } }
-        { const juce::ScopedLock l (model); info[s].source = src; info[s].name = v["name"].toString(); info[s].role = i.role; info[s].pattern = p; }
+        { const juce::ScopedLock l (model); info[s].source = src; info[s].name = v["name"].toString(); info[s].role = i.role; info[s].pattern = p; if (into >= 0) { wanted[s] = 0; renderer.forget (s); engine.slots[s].clear(); } }
         for (int k = 0; k < kSlotParams; ++k) { const auto& x = v["params"][def (k).id]; params.set (s, k, x.isVoid() ? def (k).def : (float) x); } publish (s);
     }
+    if (into >= 0) { if (params.get (into, pDuckBy) >= 3) params.set (into, pDuckBy, 1); update(); sendChangeMessage(); return true; }
     for (int s = 0; s < kSlots; ++s) if (! seen[s]) params.resetSlot (s);
     meta = PresetMeta::fromVar (head); if (getPlayHead() == nullptr && meta.bpm > 0) bpm = meta.bpm; if (const int w = body["width"]; w > 300) uiWidth = w; if (body.hasProperty ("tube")) tube = (bool) body["tube"];
     if (auto* g = body["song"].getDynamicObject()) for (auto& q : g->getProperties()) if (auto* p = params.state.getParameter (q.name.toString())) p->setValueNotifyingHost (p->convertTo0to1 ((float) q.value));
     update(); sendChangeMessage(); return true;
+}
+bool Processor::saveSlot (int s, const juce::File& f, PresetMeta m)
+{
+    if (! info[s].used()) return false; m.section = "instrument"; if (m.bpm <= 0) m.bpm = info[s].source->info.bpm; m.key = info[s].source->info.key; f.getParentDirectory().createDirectory(); juce::TemporaryFile t (f); { juce::FileOutputStream o (t.getFile()); if (! o.openedOk()) return false; writeState (o, m, s); o.flush(); if (o.getStatus().failed()) return false; } return t.overwriteTargetFileWithTemporary();
+}
+bool Processor::loadSlot (int s, const juce::File& f, juce::String& e) { juce::FileInputStream i (f); if (! i.openedOk()) { e = T ("Das Preset fehlt: ") + f.getFileName(); return false; } juce::BufferedInputStream b (i, 1 << 16); return readState (b, e, s); }
+std::shared_ptr<Processor::Snapshot> Processor::snapshot() const { auto q = std::make_shared<Snapshot>(); const juce::ScopedLock l (model); for (int s = 0; s < kSlots; ++s) { q->info[s] = info[s]; for (int k = 0; k < kSlotParams; ++k) q->values[s][k] = params.get (s, k); } q->meta = meta; return q; }
+void Processor::restore (const Snapshot& q)
+{
+    for (int s = 0; s < kSlots; ++s)
+    {
+        const bool other = info[s].source != q.info[s].source; { const juce::ScopedLock l (model); info[s] = q.info[s]; if (other) { wanted[s] = 0; renderer.forget (s); engine.slots[s].clear(); } }
+        for (int k = 0; k < kSlotParams; ++k) if (params.get (s, k) != q.values[s][k]) params.set (s, k, q.values[s][k]); publish (s);
+    }
+    meta = q.meta; update(); sendChangeMessage();
+}
+void Processor::loadLater (int s, const juce::File& f, std::function<void (juce::String)> done)
+{
+    ++pending[s]; juce::WeakReference<Processor> me (this); sendChangeMessage();
+    juce::Thread::launch ([me, s, f, done] { juce::String e; auto c = readAudio (f, e); auto src = c != nullptr ? makeSource (c, f.getFileName(), f.getFullPathName()) : Source::Ptr(); juce::MessageManager::callAsync ([me, s, f, e, src, done] { if (me == nullptr) return; --me->pending[s]; if (src != nullptr) me->setSource (s, src, f.getFileNameWithoutExtension()); else me->sendChangeMessage(); if (done) done (e); }); });
+}
+void Processor::findNotes (int s)
+{
+    auto src = info[s].source; if (src == nullptr || src->hasNotes() || isDrum (src->info.role)) return; juce::WeakReference<Processor> me (this);
+    juce::Thread::launch ([me, src] { src->notes(); juce::MessageManager::callAsync ([me] { if (me != nullptr) me->sendChangeMessage(); }); });
 }
 void Processor::getStateInformation (juce::MemoryBlock& m) { juce::MemoryOutputStream o (m, false); writeState (o, meta); }
 void Processor::setStateInformation (const void* d, int n) { juce::MemoryInputStream i (d, (size_t) n, false); juce::String e; readState (i, e); }

@@ -59,22 +59,34 @@ Buffer stretch (const Buffer& in, double inRate, const StretchSpec& s, const std
         const Buffer w = s.loop ? wrapped (src, pad) : padded (src, pad); hit = middle (rubber (w, sr, w.getNumSamples(), pitch, rbFormant, s.keepFormants, {}, cancel), pad, n);
     }
     if (! pitched) hit = src; const double speed = pitched && s.varispeed ? pitch : 1.0; const int hn = hit.getNumSamples(), count = (int) a.size();
-    Buffer out (y); const int in0 = (int) (0.0015 * sr);
-    std::vector<float> env ((size_t) outLen, 0.0f);                  // how much of the recorded stroke sounds here
-    Buffer dry (out.getNumChannels(), outLen); dry.clear();
+    const int in0 = (int) (0.0015 * sr), chans = y.getNumChannels(), mir = (int) (0.06 * sr); Buffer out (chans, outLen), fill (chans, outLen); out.clear(); fill.clear(); std::vector<float> env ((size_t) outLen, 0.0f); bool filled = false;
+    auto into = [&] (int i2) { if (s.loop) return (i2 % outLen + outLen) % outLen; return i2 < 0 || i2 >= outLen ? -1 : i2; }; auto from = [&] (int i2) { if (s.loop) return (i2 % hn + hn) % hn; return i2 < 0 || i2 >= hn ? -1 : i2; };
     for (int i = 0; i < count; ++i)
     {
-        const int sx = (int) (a[(size_t) i] / speed), nextA = i + 1 < count ? a[(size_t) i + 1] : a[0] + n, nextB = i + 1 < count ? b[(size_t) i + 1] : (s.loop ? b[0] + outLen : outLen), dist = nextB - b[(size_t) i];
-        const int have = std::max (64, (int) ((nextA - a[(size_t) i]) / speed) - in0), use = std::min (have, dist - in0), fade = std::min (use / 3, std::max ((int) (0.012 * sr), have < dist ? (int) (0.045 * sr) : 0));
+        if (cancel != nullptr && cancel->load()) return out;
+        const int sx = (int) (a[(size_t) i] / speed), at = b[(size_t) i], nextA = i + 1 < count ? a[(size_t) i + 1] : s.loop ? a[0] + n : n, nextB = i + 1 < count ? b[(size_t) i + 1] : (s.loop ? b[0] + outLen : outLen), dist = nextB - at, have = std::max (64, (int) ((nextA - a[(size_t) i]) / speed));
+        const bool gap = have < dist; const int use = gap ? have - in0 : dist, fade = gap ? std::min (use / 3, (int) (0.045 * sr)) : std::min (in0, use);
+        if (gap)
+        {
+            // The rest up to the next stroke is made from this stroke alone. The next one is not in the material, so nothing of it can be heard too early.
+            const int w = nextA - a[(size_t) i] - in0; if (w > 256)
+            {
+                Buffer seg (chans, w + 2 * mir); auto orig = [&] (int k) { k = k < 0 ? -k : k >= w ? 2 * w - 2 - k : k; k = juce::jlimit (0, w - 1, k) + a[(size_t) i]; if (s.loop) k %= n; return k < n ? k : n - 1; };      // mirrored at both ends
+                for (int c = 0; c < chans; ++c) { auto* d = seg.getWritePointer (c); const auto* x = src.getReadPointer (c); for (int k = 0; k < w + 2 * mir; ++k) d[k] = x[orig (k - mir)]; }
+                const double r = dist / (double) w; const int pre = (int) std::lround (mir * r), all = dist + 2 * pre; const auto z = rubber (seg, sr, all, pitch, rbFormant, s.keepFormants, {}, cancel); const int start = std::max (0, use - fade);
+                for (int c = 0; c < chans; ++c) { const auto* q = z.getReadPointer (c); auto* d = fill.getWritePointer (c); for (int k = start; k < dist; ++k) if (const int p = into (at + k); p >= 0 && pre + k < all) d[p] = q[pre + k]; } filled = true;
+            }
+        }
         for (int k = -in0; k < use; ++k)
         {
-            int p = b[(size_t) i] + k; if (s.loop) p = (p + outLen) % outLen; if (p < 0 || p >= outLen) continue; int q = sx + k; if (s.loop) q = (q % hn + hn) % hn; if (q < 0 || q >= hn) continue;
-            float w = k < 0 ? 0.5f - 0.5f * std::cos (juce::MathConstants<float>::pi * (float) (k + in0) / (float) in0) : 1.0f; if (k > use - fade) w *= 0.5f + 0.5f * std::cos (juce::MathConstants<float>::pi * (float) (k - use + fade) / (float) fade);
-            const float room = std::min (w, 1.0f - env[(size_t) p]); if (room <= 0) continue; env[(size_t) p] += room; for (int c = 0; c < out.getNumChannels(); ++c) dry.addSample (c, p, room * hit.getSample (c, q));
+            const int p = into (at + k), q = from (sx + k); if (p < 0 || q < 0) continue;
+            float w = k < 0 ? 0.5f - 0.5f * std::cos (juce::MathConstants<float>::pi * (float) (k + in0) / (float) in0) : 1.0f; if (k >= use - fade) w = std::min (w, 0.5f + 0.5f * std::cos (juce::MathConstants<float>::pi * (float) (k - use + fade) / (float) fade));
+            env[(size_t) p] += w; for (int c = 0; c < chans; ++c) out.addSample (c, p, w * hit.getSample (c, q));
         }
     }
-    // the filling follows the level the stroke has faded to, so the gap neither swells nor drops
-    for (int c = 0; c < out.getNumChannels(); ++c) { auto* o = out.getWritePointer (c); const auto* d = dry.getReadPointer (c); for (int i = 0; i < outLen; ++i) o[i] = d[i] + o[i] * (1.0f - env[(size_t) i]); }
+    // before the first stroke of a recording that is no loop, and where a stroke was too short: the stretched version as it is
+    const int first = s.loop ? 0 : std::max (0, b[0] - in0);
+    for (int c = 0; c < chans; ++c) { auto* o = out.getWritePointer (c); const auto *f = fill.getReadPointer (c), *g = y.getReadPointer (c); for (int i = 0; i < outLen; ++i) { const float e = std::min (1.0f, env[(size_t) i]); if (e < 1) o[i] += (1 - e) * (i < first || ! filled ? g[i] : f[i]); } }
     return out;
 }
 

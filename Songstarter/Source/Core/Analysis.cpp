@@ -45,19 +45,19 @@ NameHints hintsFromName (const juce::String& fileName)
         auto t = w[i]; if (i + 1 < n && t.length() <= 2) { const auto next = w[i + 1].toLowerCase(); if (next == "min" || next == "minor" || next == "maj" || next == "major") t << next; }
         if (i < n - 4 && t.length() <= 2) continue;                                   // further in front only with "min" or "maj"
         if (t.length() == 1 && ! juce::CharacterFunctions::isUpperCase (t[0])) continue; if (t.toLowerCase() == "am" && i < n - 2) continue;
-        if (const auto k = Key::fromText (t); k.known()) { h.key = k; break; }
+        if (const auto k = Key::fromText (t); k.known()) { h.key = k; h.rootOnly = t.length() == 1 || (t.length() == 2 && (t[1] == '#' || t[1] == 'b')); break; }
     }
     auto has = [&] (std::initializer_list<const char*> l) { for (auto* x : l) if (low.contains (x)) return true; return false; };
     h.songstarter = has ({ "songstarter", "song_starter", "song starter", "starter" }); h.loop = has ({ "loop", "break", "groove", "top" }) || h.songstarter; h.oneShot = has ({ "one_shot", "oneshot", "one shot", "one-shot" });
     if (h.songstarter) h.role = Role::mix;
     else if (has ({ "hihat", "hi_hat", "hi-hat", "hi hat", "hat_", "hats", "_hh", "ride", "cymbal" })) h.role = Role::hat;
-    else if (has ({ "drum", "break", "beat", "full_loop" })) h.role = Role::drums;
+    else if (has ({ "drum", "break", "beat", "full_loop", "kick_snare", "kit_" })) h.role = Role::drums;
     else if (has ({ "kick", "_bd" })) h.role = Role::kick; else if (has ({ "snare", "clap", "rimshot", "_rim" })) h.role = Role::snare;
-    else if (has ({ "perc", "shaker", "conga", "bongo", "tamb", "top_loop", "tops" })) h.role = Role::percussion;
+    else if (has ({ "perc", "shaker", "conga", "bongo", "tamb", "top_loop", "tops", "stadium", "darbuka", "tabla", "sticks", "roller", "rhythmic" })) h.role = Role::percussion;
     else if (has ({ "bass", "808", "_sub" })) h.role = Role::bass; else if (has ({ "vocal", "vox", "choir", "chant", "acapella", "rap" })) h.role = Role::vocal;
     else if (has ({ "guitar", "gtr" })) h.role = Role::guitar; else if (has ({ "piano", "keys", "rhodes", "wurli", "ep_" })) h.role = Role::piano;
-    else if (has ({ "pad", "string", "atmos", "drone" })) h.role = Role::pad; else if (has ({ "chord", "organ", "stab" })) h.role = Role::chords;
-    else if (has ({ "lead", "melod", "arp", "pluck", "flute", "brass", "synth", "bell", "horn", "sax" })) h.role = Role::lead; else if (has ({ "fx", "riser", "impact", "sweep", "foley" })) h.role = Role::fx;
+    else if (has ({ "pad", "string", "atmos", "drone", "violin", "viola", "cello", "quartet", "erhu", "orchestral", "texture" })) h.role = Role::pad; else if (has ({ "chord", "organ", "stab" })) h.role = Role::chords;
+    else if (has ({ "lead", "melod", "arp", "pluck", "flute", "brass", "synth", "bell", "horn", "sax", "guzheng", "shamisen", "dizi", "yangqin", "koto", "sitar", "kalimba", "music_loop", "resampled", "sample_", "vinyl_loop", "reworked" })) h.role = Role::lead; else if (has ({ "fx", "riser", "impact", "sweep", "foley" })) h.role = Role::fx;
     static const std::pair<const char*, const char*> genres[] { { "boom_bap", "Boom Bap" }, { "boombap", "Boom Bap" }, { "boom bap", "Boom Bap" }, { "trap", "Trap" }, { "drill", "Drill" }, { "synthwave", "Synthwave" }, { "metal", "Metal" }, { "lofi", "Lo-Fi" }, { "lo_fi", "Lo-Fi" }, { "lo-fi", "Lo-Fi" }, { "hiphop", "Rap" }, { "hip_hop", "Rap" }, { "hip hop", "Rap" }, { "hip-hop", "Rap" }, { "rap", "Rap" }, { "soul", "Soul" }, { "funk", "Funk" }, { "jazz", "Jazz" }, { "rock", "Rock" }, { "house", "House" }, { "techno", "Techno" }, { "dnb", "Drum and Bass" }, { "rnb", "R&B" }, { "cinematic", "Cinematic" }, { "pop", "Pop" } };
     for (auto& g : genres) if (low.contains (g.first)) { h.genre = g.second; break; }
     return h;
@@ -186,7 +186,9 @@ Analysis analyse (const Buffer& b, double sr, const juce::String& name)
     a.isLoop = ! hint.oneShot && a.bpm > 0 && beats >= 1 && len > 0.9 && (hint.loop || hint.bpm > 0 || a.hits.size() >= 3 || cut); a.beats = beats; a.loopSeconds = a.isLoop ? beats * 60.0 / a.bpm : len;
     // the stroke at the very end belongs to the next round, where it is found again
     if (a.isLoop) while (! a.hits.empty() && a.hits.back().time > a.loopSeconds - (a.hits.front().time < 0.02 ? 0.03 : 0.0105)) a.hits.pop_back();
-    if (hint.key.known()) { a.key = hint.key; a.keyFromName = true; findKey (x, sr, &a.cents); } else if (! isDrum (a.role)) { a.key = findKey (x, sr, &a.cents); if (a.key.confidence < 0.08f) a.key.root = -1; }
+    if (hint.key.known()) { a.key = hint.key; a.keyFromName = true; const auto heard = findKey (x, sr, &a.cents);
+        // "F" alone says nothing about major or minor: the recording decides, and a bass line counts as minor unless it is clear
+        if (hint.rootOnly) a.key.mode = heard.root == a.key.root && heard.mode == Mode::major && a.role != Role::bass ? Mode::major : Mode::minor; } else if (! isDrum (a.role)) { a.key = findKey (x, sr, &a.cents); if (a.key.confidence < 0.08f) a.key.root = -1; }
     if (a.role == Role::other && ! a.hits.empty())
     {
         float k = 0, s = 0, h = 0; for (auto& q : a.hits) { k += q.kick; s += q.snare; h += q.hat; } const float t0 = k + s + h + 1e-6f; const bool tonal = a.key.known() && a.key.confidence > 0.25f && h / t0 < 0.75f; int nk = 0, ns = 0; for (auto& q : a.hits) { nk += q.kick > 0.5f; ns += q.snare > 0.5f; } if (tonal && nk > 2 && ns > 2 && a.hits.size() > 12) a.role = Role::mix;

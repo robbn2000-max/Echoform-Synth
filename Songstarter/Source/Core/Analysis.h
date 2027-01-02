@@ -31,7 +31,7 @@ struct Analysis
     Role role = Role::other; std::vector<Hit> hits; float peak = 0, rms = 0;
 };
 
-struct NameHints { double bpm = 0; Key key; Role role = Role::other; bool oneShot = false, loop = false, songstarter = false; juce::String genre; };
+struct NameHints { double bpm = 0; Key key; Role role = Role::other; bool rootOnly = false, oneShot = false, loop = false, songstarter = false; juce::String genre; };
 NameHints hintsFromName (const juce::String& fileName);                             // the way sample packs write it: "XX_93_drum_loop_dusty_Am.wav"
 
 std::vector<Hit> findHits (const std::vector<float>& mono, double sr, float sensitivity = 0.5f);

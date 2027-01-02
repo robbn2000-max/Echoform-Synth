@@ -9,7 +9,7 @@ struct Rig
     explicit Rig (double bpm, int bs = 512, bool on = true) : block (bs) { h.bpm = bpm; h.on = on; p.setPlayHead (&h); p.setNonRealtime (true); p.setPlayConfigDetails (0, 2, 48000, bs); p.prepareToPlay (48000, bs); run (bs, {}); h.ppq = 0; p.reset(); }
     ~Rig() { p.setPlayHead (nullptr); }
     Buffer run (int n, juce::MidiBuffer m) { Buffer o (2, n); for (int i = 0; i < n; i += block) { const int k = std::min (block, n - i); Buffer b (std::max (p.getTotalNumOutputChannels(), p.getTotalNumInputChannels()), k); b.clear(); juce::MidiBuffer q; q.addEvents (m, i, k, -i); p.processBlock (b, q); for (int c = 0; c < 2; ++c) o.copyFrom (c, i, b, c, 0, k); if (h.on) h.ppq += k / 48000.0 * h.bpm / 60; } return o; }
-    void add (int s, const juce::String& f) { juce::String e; if (! p.loadFile (s, juce::File (f), e)) std::cout << e << "\n"; p.params.set (s, pDuckBy, 0); }
+    void add (int s, const juce::String& f) { juce::String e; if (! p.loadFile (s, juce::File (f), e)) std::cout << e << "\n"; p.params.set (s, pDuckBy, 0); p.params.set (s, pLevel, 0); }
 };
 static double against (const Buffer& a, const Buffer& b, int from = 0, int len = -1, int shift = 0) { double e = 0, s = 1e-12; if (len < 0) len = std::min (a.getNumSamples(), b.getNumSamples()) - from; for (int c = 0; c < 2; ++c) for (int i = from; i < from + len; ++i) { const int j = i + shift; if (j < 0 || j >= b.getNumSamples()) continue; const double x = a.getSample (c, i), y = b.getSample (c, j); e += (x - y) * (x - y); s += x * x; } return 10 * std::log10 (e / s + 1e-15); }
 static const juce::String kLoop = "/tmp/song/loop/";

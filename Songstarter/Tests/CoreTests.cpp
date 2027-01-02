@@ -38,11 +38,36 @@ static Drums drums (double bpm, int bars, double sr)
 
 #include "CoreGroups.inc"
 #include "ProcGroups.inc"
+#include "../Source/Library.h"
+
+// beat script.txt: builds a song the way the plug-in does and writes it to files. One command per line:
+// bpm 86 | key Cm | load 1 file.wav | cell 2 Hochhaus Kick | layer 1 kick Hochhaus Kick | beat 2 Kick: Trap | set 1 drive 0.3 | split 1 | copy 1 2 | swap | clear 1 | vary 3 0.7 seed | render out.wav bars
+static int beat (const juce::File& f)
+{
+    juce::ScopedJuceInitialiser_GUI gui; Rig r (120, 512); juce::StringArray l; f.readLines (l); juce::SharedResourcePointer<ef::PresetLibrary> lib;
+    auto cell = [&] (const juce::String& n) -> const ef::PresetInfo* { for (auto& p : lib->all()) if (p.name == n) return &p; std::cout << "fehlt: " << n << "\n"; return nullptr; };
+    auto song = [&] (const char* id, float v) { auto* p = r.p.params.state.getParameter (id); p->setValueNotifyingHost (p->convertTo0to1 (v)); };
+    for (auto& line : l)
+    {
+        juce::StringArray w; w.addTokens (line.trim(), " ", "\""); w.removeEmptyStrings(); if (w.isEmpty() || w[0].startsWithChar ('#')) continue; const int s = w[1].getIntValue() - 1; const auto rest = w.joinIntoString (" ", 2).unquoted(); auto& p = r.p;
+        if (w[0] == "bpm") { r.h.bpm = w[1].getDoubleValue(); r.run (64, {}); } else if (w[0] == "key") { const auto k = Key::fromText (w[1]); song ("keyroot", (float) k.root + 1); song ("keymode", k.mode == Mode::minor ? 1.0f : 0.0f); } else if (w[0] == "master") song ("master", w[1].getFloatValue());
+        else if (w[0] == "load") { juce::String e; if (! p.loadFile (s, juce::File (rest), e)) std::cout << e << "\n"; } else if (w[0] == "cell") { if (auto* q = cell (rest)) p.setSource (s, p.cellSound (*q), q->name); }
+        else if (w[0] == "layer") { const auto lane = w[2] == "kick" ? Lane::kick : w[2] == "snare" ? Lane::snare : w[2] == "hat" ? Lane::hat : Lane::all; if (auto* q = cell (w.joinIntoString (" ", 3))) std::cout << "Layer in Slot " << p.addLayer (s, lane, p.cellSound (*q), q->name) + 1 << "\n"; }
+        else if (w[0] == "beat") { for (auto& b : beats()) if (T (b.name) == rest) p.setPattern (s, patternOf (b)); } else if (w[0] == "split") std::cout << "split " << p.splitDrums (s) << "\n"; else if (w[0] == "copy") p.copySlot (s, w[2].getIntValue() - 1); else if (w[0] == "clear") p.clearSlot (s);
+        else if (w[0] == "vary") { juce::Random d (w[3].getIntValue()); vary (p, s, w[2].getFloatValue(), d); for (int k = 0; k < kSlotParams; ++k) if (p.params.get (s, k) != def (k).def) std::cout << def (k).id << "=" << p.params.get (s, k) << " "; std::cout << "\n"; }
+        else if (w[0] == "set") { bool ok = false; for (int k = 0; k < kSlotParams; ++k) if (w[2] == def (k).id) { p.params.set (s, k, w[3].getFloatValue()); ok = true; } if (! ok) std::cout << "kein Parameter " << w[2] << "\n"; }
+        else if (w[0] == "solo") { for (int k = 0; k < kSlots; ++k) p.params.set (k, pSolo, k == s ? 1.0f : 0.0f); }
+        else if (w[0] == "render") { const int n = (int) std::lround (w[2].getDoubleValue() * 4 * 60 / r.h.bpm * 48000); const auto t = juce::Time::getMillisecondCounterHiRes(); r.h.ppq = 0; p.reset(); const auto b = r.run (n, {}); writeWav (juce::File (w[1]), b, 48000); std::cout << w[1] << " " << juce::String (db (b.getMagnitude (0, n)), 1) << " dBFS, RMS " << juce::String (db (b.getRMSLevel (0, 0, n)), 1) << ", " << juce::String ((juce::Time::getMillisecondCounterHiRes() - t) / 1000, 1) << " s\n"; }
+    }
+    return 0;
+}
 
 int main (int argc, char** argv)
 {
     juce::StringArray a; for (int i = 1; i < argc; ++i) a.add (juce::String::fromUTF8 (argv[i]));
     if (a.size() > 0 && a[0] == "run") return tool (a);
+    if (a.size() > 1 && a[0] == "beat") return beat (juce::File (a[1]));
+    if (a.size() > 1 && a[0] == "names") { juce::StringArray l; juce::File (a[1]).readLines (l); std::map<juce::String, int> n, g; int noKey = 0, noBpm = 0; for (auto& x : l) if (x.isNotEmpty()) { const auto i = Library::describe (juce::File (x)); ++n[(i.song ? "* " : "") + roleName (i.role)]; if (i.genres.isEmpty()) ++g["-"]; for (auto& q : i.genres) ++g[q]; noBpm += i.bpm == 0; noKey += ! i.key.known() && ! isDrum (i.role); if (a.size() > 2 && roleName (i.role) == a[2]) std::cout << juce::File (x).getFileName() << "  | " << i.pack << "\n"; } for (auto& q : n) std::cout << q.first << " " << q.second << "\n"; for (auto& q : g) std::cout << "   " << q.first << " " << q.second << "\n"; std::cout << "ohne Tempo " << noBpm << ", melodisch ohne Tonart " << noKey << "\n"; return 0; }
     juce::ScopedJuceInitialiser_GUI gui; auto all = groups(); for (auto& g : procGroups()) all.push_back (g);
     for (auto& g : all) if (a.isEmpty() || a.contains (g.first)) { const auto t = juce::Time::getMillisecondCounterHiRes(); const int f = failed; g.second(); std::cout << (failed == f ? "ok      " : "FEHLER  ") << g.first << "  " << juce::String ((juce::Time::getMillisecondCounterHiRes() - t) / 1000, 2) << " s\n"; }
     std::cout << passed << " bestanden, " << failed << " fehlgeschlagen\n"; return failed > 0;
